@@ -1,0 +1,271 @@
+// IPC handler tests — runs via: npx electron tests/ipc-test-runner.cjs
+// Tests IPC handlers by calling them directly (no renderer process needed).
+const { app, ipcMain } = require('electron')
+
+app.disableHardwareAcceleration()
+app.on('ready', async () => {
+  const path = require('path')
+  const fs = require('fs')
+
+  // Transpile TS on the fly
+  require('esbuild-register/dist/node').register()
+
+  const {
+    initDatabase,
+    closeDatabase,
+    upsertConversation,
+    getSetting,
+    setSetting,
+    createTag,
+    listTags,
+    getConversation,
+    listKnowledgeCards,
+    getDbStats
+  } = require('../src/main/database')
+
+  const { registerIpcHandlers } = require('../src/main/ipc')
+
+  const TEST_DB = path.join(__dirname, 'test-ipc.db')
+  let passed = 0
+  let failed = 0
+  const failures = []
+
+  function cleanup() {
+    try { closeDatabase() } catch {}
+    for (const ext of ['', '-wal', '-shm']) {
+      const f = TEST_DB + ext
+      if (fs.existsSync(f)) fs.unlinkSync(f)
+    }
+    // Remove all IPC handlers to allow re-registration
+    ipcMain.removeAllListeners()
+  }
+
+  // Helper to simulate IPC invoke (call the handler directly)
+  async function invokeHandler(channel, ...args) {
+    const handlers = ipcMain._invokeHandlers || new Map()
+    const handler = handlers.get(channel)
+    if (!handler) throw new Error(`No handler registered for ${channel}`)
+    // Simulate event object
+    const event = { sender: null }
+    return handler(event, ...args)
+  }
+
+  // Patch ipcMain.handle to capture handlers
+  const origHandle = ipcMain.handle.bind(ipcMain)
+  ipcMain._invokeHandlers = new Map()
+  ipcMain.handle = function(channel, handler) {
+    ipcMain._invokeHandlers.set(channel, handler)
+    try { origHandle(channel, handler) } catch {}
+  }
+
+  async function test(name, fn) {
+    cleanup()
+    initDatabase(TEST_DB)
+    // Set up global stubs
+    global.__vendorViews = new Map()
+    global.__mainWindow = null
+    global.__getOrCreateVendorView = () => null
+    registerIpcHandlers()
+    try {
+      await fn()
+      console.log(`  ✓ ${name}`)
+      passed++
+    } catch (err) {
+      console.log(`  ✗ ${name}: ${err.message}`)
+      failed++
+      failures.push(`${name}: ${err.message}`)
+    }
+    cleanup()
+  }
+
+  function assertEqual(actual, expected, msg) {
+    if (actual !== expected) {
+      throw new Error(`${msg}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
+    }
+  }
+
+  console.log('\n=== IPC Handler Tests ===\n')
+
+  // --- Settings handlers ---
+  console.log('--- settings handlers ---')
+
+  await test('settings:set and settings:get', async () => {
+    const setResult = await invokeHandler('settings:set', 'test_key', 'test_value')
+    assertEqual(setResult.success, true, 'set success')
+    const getResult = await invokeHandler('settings:get', 'test_key')
+    assertEqual(getResult.success, true, 'get success')
+    assertEqual(getResult.data, 'test_value', 'value')
+  })
+
+  await test('settings:get-all returns all settings', async () => {
+    setSetting('key_a', 'val_a')
+    setSetting('key_b', 'val_b')
+    const result = await invokeHandler('settings:get-all')
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.key_a, 'val_a', 'key_a')
+    assertEqual(result.data.key_b, 'val_b', 'key_b')
+  })
+
+  // --- Vendor handlers ---
+  console.log('\n--- vendor handlers ---')
+
+  await test('vendor:list returns vendor info', async () => {
+    const result = await invokeHandler('vendor:list')
+    assertEqual(result.success, true, 'success')
+    if (!Array.isArray(result.data)) throw new Error('data should be array')
+    if (result.data.length < 1) throw new Error('should have at least 1 vendor')
+    const doubao = result.data.find(v => v.name === 'doubao')
+    if (!doubao) throw new Error('should include doubao vendor')
+    if (!doubao.displayName) throw new Error('should have displayName')
+  })
+
+  await test('vendor:set-enabled works', async () => {
+    const result = await invokeHandler('vendor:set-enabled', 'doubao', false)
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.enabled, false, 'enabled')
+    // Verify persisted
+    assertEqual(getSetting('vendor_enabled_doubao'), 'false', 'setting stored')
+  })
+
+  // --- Conversations handlers ---
+  console.log('\n--- conversation handlers ---')
+
+  await test('conversations:list returns paginated results', async () => {
+    for (let i = 0; i < 3; i++) {
+      upsertConversation({
+        doubao_id: `list_${i}`,
+        title: `Conv ${i}`,
+        messages: [{ role: 'user', content: `msg ${i}` }]
+      })
+    }
+    const result = await invokeHandler('conversations:list', {
+      page: 1,
+      pageSize: 10
+    })
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.total, 3, 'total')
+    assertEqual(result.data.items.length, 3, 'items')
+  })
+
+  await test('conversations:get returns conversation detail', async () => {
+    const conv = upsertConversation({
+      doubao_id: 'get1',
+      title: 'Detail Test',
+      messages: [
+        { role: 'user', content: 'question' },
+        { role: 'assistant', content: 'answer' }
+      ]
+    })
+    const result = await invokeHandler('conversations:get', conv.id)
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.title, 'Detail Test', 'title')
+    assertEqual(result.data.messages.length, 2, 'messages')
+  })
+
+  await test('conversations:batch-delete marks as deleted', async () => {
+    const conv = upsertConversation({
+      doubao_id: 'del1',
+      title: 'To Delete',
+      messages: [{ role: 'user', content: 'x' }]
+    })
+    const result = await invokeHandler('conversations:batch-delete', [conv.id])
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.deletedCount, 1, 'deleted count')
+  })
+
+  await test('conversations:batch-archive marks as archived', async () => {
+    const conv = upsertConversation({
+      doubao_id: 'arch1',
+      title: 'To Archive',
+      messages: [{ role: 'user', content: 'x' }]
+    })
+    const result = await invokeHandler('conversations:batch-archive', [conv.id])
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.archivedCount, 1, 'archived count')
+  })
+
+  // --- Tags handlers ---
+  console.log('\n--- tag handlers ---')
+
+  await test('tags:list returns tags', async () => {
+    createTag('Tag1')
+    createTag('Tag2')
+    const result = await invokeHandler('tags:list')
+    assertEqual(result.success, true, 'success')
+    if (result.data.length < 2) throw new Error('should have 2 tags')
+  })
+
+  await test('tags:create creates a new tag', async () => {
+    const result = await invokeHandler('tags:create', 'NewTag', '#ff0000')
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.name, 'NewTag', 'name')
+  })
+
+  await test('tags:update modifies tag', async () => {
+    const tag = createTag('OldName')
+    const result = await invokeHandler('tags:update', tag.id, { name: 'NewName', color: '#00ff00' })
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.name, 'NewName', 'name')
+  })
+
+  await test('tags:delete removes tag', async () => {
+    const tag = createTag('Temporary')
+    const result = await invokeHandler('tags:delete', tag.id)
+    assertEqual(result.success, true, 'success')
+  })
+
+  // --- Database handlers ---
+  console.log('\n--- db handlers ---')
+
+  await test('db:stats returns counts', async () => {
+    upsertConversation({
+      doubao_id: 'stats1',
+      title: 'Stats Test',
+      messages: [{ role: 'user', content: 'q' }]
+    })
+    const result = await invokeHandler('db:stats')
+    assertEqual(result.success, true, 'success')
+    // getDbStats returns conversationCount, but IPC may wrap differently
+    if (typeof result.data !== 'object') throw new Error('data should be object')
+  })
+
+  await test('db:get-path returns path info', async () => {
+    const result = await invokeHandler('db:get-path')
+    assertEqual(result.success, true, 'success')
+    if (!result.data.path) throw new Error('should have path')
+  })
+
+  // --- Share handlers ---
+  console.log('\n--- share handlers ---')
+
+  await test('share:status returns running state', async () => {
+    const result = await invokeHandler('share:status')
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.running, false, 'not running initially')
+  })
+
+  await test('share:start starts server', async () => {
+    const startResult = await invokeHandler('share:start')
+    assertEqual(startResult.success, true, 'start success')
+    if (!startResult.data.url) throw new Error('should have url')
+    if (!startResult.data.port) throw new Error('should have port')
+
+    const statusResult = await invokeHandler('share:status')
+    assertEqual(statusResult.data.running, true, 'running after start')
+
+    // Stop it
+    const stopResult = await invokeHandler('share:stop')
+    assertEqual(stopResult.success, true, 'stop success')
+
+    const afterStop = await invokeHandler('share:status')
+    assertEqual(afterStop.data.running, false, 'not running after stop')
+  })
+
+  console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
+  if (failures.length > 0) {
+    console.log('Failures:')
+    failures.forEach(f => console.log(`  - ${f}`))
+  }
+
+  app.exit(failed > 0 ? 1 : 0)
+})

@@ -1,0 +1,140 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+// Expose API to the renderer process (management UI)
+contextBridge.exposeInMainWorld('api', {
+  // Conversations
+  conversations: {
+    list: (params: any) => ipcRenderer.invoke('conversations:list', params),
+    get: (id: string) => ipcRenderer.invoke('conversations:get', id),
+    batchDelete: (ids: string[]) => ipcRenderer.invoke('conversations:batch-delete', ids),
+    batchArchive: (ids: string[]) => ipcRenderer.invoke('conversations:batch-archive', ids),
+    batchStatus: (ids: string[], status: string) => ipcRenderer.invoke('conversations:batch-status', ids, status),
+    restore: (ids: string[]) => ipcRenderer.invoke('conversations:restore', ids),
+    purge: (ids: string[]) => ipcRenderer.invoke('conversations:purge', ids),
+    search: (params: any) => ipcRenderer.invoke('conversations:search', params)
+  },
+
+  // Doubao sync (backward compatibility — prefer vendor.* for new code)
+  doubao: {
+    syncDelete: (doubaoIds: string[]) => ipcRenderer.invoke('doubao:sync-delete', doubaoIds),
+    probeDeleteMenu: (doubaoId: string) => ipcRenderer.invoke('doubao:probe-delete-menu', doubaoId),
+    showView: (show: boolean) => ipcRenderer.invoke('doubao:show-view', show),
+    startNetworkCapture: () => ipcRenderer.invoke('doubao:start-network-capture'),
+    getCapturedRequests: () => ipcRenderer.invoke('doubao:get-captured-requests'),
+    diagnoseDom: () => ipcRenderer.invoke('doubao:diagnose-dom'),
+    onSyncProgress: (callback: (data: any) => void) => {
+      ipcRenderer.on('doubao:sync-delete-progress', (_e, data) => callback(data))
+    }
+  },
+
+  // Vendor-agnostic platform operations (multi-vendor)
+  vendor: {
+    list: () => ipcRenderer.invoke('vendor:list'),
+    setEnabled: (vendorName: string, enabled: boolean) =>
+      ipcRenderer.invoke('vendor:set-enabled', vendorName, enabled),
+    syncDelete: (vendorName: string, vendorIds: string[]) =>
+      ipcRenderer.invoke('vendor:sync-delete', vendorName, vendorIds),
+    showView: (vendorName: string, show: boolean) =>
+      ipcRenderer.invoke('vendor:show-view', vendorName, show),
+    switch: (vendorName: string) =>
+      ipcRenderer.invoke('vendor:switch', vendorName),
+    onSyncProgress: (callback: (data: any) => void) => {
+      ipcRenderer.on('vendor:sync-delete-progress', (_e, data) => callback(data))
+    }
+  },
+
+  // Tags
+  tags: {
+    list: () => ipcRenderer.invoke('tags:list'),
+    create: (name: string, color?: string) => ipcRenderer.invoke('tags:create', name, color),
+    update: (id: number, data: any) => ipcRenderer.invoke('tags:update', id, data),
+    delete: (id: number) => ipcRenderer.invoke('tags:delete', id),
+    batchAssign: (conversationIds: string[], tagIds: number[]) =>
+      ipcRenderer.invoke('tags:batch-assign', conversationIds, tagIds),
+    batchRemove: (conversationIds: string[], tagIds: number[]) =>
+      ipcRenderer.invoke('tags:batch-remove', conversationIds, tagIds)
+  },
+
+  // Knowledge cards
+  cards: {
+    list: (params: any) => ipcRenderer.invoke('cards:list', params),
+    get: (id: number) => ipcRenderer.invoke('cards:get', id),
+    update: (id: number, data: any) => ipcRenderer.invoke('cards:update', id, data),
+    delete: (id: number) => ipcRenderer.invoke('cards:delete', id)
+  },
+
+  // Export
+  export: {
+    markdown: (conversationId: string) => ipcRenderer.invoke('export:markdown', conversationId),
+    html: (conversationId: string) => ipcRenderer.invoke('export:html', conversationId),
+    pdf: (conversationId: string) => ipcRenderer.invoke('export:pdf', conversationId),
+    snippet: (conversationId: string) => ipcRenderer.invoke('export:snippet', conversationId),
+    cardMarkdown: (cardId: number) => ipcRenderer.invoke('export:card-markdown', cardId),
+    batchMarkdown: (conversationIds: string[]) => ipcRenderer.invoke('export:batch-markdown', conversationIds),
+    setDefaultDir: () => ipcRenderer.invoke('export:set-default-dir'),
+    getDefaultDir: () => ipcRenderer.invoke('export:get-default-dir'),
+    clearDefaultDir: () => ipcRenderer.invoke('export:clear-default-dir')
+  },
+
+  // Settings
+  settings: {
+    get: (key: string) => ipcRenderer.invoke('settings:get', key),
+    set: (key: string, value: string) => ipcRenderer.invoke('settings:set', key, value),
+    getAll: () => ipcRenderer.invoke('settings:get-all'),
+    testAi: (provider: string, apiKey: string) => ipcRenderer.invoke('settings:test-ai', provider, apiKey)
+  },
+
+  // Database
+  db: {
+    backup: () => ipcRenderer.invoke('db:backup'),
+    restore: (backupPath?: string) => ipcRenderer.invoke('db:restore', backupPath),
+    stats: () => ipcRenderer.invoke('db:stats'),
+    getPath: () => ipcRenderer.invoke('db:get-path'),
+    setPath: () => ipcRenderer.invoke('db:set-path')
+  },
+
+  // Debug
+  debug: {
+    openDevTools: () => ipcRenderer.invoke('debug:open-devtools'),
+    openVendorDevTools: (vendorName: string) =>
+      ipcRenderer.invoke('debug:open-vendor-devtools', vendorName),
+    inspectVendorDom: (vendorName: string, pagePath?: string) =>
+      ipcRenderer.invoke('debug:inspect-vendor-dom', vendorName, pagePath),
+    deepProbeVendor: (vendorName: string) =>
+      ipcRenderer.invoke('debug:deep-probe-vendor', vendorName)
+  },
+
+  // Capture
+  capture: {
+    manual: () => ipcRenderer.invoke('capture:manual'),
+    importAll: () => ipcRenderer.invoke('capture:import-all'),
+    importAllVendor: (vendorName: string) => ipcRenderer.invoke('capture:import-all-vendor', vendorName),
+    status: () => ipcRenderer.invoke('capture:status'),
+    onCaptured: (callback: (data: any) => void) => {
+      const handler = (_e: any, data: any) => callback(data)
+      ipcRenderer.on('capture:new-conversation', handler)
+      return () => ipcRenderer.removeListener('capture:new-conversation', handler)
+    },
+    onImportProgress: (callback: (data: any) => void) => {
+      const handler = (_e: any, data: any) => callback(data)
+      ipcRenderer.on('capture:import-progress', handler)
+      return () => ipcRenderer.removeListener('capture:import-progress', handler)
+    }
+  },
+
+  // AI
+  ai: {
+    classify: (conversationIds: string[]) => ipcRenderer.invoke('ai:classify', conversationIds),
+    summarize: (conversationId: string) => ipcRenderer.invoke('ai:summarize', conversationId),
+    suggestCleanup: () => ipcRenderer.invoke('ai:suggest-cleanup'),
+    extractKnowledge: (conversationIds: string[]) => ipcRenderer.invoke('ai:extract-knowledge', conversationIds),
+    cluster: () => ipcRenderer.invoke('ai:cluster')
+  },
+
+  // LAN Sharing
+  share: {
+    start: () => ipcRenderer.invoke('share:start'),
+    stop: () => ipcRenderer.invoke('share:stop'),
+    status: () => ipcRenderer.invoke('share:status')
+  }
+})

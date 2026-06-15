@@ -1,0 +1,541 @@
+import { ipcRenderer } from 'electron'
+
+// This preload script is injected into the BrowserView that loads doubao.com.
+// Strategy: DOM scraping (more reliable than fetch interception for obfuscated SPAs).
+
+// ─── DOM Scraping Utilities ──────────────────────────
+
+/**
+ * Extract all visible conversation messages from the doubao page.
+ * Uses multiple heuristic strategies since doubao uses obfuscated class names.
+ */
+function extractMessagesFromDOM(): { role: string; content: string }[] {
+  const messages: { role: string; content: string }[] = []
+
+  // ═══ Primary: Find .list_items virtual list container ═══
+  const listItems = document.querySelector('.list_items')
+  if (listItems) {
+    const rows = listItems.children
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] as HTMLElement
+      const text = (row.textContent || '').trim()
+      if (text.length < 2) continue
+      // Skip padding/indicator rows
+      if (row.innerHTML.indexOf('v_list_top_indicator') !== -1) continue
+      if (row.innerHTML.indexOf('v_list_bottom_indicator') !== -1) continue
+      // Determine role: assistant messages have data-copy-telemetry attribute
+      // (justify-end exists in ALL rows via a hidden spacer, so it's unreliable)
+      let role: string = 'user'
+      if (row.querySelector('[data-copy-telemetry]')) role = 'assistant'
+      messages.push({ role, content: text.slice(0, 30000) })
+    }
+  }
+
+  // ═══ Fallback: scrollable container approach ═══
+  if (messages.length === 0) {
+    const mainArea = document.querySelector('main') || document.querySelector('[role="main"]') || document.body
+    const allDivs = mainArea.querySelectorAll('div')
+    let chatContainer: Element | null = null
+    for (let ci = 0; ci < allDivs.length; ci++) {
+      const c = allDivs[ci] as HTMLElement
+      const style = window.getComputedStyle(c)
+      if (
+        c.scrollHeight > c.clientHeight + 50 &&
+        (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay') &&
+        c.clientHeight > 200
+      ) {
+        const chatLinks = c.querySelectorAll('a[href*="/chat/"]')
+        if (chatLinks.length === 0) {
+          chatContainer = c
+          break
+        }
+      }
+    }
+    if (chatContainer) {
+      const li = chatContainer.querySelector('.list_items')
+      if (li) {
+        const rs = li.children
+        for (let ri = 0; ri < rs.length; ri++) {
+          const r = rs[ri] as HTMLElement
+          const t = (r.textContent || '').trim()
+          if (t.length < 2) continue
+          if (r.innerHTML.indexOf('v_list_top_indicator') !== -1) continue
+          if (r.innerHTML.indexOf('v_list_bottom_indicator') !== -1) continue
+          let rl: string = 'user'
+          if (r.querySelector('[data-copy-telemetry]')) rl = 'assistant'
+          messages.push({ role: rl, content: t.slice(0, 30000) })
+        }
+      }
+    }
+  }
+
+  return messages
+}
+
+/**
+ * Extract conversation ID from the current URL.
+ * Doubao URL pattern: /chat/{conversation_id}
+ */
+function extractConversationId(): string {
+  const url = window.location.href
+  // Pattern: /chat/xxx where xxx is a numeric conversation ID (not subpages like 'create-image')
+  const match = url.match(/\/chat\/(\d{10,})/)
+  if (match) return match[1]
+  return ''
+}
+
+/**
+ * Extract conversation title from the page.
+ */
+function extractTitle(): string {
+  // Try the sidebar's active/selected conversation item
+  const activeSelectors = [
+    '[class*="active"] [class*="title"]',
+    '[class*="selected"] [class*="title"]',
+    '[data-state="active"] .truncate',
+    '[class*="active"] .truncate',
+    'a[href*="/chat/"][class*="active"]',
+    'a[href*="/chat/"][aria-current]'
+  ]
+  for (const sel of activeSelectors) {
+    const el = document.querySelector(sel)
+    if (el?.textContent?.trim()) {
+      return el.textContent.trim()
+    }
+  }
+
+  // Try document.title — doubao sets it to "conversation_title - 豆包"
+  const docTitle = document.title || ''
+  const titleMatch = docTitle.match(/^(.+?)\s*[-–—|]\s*豆包/)
+  if (titleMatch && titleMatch[1].trim()) {
+    return titleMatch[1].trim()
+  }
+  // If title is not generic, use it as-is
+  const genericTitles = ['豆包', 'doubao', 'loading']
+  const isGeneric = genericTitles.some((g) => docTitle.toLowerCase().trim() === g.toLowerCase())
+  if (docTitle && !isGeneric) {
+    return docTitle.trim()
+  }
+
+  // Try first user message as title
+  const listItems = document.querySelector('.list_items')
+  if (listItems) {
+    for (let i = 0; i < listItems.children.length; i++) {
+      const row = listItems.children[i] as HTMLElement
+      const text = (row.textContent || '').trim()
+      if (text.length < 2) continue
+      if (row.innerHTML.indexOf('v_list_top_indicator') !== -1) continue
+      if (row.innerHTML.indexOf('v_list_bottom_indicator') !== -1) continue
+      if (!row.querySelector('[data-copy-telemetry]')) {
+        return text.substring(0, 50)
+      }
+    }
+  }
+
+  return '未命名对话'
+}
+
+/**
+ * Full page scrape — called on demand (manual capture) or periodically (auto capture).
+ */
+function scrapeCurrentConversation(): {
+  id: string
+  title: string
+  url: string
+  messages: { role: string; content: string }[]
+} | null {
+  const id = extractConversationId()
+  // Only capture if we're on an actual conversation page with a valid ID
+  if (!id) return null
+
+  const messages = extractMessagesFromDOM()
+  if (messages.length === 0) return null
+
+  return {
+    id,
+    title: extractTitle(),
+    url: window.location.href,
+    messages
+  }
+}
+
+// ─── IPC Communication ──────────────────────────────
+
+// Respond to manual capture requests from main process
+ipcRenderer.on('capture:do-scrape', () => {
+  const result = scrapeCurrentConversation()
+  ipcRenderer.send('capture:scrape-result', result)
+})
+
+// ─── Auto Capture via URL Change Detection ──────────
+
+let lastUrl = ''
+let lastMessageCount = 0
+let autoCaptureTimer: ReturnType<typeof setInterval> | null = null
+
+function startAutoCapture(): void {
+  if (autoCaptureTimer) return
+  autoCaptureTimer = setInterval(() => {
+    const currentUrl = window.location.href
+    if (!currentUrl.includes('/chat/')) return
+
+    const result = scrapeCurrentConversation()
+    if (!result || result.messages.length === 0) return
+
+    // Only send if URL changed or message count increased
+    if (currentUrl !== lastUrl || result.messages.length > lastMessageCount) {
+      lastUrl = currentUrl
+      lastMessageCount = result.messages.length
+      ipcRenderer.send('capture:auto-captured', { ...result, vendor: 'doubao' })
+    }
+  }, 5000) // Check every 5 seconds
+}
+
+function stopAutoCapture(): void {
+  if (autoCaptureTimer) {
+    clearInterval(autoCaptureTimer)
+    autoCaptureTimer = null
+  }
+}
+
+ipcRenderer.on('capture:set-auto', (_e, enabled: boolean) => {
+  if (enabled) {
+    startAutoCapture()
+  } else {
+    stopAutoCapture()
+  }
+})
+
+// ─── Fetch Interception — captures doubao API responses ──────
+
+const originalFetch = window.fetch
+window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Response> {
+  const response = await originalFetch.apply(this, args)
+  const url = typeof args[0] === 'string' ? args[0] : (args[0] as Request).url
+
+  try {
+    if (
+      url.includes('/chat') ||
+      url.includes('/conversation') ||
+      url.includes('/message') ||
+      url.includes('/samantha') ||
+      url.includes('/alice')
+    ) {
+      const cloned = response.clone()
+      const contentType = cloned.headers.get('content-type') || ''
+
+      if (contentType.includes('json')) {
+        const data = await cloned.json()
+
+        // Send full data for conversation-list-like responses
+        // These typically contain arrays of conversation objects with IDs and titles
+        const isListResponse = Array.isArray(data?.data) ||
+          Array.isArray(data?.conversations) ||
+          Array.isArray(data?.items) ||
+          Array.isArray(data?.list) ||
+          (data?.data && typeof data.data === 'object' && Object.values(data.data).some(v => Array.isArray(v)))
+
+        ipcRenderer.send('capture:api-intercepted', {
+          url,
+          method: typeof args[0] === 'string' ? (args[1]?.method || 'GET') : (args[0] as Request).method,
+          dataKeys: Object.keys(data || {}),
+          isList: isListResponse,
+          fullData: isListResponse ? data : undefined,
+          timestamp: Date.now()
+        })
+      } else if (contentType.includes('event-stream') || contentType.includes('text')) {
+        ipcRenderer.send('capture:api-intercepted', {
+          url,
+          type: 'stream',
+          timestamp: Date.now()
+        })
+      }
+    }
+  } catch {
+    // Never break the page
+  }
+
+  return response
+}
+
+// ─── Sidebar Conversation List Scraping ──────────────
+
+/**
+ * Scrape the sidebar to get a list of all visible conversations.
+ * Uses multiple strategies to handle doubao's obfuscated SPA DOM.
+ */
+function scrapeSidebarConversations(): { id: string; title: string }[] {
+  const seen = new Set<string>()
+  const items: { id: string; title: string }[] = []
+
+  function addItem(id: string, title: string): void {
+    if (seen.has(id)) return
+    // Only accept numeric IDs (doubao conversation IDs are large numbers)
+    if (!/^\d+$/.test(id)) return
+    // Filter out known non-conversation IDs
+    const trimmed = title.trim()
+    if (!trimmed || trimmed.length > 200) return
+    seen.add(id)
+    items.push({ id, title: trimmed })
+  }
+
+  // Strategy 1: All <a> tags anywhere with /chat/{numericId} in href
+  document.querySelectorAll('a[href*="/chat/"]').forEach((link) => {
+    const href = link.getAttribute('href') || ''
+    const match = href.match(/\/chat\/(\d+)/)
+    if (match) {
+      addItem(match[1], link.textContent?.trim() || '未命名')
+    }
+  })
+
+  // Strategy 2: Any element with href attribute (React Router sometimes uses non-a elements)
+  document.querySelectorAll('[href*="/chat/"]').forEach((el) => {
+    const href = el.getAttribute('href') || ''
+    const match = href.match(/\/chat\/(\d+)/)
+    if (match) {
+      addItem(match[1], el.textContent?.trim() || '未命名')
+    }
+  })
+
+  // Strategy 3: Look for elements with data attributes containing /chat/ paths
+  document.querySelectorAll('[data-href*="/chat/"], [data-url*="/chat/"], [data-path*="/chat/"]').forEach((el) => {
+    for (const attr of ['data-href', 'data-url', 'data-path']) {
+      const val = el.getAttribute(attr) || ''
+      const match = val.match(/\/chat\/(\d+)/)
+      if (match) {
+        addItem(match[1], el.textContent?.trim() || '未命名')
+      }
+    }
+  })
+
+  console.log('[doujia] scrapeSidebarConversations found', items.length, 'items:', items.map(i => i.title).join(', '))
+
+  return items
+}
+
+/**
+ * Find all scrollable containers in the sidebar area.
+ */
+function findSidebarScrollContainers(): HTMLElement[] {
+  const containers: HTMLElement[] = []
+  const seen = new Set<HTMLElement>()
+
+  // Strategy 1: Named semantic elements
+  const namedCandidates = document.querySelectorAll(
+    'nav, aside, [class*="sidebar"], [class*="conversation"], [class*="chat-list"], ' +
+    '[class*="history"], [class*="session"], [class*="sider"], [class*="panel"]'
+  )
+  for (const el of namedCandidates) {
+    const htmlEl = el as HTMLElement
+    if (htmlEl.scrollHeight > htmlEl.clientHeight + 20 && !seen.has(htmlEl)) {
+      seen.add(htmlEl)
+      containers.push(htmlEl)
+    }
+  }
+
+  // Strategy 2: Any scrollable div on the left side of the page
+  const allDivs = document.querySelectorAll('div')
+  for (const div of allDivs) {
+    const htmlDiv = div as HTMLElement
+    if (seen.has(htmlDiv)) continue
+    const rect = htmlDiv.getBoundingClientRect()
+    const style = window.getComputedStyle(htmlDiv)
+    const overflowY = style.overflowY
+    // Must be on the left side, reasonably sized, and actually scrollable
+    if (
+      rect.left < 400 &&
+      rect.width > 100 && rect.width < 600 &&
+      rect.height > 150 &&
+      htmlDiv.scrollHeight > htmlDiv.clientHeight + 20 &&
+      (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay')
+    ) {
+      seen.add(htmlDiv)
+      containers.push(htmlDiv)
+    }
+  }
+
+  return containers
+}
+
+/**
+ * Try to expand all collapsible date sections in the sidebar.
+ * Doubao groups conversations by date: 今天, 昨天, 7天内, 30天内, 更早, etc.
+ * These may be collapsed and need clicking to expand.
+ */
+async function expandAllSidebarSections(): Promise<void> {
+  // Look for expand/collapse toggles, date group headers, etc.
+  const expandSelectors = [
+    // Common patterns for expandable sections
+    '[class*="expand"]',
+    '[class*="collapse"]',
+    '[class*="toggle"]',
+    '[class*="group-header"]',
+    '[class*="date-group"]',
+    '[class*="section-header"]',
+    '[class*="fold"]',
+    '[class*="more"]',
+    '[aria-expanded="false"]',
+    '[data-expanded="false"]'
+  ]
+
+  for (const selector of expandSelectors) {
+    try {
+      const elements = document.querySelectorAll(selector)
+      for (const el of elements) {
+        const htmlEl = el as HTMLElement
+        // Only click if it looks like a sidebar element (left side of page)
+        const rect = htmlEl.getBoundingClientRect()
+        if (rect.left < 400 && rect.width < 600) {
+          htmlEl.click()
+          await new Promise((r) => setTimeout(r, 300))
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  // Also look for "显示更多" / "加载更多" / "more" type buttons in the sidebar
+  const allButtons = document.querySelectorAll('button, [role="button"], span[class*="more"], div[class*="more"]')
+  for (const btn of allButtons) {
+    const text = (btn.textContent || '').trim()
+    const htmlBtn = btn as HTMLElement
+    const rect = htmlBtn.getBoundingClientRect()
+    if (
+      rect.left < 400 && rect.width < 600 &&
+      (text.includes('更多') || text.includes('加载') || text.includes('展开') ||
+       text.includes('more') || text.includes('load') || text.includes('expand'))
+    ) {
+      console.log('[doujia] Clicking expand button:', text)
+      htmlBtn.click()
+      await new Promise((r) => setTimeout(r, 500))
+    }
+  }
+}
+
+/**
+ * Log sidebar DOM structure for debugging.
+ */
+function logSidebarStructure(): void {
+  // Find sidebar-like containers and log their structure
+  const sidebarCandidates = document.querySelectorAll('nav, aside, [class*="sidebar"], [class*="sider"]')
+  for (const sidebar of sidebarCandidates) {
+    const rect = (sidebar as HTMLElement).getBoundingClientRect()
+    if (rect.left > 400) continue // Skip right-side elements
+
+    console.log('[doujia] Sidebar element:', sidebar.tagName, 'class:', (sidebar.className || '').slice(0, 100))
+    console.log('[doujia]   size:', Math.round(rect.width), 'x', Math.round(rect.height),
+      'scrollH:', (sidebar as HTMLElement).scrollHeight, 'clientH:', (sidebar as HTMLElement).clientHeight)
+
+    // Log direct children count and types
+    const children = sidebar.children
+    console.log('[doujia]   children:', children.length)
+    for (let i = 0; i < Math.min(children.length, 10); i++) {
+      const child = children[i] as HTMLElement
+      const childRect = child.getBoundingClientRect()
+      const linkCount = child.querySelectorAll('a[href*="/chat/"]').length
+      console.log(`[doujia]   child[${i}]: ${child.tagName} class="${(child.className || '').slice(0, 60)}" links=${linkCount} h=${Math.round(childRect.height)}`)
+    }
+    if (children.length > 10) {
+      console.log(`[doujia]   ... and ${children.length - 10} more children`)
+    }
+  }
+
+  // Count all chat links on the page
+  const allChatLinks = document.querySelectorAll('a[href*="/chat/"]')
+  console.log('[doujia] Total <a> with /chat/ href:', allChatLinks.length)
+  
+  // Log unique IDs found
+  const ids = new Set<string>()
+  allChatLinks.forEach(link => {
+    const href = link.getAttribute('href') || ''
+    const match = href.match(/\/chat\/(\d+)/)
+    if (match) ids.add(match[1])
+  })
+  console.log('[doujia] Unique conversation IDs found:', ids.size)
+}
+
+/**
+ * Scroll the sidebar to load all lazy-loaded conversation items.
+ * Returns the final list of conversation items after scrolling.
+ */
+async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]> {
+  console.log('[doujia] Starting sidebar scrape...')
+
+  // Step 0: Log sidebar structure for debugging
+  logSidebarStructure()
+
+  // Step 1: Try expanding all collapsed sections first
+  console.log('[doujia] Expanding collapsed sections...')
+  await expandAllSidebarSections()
+  await new Promise((r) => setTimeout(r, 1000))
+
+  // Step 2: Get initial count
+  let currentItems = scrapeSidebarConversations()
+  console.log('[doujia] After expansion:', currentItems.length, 'conversations visible')
+
+  // Step 3: Find scrollable containers and scroll them
+  const scrollContainers = findSidebarScrollContainers()
+  console.log('[doujia] Found', scrollContainers.length, 'scrollable sidebar containers')
+
+  if (scrollContainers.length === 0) {
+    // If no scrollable container found, try the whole document body left area
+    console.log('[doujia] No scrollable containers, trying body scroll...')
+    return currentItems
+  }
+
+  // Scroll each container to load all items
+  for (let ci = 0; ci < scrollContainers.length; ci++) {
+    const container = scrollContainers[ci]
+    const containerInfo = `container ${ci + 1}/${scrollContainers.length} (${container.tagName}.${(container.className || '').slice(0, 40)})`
+
+    console.log(`[doujia] Scrolling ${containerInfo}, scrollH=${container.scrollHeight}, clientH=${container.clientHeight}`)
+
+    let previousCount = currentItems.length
+    let noChangeRounds = 0
+    const maxScrollAttempts = 150
+
+    for (let attempt = 0; attempt < maxScrollAttempts; attempt++) {
+      // Scroll down in increments
+      container.scrollTop += container.clientHeight * 0.7
+
+      // Periodically try absolute bottom and expand buttons
+      if (attempt % 10 === 9) {
+        container.scrollTop = container.scrollHeight
+        await expandAllSidebarSections()
+      }
+
+      // Wait for lazy loading
+      await new Promise((r) => setTimeout(r, 500))
+
+      currentItems = scrapeSidebarConversations()
+
+      if (currentItems.length === previousCount) {
+        noChangeRounds++
+        if (noChangeRounds >= 5) {
+          console.log(`[doujia] ${containerInfo}: no new items after 5 rounds. Total: ${currentItems.length}`)
+          break
+        }
+      } else {
+        noChangeRounds = 0
+        if (attempt % 5 === 0 || currentItems.length - previousCount > 5) {
+          console.log(`[doujia] ${containerInfo}: scroll #${attempt} => ${currentItems.length} items (+${currentItems.length - previousCount})`)
+        }
+        previousCount = currentItems.length
+      }
+    }
+
+    container.scrollTop = 0
+  }
+
+  console.log('[doujia] Sidebar scrape complete. Total conversations:', currentItems.length)
+  return currentItems
+}
+
+ipcRenderer.on('capture:list-sidebar', async () => {
+  try {
+    const items = await scrollAndScrapeSidebar()
+    ipcRenderer.send('capture:sidebar-result', items)
+  } catch (err) {
+    console.error('[doujia] sidebar scrape error:', err)
+    ipcRenderer.send('capture:sidebar-result', [])
+  }
+})

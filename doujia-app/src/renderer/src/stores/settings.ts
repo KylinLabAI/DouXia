@@ -1,0 +1,44 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+export const useSettingsStore = defineStore('settings', () => {
+  const aiProvider = ref<string>('doubao')
+  const aiApiKey = ref<string>('')
+  const autoCapture = ref<boolean>(false)
+  const loading = ref(false)
+
+  async function loadSettings() {
+    loading.value = true
+    try {
+      const result = await window.api.settings.getAll()
+      if (result.success) {
+        const s = result.data
+        aiProvider.value = s.ai_provider || 'doubao'
+        aiApiKey.value = s.ai_api_key || ''
+        autoCapture.value = s.auto_capture === 'true'
+      }
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function saveSettings() {
+    await window.api.settings.set('ai_provider', aiProvider.value)
+    await window.api.settings.set('ai_api_key', aiApiKey.value)
+    await window.api.settings.set('auto_capture', autoCapture.value.toString())
+  }
+
+  async function testAiConnection() {
+    return await window.api.settings.testAi(aiProvider.value, aiApiKey.value)
+  }
+
+  return {
+    aiProvider,
+    aiApiKey,
+    autoCapture,
+    loading,
+    loadSettings,
+    saveSettings,
+    testAiConnection
+  }
+})

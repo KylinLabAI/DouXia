@@ -1,0 +1,50 @@
+appId: com.doujia.app
+productName: DouJia
+directories:
+  buildResources: build
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!electron.vite.config.*'
+  - '!{tsconfig*.json}'
+  - '!{.eslintrc,.prettierrc}'
+  - '!tests/*'
+  - '!playwright.config.*'
+asar: true
+asarUnpack:
+  - 'node_modules/better-sqlite3/**'
+win:
+  executableName: doujia
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  artifactName: ${name}-${version}-setup.${ext}
+  shortcutName: DouJia
+  uninstallDisplayName: DouJia ${version}
+  createDesktopShortcut: always
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  icon: resources/icon.icns
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+dmg:
+  artifactName: ${name}-${version}-${arch}.${ext}
+extraResources:
+  - from: ./resources/
+    to: resources/
+publish:
+  provider: github
+  owner: vagouzhou
+  repo: DouJia

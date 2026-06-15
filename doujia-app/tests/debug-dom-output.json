@@ -1,0 +1,4460 @@
+{
+  "url": "https://www.doubao.com/chat/38428770822075394",
+  "listItemsFound": true,
+  "listItemsChildCount": 20,
+  "items": [
+    {
+      "idx": 0,
+      "tag": "DIV",
+      "cls": "v_list_row",
+      "childCount": 1,
+      "textLen": 0,
+      "textPreview": "",
+      "offsetHeight": 12,
+      "innerHTML": "<div><div class=\"v_list_top_indicator-OESqxW\" style=\"width: 0px; height: 50px;\"></div><div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full top-item-bAlX0F\"></div></div></div></div></div>",
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": "v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "zIndex",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": "v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 3,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 5,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 8,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        },
+        {
+          "depth": 9,
+          "props": [
+            "className",
+            "lock",
+            "enableSizeNotifyDeferred",
+            "onScroll",
+            "onScrollEnd",
+            "onContainerResize",
+            "scrollingClassName",
+            "scrollEndDelay"
+          ],
+          "v_className": "v_list_scroller-BxcoIX",
+          "v_lock": "false",
+          "v_enableSizeNotifyDeferred": "true",
+          "v_scrollingClassName": "show-scrollbar-thumb-Z56ba3",
+          "v_scrollEndDelay": "400"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 2,
+          "textLen": 0,
+          "textPreview": ""
+        }
+      ]
+    },
+    {
+      "idx": 1,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 2,
+      "textPreview": "好的",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46406096766932738"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 2,
+          "textPreview": "好的"
+        }
+      ]
+    },
+    {
+      "idx": 2,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 779,
+      "textPreview": "极简实操示例（张量 + 算子 完整流程）\n用基础算术算子+激活算子两步演示，全程通俗，附计算过程。\n1. 先定义输入张量\n张量就是多维数组，这里用一维张量（向量）模拟网络输入：输入张量 X = [1,\\ 2,\\ 3]\n2. 第一步：MatMul 矩阵乘算子（矩阵乘法）\n这是神经网络最核心的基础算子。设定权重矩阵 W = \\begin{bmatrix} 0.5 \\\\ 0.2 \\\\ 0.1 \\end{",
+      "offsetHeight": 1211,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46406096766938370"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 779,
+          "textPreview": "极简实操示例（张量 + 算子 完整流程）\n用基础算术算子+激活算子两步演示，全程通俗，附计算过程。\n1. 先定义输入张量\n张量就是多维数组，这里用一维张量（向量）模拟网络输入：输入张量 X = [1,\\ 2,\\ 3]\n2. 第一步：MatMul 矩阵乘算子（矩阵乘法）\n这是神经网络最核心的基础算子。"
+        }
+      ]
+    },
+    {
+      "idx": 3,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 8,
+      "textPreview": "怎么调度和优化？",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46397294246400002"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 8,
+          "textPreview": "怎么调度和优化？"
+        }
+      ]
+    },
+    {
+      "idx": 4,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 2039,
+      "textPreview": "结合前面的算子基础，分调度和优化两部分，讲清原理、常用手段和落地方式，兼顾理论与工程实操。\n一、算子调度\n核心目标：合理安排算子执行顺序、硬件资源、内存与并行策略，避免空闲、等待、资源争抢。\n1. 核心概念\n算子会组成一张计算图（DAG 有向无环图），调度就是遍历这张图，决定：哪个算子先跑、跑在哪块硬件、何时读写数据。\n2. 主流调度策略\n（1）拓扑序调度（最基础）\n按照依赖关系执行：前置算子跑完",
+      "offsetHeight": 3201,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46397294246404610"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 2039,
+          "textPreview": "结合前面的算子基础，分调度和优化两部分，讲清原理、常用手段和落地方式，兼顾理论与工程实操。\n一、算子调度\n核心目标：合理安排算子执行顺序、硬件资源、内存与并行策略，避免空闲、等待、资源争抢。\n1. 核心概念\n算子会组成一张计算图（DAG 有向无环图），调度就是遍历这张图，决定：哪个算子先跑、跑在哪块"
+        }
+      ]
+    },
+    {
+      "idx": 5,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 2,
+      "textPreview": "好的",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46404832318018562"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 2,
+          "textPreview": "好的"
+        }
+      ]
+    },
+    {
+      "idx": 6,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 3241,
+      "textPreview": "结合工业界常用的 TensorRT、ONNX Runtime(ORT)，分实操配置、核心参数、调优手段、常见踩坑讲解，同时搭配对应算子优化 / 调度场景，上手即用。\n一、TensorRT（主流 GPU 推理优化，英伟达生态首选）\nTensorRT 核心能力：计算图重构、算子融合、层融合、精度量化、显存复用、多流调度。\n1. 基础工作流程\n模型 (ONNX) → 构建引擎 (Engine) → 序列",
+      "offsetHeight": 4630,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46404832318023938"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 3241,
+          "textPreview": "结合工业界常用的 TensorRT、ONNX Runtime(ORT)，分实操配置、核心参数、调优手段、常见踩坑讲解，同时搭配对应算子优化 / 调度场景，上手即用。\n一、TensorRT（主流 GPU 推理优化，英伟达生态首选）\nTensorRT 核心能力：计算图重构、算子融合、层融合、精度量化、显"
+        }
+      ]
+    },
+    {
+      "idx": 7,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 14,
+      "textPreview": "AI 模型用什么工具可视化？",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46405456343414274"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 14,
+          "textPreview": "AI 模型用什么工具可视化？"
+        }
+      ]
+    },
+    {
+      "idx": 8,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 2702,
+      "textPreview": "按使用场景、上手难度、功能侧重分类，整理主流可视化工具，附用途、优缺点、适用场景和简单用法，覆盖计算图 / 算子、张量、训练过程、推理链路全场景。\n一、模型结构 / 算子计算图可视化（核心：看算子、网络拓扑）\n1. Netron（首选，跨框架、最轻量）\n主打：查看 ONNX、TensorRT、PyTorch、TensorFlow、Caffe 模型结构、算子、张量维度、权重信息\n\n特点：单机桌面软件",
+      "offsetHeight": 3554,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46405456343423234"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 2702,
+          "textPreview": "按使用场景、上手难度、功能侧重分类，整理主流可视化工具，附用途、优缺点、适用场景和简单用法，覆盖计算图 / 算子、张量、训练过程、推理链路全场景。\n一、模型结构 / 算子计算图可视化（核心：看算子、网络拓扑）\n1. Netron（首选，跨框架、最轻量）\n主打：查看 ONNX、TensorRT、PyT"
+        }
+      ]
+    },
+    {
+      "idx": 9,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 10,
+      "textPreview": "Netron安装包？",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46402312375959298"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 10,
+          "textPreview": "Netron安装包？"
+        }
+      ]
+    },
+    {
+      "idx": 10,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 459,
+      "textPreview": "搜索 2 个关键词，参考 12 篇资料✅ 三种获取 Netron 的方式（官方、安全、最新）\n\n1) 在线版（不用安装，直接用）\n浏览器打开：直接拖入 .onnx/.pt/.trt 等模型文件即可查看。\n\n2) 桌面客户端（Windows /macOS/ Linux）\n官方下载页（始终最新版）：\n\nWindows：下载 Netron-Setup-x.x.x.exe，双击安装\nmacOS：下载 Ne",
+      "offsetHeight": 1122,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46402312375965954"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 459,
+          "textPreview": "搜索 2 个关键词，参考 12 篇资料✅ 三种获取 Netron 的方式（官方、安全、最新）\n\n1) 在线版（不用安装，直接用）\n浏览器打开：直接拖入 .onnx/.pt/.trt 等模型文件即可查看。\n\n2) 桌面客户端（Windows /macOS/ Linux）\n官方下载页（始终最新版）：\n\n"
+        }
+      ]
+    },
+    {
+      "idx": 11,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 23,
+      "textPreview": "算子优化是直接编辑模型，还是改什么代码去配置？",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46401313242162178"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 23,
+          "textPreview": "算子优化是直接编辑模型，还是改什么代码去配置？"
+        }
+      ]
+    },
+    {
+      "idx": 12,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 3476,
+      "textPreview": "先给核心结论：绝大多数场景不手动改模型、不手写算子，靠配置参数、框架开关、编译流程完成优化；只有极致调优才会手写算子 / 改写内核。\n下面分场景讲清楚改哪里、怎么配，结合你之前用的 TensorRT、ONNX Runtime、PyTorch 逐一说明。\n\n一、先分清两类优化动作\n\n图级 / 调度 / 融合 / 量化优化（90% 工程场景）✅ 不改模型文件、不修改网络代码✅ 只改推理框架的配置代码 ",
+      "offsetHeight": 4531,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46401313242171138"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 3476,
+          "textPreview": "先给核心结论：绝大多数场景不手动改模型、不手写算子，靠配置参数、框架开关、编译流程完成优化；只有极致调优才会手写算子 / 改写内核。\n下面分场景讲清楚改哪里、怎么配，结合你之前用的 TensorRT、ONNX Runtime、PyTorch 逐一说明。\n\n一、先分清两类优化动作\n\n图级 / 调度 /"
+        }
+      ]
+    },
+    {
+      "idx": 13,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 10,
+      "textPreview": "openvino呢？",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46403328233092098"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 10,
+          "textPreview": "openvino呢？"
+        }
+      ]
+    },
+    {
+      "idx": 14,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 1730,
+      "textPreview": "搜索 2 个关键词，参考 12 篇资料结论先讲：OpenVINO 算子优化不改原始模型，也很少手写算子；主要靠「离线转换配置 + 推理时参数」来做。\n下面按你关心的 “改哪里、怎么配、什么时候要写代码” 说清楚。\n\n一、OpenVINO 基本流程（不改原始模型）\n原始模型（ONNX/TensorFlow/PyTorch）→ Model Optimizer（mo） 转成 IR（.xml + .bin",
+      "offsetHeight": 2412,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46403328233102338"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 1730,
+          "textPreview": "搜索 2 个关键词，参考 12 篇资料结论先讲：OpenVINO 算子优化不改原始模型，也很少手写算子；主要靠「离线转换配置 + 推理时参数」来做。\n下面按你关心的 “改哪里、怎么配、什么时候要写代码” 说清楚。\n\n一、OpenVINO 基本流程（不改原始模型）\n原始模型（ONNX/TensorFl"
+        }
+      ]
+    },
+    {
+      "idx": 15,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 6,
+      "textPreview": "算子 英文？",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46646133783778818"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 6,
+          "textPreview": "算子 英文？"
+        }
+      ]
+    },
+    {
+      "idx": 16,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 319,
+      "textPreview": "算子 标准英文\n1、深度学习 / AI 算子（最常用）\nOperator（简写：Op）\n\n复数：Operators / Ops行业口语：op、kernel op例：\nConv Op 卷积算子\nOp fusion = 算子融合（你前面学的）\n\n2、数学算子\nOperator（数学运算符）\n3、GPU 底层计算核算子\nKernel / Compute KernelCUDA 里算子内核叫：GPU Ker",
+      "offsetHeight": 764,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46646133783788034"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 319,
+          "textPreview": "算子 标准英文\n1、深度学习 / AI 算子（最常用）\nOperator（简写：Op）\n\n复数：Operators / Ops行业口语：op、kernel op例：\nConv Op 卷积算子\nOp fusion = 算子融合（你前面学的）\n\n2、数学算子\nOperator（数学运算符）\n3、GPU "
+        }
+      ]
+    },
+    {
+      "idx": 17,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 2,
+      "textPreview": "好的",
+      "offsetHeight": 94,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div class=\"flex flex-row w-full justify-end w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent data-[attr=select-mode]:-mt-10 ",
+      "attrs": {
+        "data-observe-row": "block_46648397001921282"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 2,
+          "textPreview": "好的"
+        }
+      ]
+    },
+    {
+      "idx": 18,
+      "tag": "DIV",
+      "cls": " v_list_row",
+      "childCount": 1,
+      "textLen": 904,
+      "textPreview": "AI 算子中英术语对照表（推理 / 优化专用，日常写代码、看文档通用）\n一、基础通用\n表格英文中文备注Operator / Op算子行业简写 Op，最核心Kernel内核 / 计算核GPU 底层实现叫 kernelTensor张量算子输入输出数据Compute Graph计算图Op 串联组成 DAG 图Node节点计算图里单个算子节点\n二、算子优化高频词（你前面学的融合、调度）\n表格英文中文Op ",
+      "offsetHeight": 2593,
+      "innerHTML": "<div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full inner-item-BjaxFt\" data-target-id=\"message-box-target-id\"><div class=\"w-full\"><div data-copy-telemetry=\"right_click_copy\" class=\"flex flex-row w-full w-full max-w-full s-font-base text-s-color-text-secondary p-0 rounded-s-radius-s bg-transparent grou",
+      "attrs": {
+        "data-observe-row": "block_46648397001925890"
+      },
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": " v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "enableSizeNotifyDeferred",
+            "wrapperStyle",
+            "onResize",
+            "wrapperClassName"
+          ],
+          "v_enableSizeNotifyDeferred": "true",
+          "v_wrapperStyle": {
+            "keys": [
+              "width",
+              "top",
+              "left",
+              "position",
+              "--cls",
+              "transform",
+              "--vlist-row-transform-y"
+            ]
+          },
+          "v_wrapperClassName": " v_list_row"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17"
+          ],
+          "v_0": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_1": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_2": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_3": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_4": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_5": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_6": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_7": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_8": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          },
+          "v_9": {
+            "keys": [
+              "$$typeof",
+              "type",
+              "key",
+              "ref",
+              "props",
+              "_owner"
+            ]
+          }
+        },
+        {
+          "depth": 3,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 4,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 7,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 9,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 1,
+          "textLen": 904,
+          "textPreview": "AI 算子中英术语对照表（推理 / 优化专用，日常写代码、看文档通用）\n一、基础通用\n表格英文中文备注Operator / Op算子行业简写 Op，最核心Kernel内核 / 计算核GPU 底层实现叫 kernelTensor张量算子输入输出数据Compute Graph计算图Op 串联组成 DAG"
+        }
+      ]
+    },
+    {
+      "idx": 19,
+      "tag": "DIV",
+      "cls": "v_list_row",
+      "childCount": 1,
+      "textLen": 0,
+      "textPreview": "",
+      "offsetHeight": 42,
+      "innerHTML": "<div><div class=\"v_list_bottom_indicator-nnTzdE\" style=\"width: 0px; height: 50px;\"></div><div><div class=\"pl-8 pr-0 w-full max-dbx-xs:supports-[-webkit-overflow-scrolling:touch]:pr-12\"><div class=\"my-0 w-full mx-auto max-w-(--content-max-width) has-[.side-by-side-messages]:mx-0 has-[.side-by-side-messages]:max-w-full\"><div class=\"w-full bottom-item-ProfSp\"><div class=\"bottom-placeholder-SIjKrM\"></div><div class=\"bottom-placeholder-intersect-input-NZn32y max-dbx-xs:hidden\"></div></div></div></div",
+      "fiberChain": [
+        {
+          "depth": 0,
+          "props": [
+            "className"
+          ],
+          "v_className": "v_list_row"
+        },
+        {
+          "depth": 1,
+          "props": [
+            "className"
+          ],
+          "v_className": "list_items"
+        },
+        {
+          "depth": 2,
+          "props": [
+            "value"
+          ],
+          "v_value": {
+            "keys": [
+              "observe"
+            ]
+          }
+        },
+        {
+          "depth": 4,
+          "props": [
+            "className"
+          ],
+          "v_className": "scroller_content"
+        },
+        {
+          "depth": 5,
+          "props": [
+            "className",
+            "onWheel",
+            "onMouseDown",
+            "onMouseUp",
+            "onTouchStart",
+            "onTouchEnd"
+          ],
+          "v_className": "scroller v_list_scroller-BxcoIX"
+        },
+        {
+          "depth": 6,
+          "props": [
+            "className"
+          ]
+        },
+        {
+          "depth": 7,
+          "props": [
+            "wrapperStyle",
+            "enableSizeNotifyDeferred",
+            "onResize"
+          ],
+          "v_wrapperStyle": {
+            "keys": [
+              "height"
+            ]
+          },
+          "v_enableSizeNotifyDeferred": "true"
+        },
+        {
+          "depth": 8,
+          "props": [
+            "className",
+            "lock",
+            "enableSizeNotifyDeferred",
+            "onScroll",
+            "onScrollEnd",
+            "onContainerResize",
+            "scrollingClassName",
+            "scrollEndDelay"
+          ],
+          "v_className": "v_list_scroller-BxcoIX",
+          "v_lock": "false",
+          "v_enableSizeNotifyDeferred": "true",
+          "v_scrollingClassName": "show-scrollbar-thumb-Z56ba3",
+          "v_scrollEndDelay": "400"
+        },
+        {
+          "depth": 9,
+          "props": [
+            "className",
+            "bufferSize",
+            "minimumBufferDistance",
+            "numberOfRows",
+            "numberOfSections",
+            "recordForRowAt",
+            "scrollingClassName",
+            "keyMapper",
+            "dataHash",
+            "renderRow",
+            "onRowResize",
+            "headerHeight",
+            "renderHeader",
+            "forceRenderHeader",
+            "footerHeight",
+            "renderFooter",
+            "forceRenderFooter",
+            "sectionHeaderHeight",
+            "scrollToRow",
+            "variableHeight"
+          ],
+          "v_className": "v_list_scroller-BxcoIX",
+          "v_bufferSize": "6",
+          "v_minimumBufferDistance": "2",
+          "v_numberOfRows": "1",
+          "v_numberOfSections": "20",
+          "v_scrollingClassName": "show-scrollbar-thumb-Z56ba3",
+          "v_dataHash": "1"
+        }
+      ],
+      "directChildren": [
+        {
+          "tag": "DIV",
+          "cls": "",
+          "childCount": 2,
+          "textLen": 0,
+          "textPreview": ""
+        }
+      ]
+    }
+  ]
+}

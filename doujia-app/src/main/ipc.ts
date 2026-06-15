@@ -1,0 +1,2906 @@
+import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
+import { copyFileSync, existsSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import {
+  listConversations,
+  getConversation,
+  getConversationByDoubaoId,
+  getConversationByVendorId,
+  hasCorruptRoles,
+  getLocalTimestampMap,
+  getLocalTimestampMapByVendor,
+  searchConversations,
+  batchUpdateStatus,
+  purgeConversations,
+  upsertConversation,
+  updateConversationTimestamps,
+  updateConversationTimestampsByVendor,
+  listTags,
+  createTag,
+  updateTag,
+  deleteTag,
+  batchAssignTags,
+  batchRemoveTags,
+  listKnowledgeCards,
+  getKnowledgeCard,
+  createKnowledgeCard,
+  updateKnowledgeCard,
+  deleteKnowledgeCard,
+  updateConversationSummary,
+  getSetting,
+  setSetting,
+  getAllSettings,
+  getDbStats,
+  fixBadTitles
+} from './database'
+import { getEngine, getAllEngines, getAllVendorInfo } from './engines/registry'
+import {
+  classifyConversations,
+  summarizeConversation,
+  suggestCleanup,
+  extractKnowledge,
+  testConnection,
+  clusterTopics
+} from './ai-engine'
+import {
+  exportMarkdown,
+  exportHtml,
+  exportPdf,
+  exportCardMarkdown,
+  generateSnippet,
+  batchExportMarkdown
+} from './export'
+import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
+
+function ok<T>(data: T) {
+  return { success: true, data }
+}
+
+function fail(code: string, message: string) {
+  return { success: false, error: { code, message } }
+}
+
+export function registerIpcHandlers(): void {
+  // Fix bad titles on startup (one-time repair)
+  try {
+    const titlesFixed = fixBadTitles()
+    if (titlesFixed > 0) {
+      console.log(`[startup] Fixed ${titlesFixed} conversation titles`)
+    }
+  } catch (err) {
+    console.warn('[startup] fixBadTitles failed:', err)
+  }
+
+  // ─── Conversations ────────────────────────────────
+
+  ipcMain.handle('conversations:list', async (_e, params) => {
+    try {
+      return ok(listConversations(params))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:get', async (_e, id: string) => {
+    try {
+      const conv = getConversation(id)
+      if (!conv) return fail('NOT_FOUND', 'Conversation not found')
+      return ok(conv)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:batch-delete', async (_e, ids: string[]) => {
+    try {
+      console.log('[delete] Deleting conversations:', ids)
+      const count = batchUpdateStatus(ids, 'deleted')
+      console.log('[delete] Deleted count:', count)
+      return ok({ deletedCount: count })
+    } catch (err: any) {
+      console.error('[delete] Error:', err.message)
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:batch-archive', async (_e, ids: string[]) => {
+    try {
+      const count = batchUpdateStatus(ids, 'archived')
+      return ok({ archivedCount: count })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:batch-status', async (_e, ids: string[], status: string) => {
+    try {
+      const count = batchUpdateStatus(ids, status)
+      return ok({ updatedCount: count })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:restore', async (_e, ids: string[]) => {
+    try {
+      const count = batchUpdateStatus(ids, 'active')
+      return ok({ restoredCount: count })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:purge', async (_e, ids: string[]) => {
+    try {
+      const count = purgeConversations(ids)
+      return ok({ purgedCount: count })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:search', async (_e, params) => {
+    try {
+      return ok(searchConversations(params))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // ─── Doubao View ──────────────────────────────────
+
+  ipcMain.handle('doubao:show-view', async (_e, show: boolean) => {
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    const doubaoView = (global as any).__doubaoView as BrowserView | null
+    if (!mainWindow || !doubaoView) return
+
+    if (show) {
+      const bounds = mainWindow.getContentBounds()
+      // Leave space for the top tab bar (~48px) and sidebar (~200px)
+      doubaoView.setBounds({
+        x: 0,
+        y: 48,
+        width: bounds.width,
+        height: bounds.height - 48
+      })
+    } else {
+      doubaoView.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+    }
+  })
+
+  // --- Network capture: intercept doubao API calls to learn delete protocol ---
+  ipcMain.handle('doubao:start-network-capture', async () => {
+    const doubaoView = (global as any).__doubaoView as BrowserView | null
+    if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
+
+    const captured: any[] = []
+    ;(global as any).__capturedRequests = captured
+
+    // Monkey-patch fetch and XMLHttpRequest in the page to capture request bodies
+    await doubaoView.webContents.executeJavaScript(`
+      (() => {
+        if (window.__netCaptureActive) return;
+        window.__netCaptureActive = true;
+        window.__capturedAPICalls = [];
+
+        // Patch fetch
+        const origFetch = window.fetch;
+        window.fetch = async function(...args) {
+          const req = args[0];
+          const opts = args[1] || {};
+          const url = typeof req === 'string' ? req : (req.url || '');
+          let body = null;
+          if (opts.body) {
+            try { body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body); } catch(e) { body = String(opts.body); }
+          } else if (req && typeof req !== 'string' && req.body) {
+            try {
+              const cloned = req.clone();
+              body = await cloned.text();
+            } catch(e) {}
+          }
+          const entry = {
+            type: 'fetch',
+            url: url,
+            method: opts.method || 'GET',
+            headers: opts.headers ? JSON.parse(JSON.stringify(opts.headers)) : {},
+            body: body,
+            timestamp: Date.now()
+          };
+          window.__capturedAPICalls.push(entry);
+          console.log('[net-capture] fetch:', entry.method, url, body ? body.substring(0, 500) : '');
+          const resp = await origFetch.apply(this, args);
+          // Capture response
+          try {
+            const cloned = resp.clone();
+            const respText = await cloned.text();
+            entry.response = respText.substring(0, 2000);
+            entry.status = resp.status;
+            console.log('[net-capture] response:', resp.status, respText.substring(0, 500));
+          } catch(e) {}
+          return resp;
+        };
+
+        // Patch XMLHttpRequest
+        const origOpen = XMLHttpRequest.prototype.open;
+        const origSend = XMLHttpRequest.prototype.send;
+        const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+        XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+          this.__captureMethod = method;
+          this.__captureUrl = url;
+          this.__captureHeaders = {};
+          return origOpen.apply(this, [method, url, ...rest]);
+        };
+        XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+          if (this.__captureHeaders) this.__captureHeaders[name] = value;
+          return origSetHeader.apply(this, [name, value]);
+        };
+        XMLHttpRequest.prototype.send = function(body) {
+          const entry = {
+            type: 'xhr',
+            url: this.__captureUrl,
+            method: this.__captureMethod,
+            headers: this.__captureHeaders || {},
+            body: body ? String(body).substring(0, 2000) : null,
+            timestamp: Date.now()
+          };
+          window.__capturedAPICalls.push(entry);
+          console.log('[net-capture] XHR:', entry.method, entry.url, body ? String(body).substring(0, 500) : '');
+          console.log('[net-capture] XHR headers:', JSON.stringify(entry.headers));
+          this.addEventListener('load', () => {
+            try {
+              entry.response = this.responseText.substring(0, 2000);
+              entry.status = this.status;
+              console.log('[net-capture] XHR response:', this.status, this.responseText.substring(0, 500));
+            } catch(e) {}
+          });
+          return origSend.apply(this, [body]);
+        };
+        console.log('[net-capture] Network capture started');
+      })()
+    `)
+
+    console.log('[net-capture] Network capture activated on doubao view')
+    return ok({ message: 'Network capture started. Delete a conversation on doubao, then call doubao:get-captured-requests' })
+  })
+
+  ipcMain.handle('doubao:get-captured-requests', async () => {
+    const doubaoView = (global as any).__doubaoView as BrowserView | null
+    if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
+
+    const captured = await doubaoView.webContents.executeJavaScript(`
+      JSON.parse(JSON.stringify(window.__capturedAPICalls || []))
+    `)
+
+    console.log(`[net-capture] Retrieved ${captured.length} captured requests`)
+    for (const req of captured) {
+      console.log(`[net-capture] ${req.type} ${req.method} ${req.url}`)
+      if (req.body) console.log(`[net-capture]   body: ${req.body.substring(0, 500)}`)
+      if (req.response) console.log(`[net-capture]   resp: ${req.response.substring(0, 500)}`)
+    }
+
+    return ok({ requests: captured })
+  })
+
+  ipcMain.handle('doubao:sync-delete', async (_e, doubaoIds: string[]) => {
+    const doubaoView = (global as any).__doubaoView as BrowserView | null
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!doubaoView || !mainWindow) return fail('VIEW_NOT_READY', 'Doubao view not ready')
+
+    let successCount = 0
+    const failedIds: string[] = []
+
+    // Step 1: Extract the query params doubao uses for API calls
+    // We do this by intercepting XHR and finding the common query string
+    const queryStr = await doubaoView.webContents.executeJavaScript(`
+      (() => {
+        // Method 1: Check if we already captured params from network interceptor
+        if (window.__capturedAPICalls) {
+          for (const call of window.__capturedAPICalls) {
+            if (call.url && call.url.includes('/im/')) {
+              const qIdx = call.url.indexOf('?');
+              if (qIdx > 0) return call.url.substring(qIdx);
+            }
+          }
+        }
+
+        // Method 2: Look for params embedded in the page via Performance API
+        const entries = performance.getEntriesByType('resource');
+        for (const e of entries) {
+          if (e.name && e.name.includes('/im/chain/recent_conv')) {
+            const qIdx = e.name.indexOf('?');
+            if (qIdx > 0) {
+              // Strip the domain part if present
+              const url = new URL(e.name, window.location.origin);
+              return url.search;
+            }
+          }
+        }
+
+        // Method 3: Look for any doubao API call with version_code param
+        for (const e of entries) {
+          if (e.name && e.name.includes('version_code=') && e.name.includes('device_id=')) {
+            const url = new URL(e.name, window.location.origin);
+            return url.search;
+          }
+        }
+
+        return '';
+      })()
+    `)
+
+    console.log(`[sync-delete] Extracted query params: ${queryStr ? queryStr.substring(0, 100) + '...' : '(empty)'}`)
+
+    // Use doubao's internal API: POST /im/conversation/batch_del_user_conv
+    for (let i = 0; i < doubaoIds.length; i++) {
+      const doubaoId = doubaoIds[i]
+      try {
+        mainWindow.webContents.send('doubao:sync-delete-progress', {
+          current: i + 1,
+          total: doubaoIds.length,
+          currentId: doubaoId
+        })
+
+        console.log(`[sync-delete] Calling delete API for conversation: ${doubaoId}`)
+
+        const result = await doubaoView.webContents.executeJavaScript(`
+          new Promise(async (resolve) => {
+            try {
+              const seqId = crypto.randomUUID ? crypto.randomUUID() :
+                'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                  const r = Math.random() * 16 | 0;
+                  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+                });
+
+              const url = '/im/conversation/batch_del_user_conv' + decodeURIComponent('${encodeURIComponent(queryStr)}');
+
+              const body = JSON.stringify({
+                cmd: 4171,
+                uplink_body: {
+                  batch_delete_user_conversation_uplink_body: {
+                    conversation_id: ['${doubaoId}'],
+                    delete_all: false,
+                    conversation_type: 3
+                  }
+                },
+                sequence_id: seqId,
+                channel: 2,
+                version: '1'
+              });
+
+              const resp = await fetch(url, {
+                method: 'POST',
+                headers: {
+                  'Accept': 'application/json, text/plain, */*',
+                  'Content-Type': 'application/json; encoding=utf-8',
+                  'Agw-Js-Conv': 'str'
+                },
+                body: body
+              });
+              const text = await resp.text();
+              try {
+                const data = JSON.parse(text);
+                resolve({
+                  success: data.status_code === 0,
+                  status: resp.status,
+                  statusCode: data.status_code,
+                  statusDesc: data.status_desc,
+                  result: data.downlink_body?.batch_delete_user_conversation_downlink_body?.result,
+                  url: url.substring(0, 200)
+                });
+              } catch(e) {
+                resolve({ success: false, status: resp.status, error: 'parse_error', responseText: text.substring(0, 500), url: url.substring(0, 200) });
+              }
+            } catch(e) {
+              resolve({ success: false, error: 'fetch_error', message: e.message });
+            }
+          })
+        `)
+
+        console.log(`[sync-delete] API result for ${doubaoId}:`, JSON.stringify(result))
+
+        if (result.success) {
+          successCount++
+          console.log(`[sync-delete] Successfully deleted ${doubaoId}`)
+        } else {
+          console.log(`[sync-delete] API failed for ${doubaoId}: status=${result.status} statusCode=${result.statusCode} desc=${result.statusDesc}`)
+          failedIds.push(doubaoId)
+        }
+      } catch (err: any) {
+        console.error(`[sync-delete] Error deleting ${doubaoId}:`, err.message)
+        failedIds.push(doubaoId)
+      }
+    }
+
+    return ok({ successCount, failedIds })
+  })
+
+  // ─── Vendor-agnostic sync-delete (multi-platform) ───────
+  ipcMain.handle('vendor:sync-delete', async (_e, vendorName: string, vendorIds: string[]) => {
+    const engine = getEngine(vendorName)
+    if (!engine) return fail('UNKNOWN_VENDOR', `Unknown vendor: ${vendorName}`)
+
+    const getOrCreateVendorView = (global as any).__getOrCreateVendorView as ((name: string) => BrowserView | null) | undefined
+    const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!view || !mainWindow) return fail('VIEW_NOT_READY', `${engine.displayName} view not ready`)
+
+    let successCount = 0
+    const failedIds: string[] = []
+
+    // Extract query params using engine-specific script
+    const queryStr = await view.webContents.executeJavaScript(engine.getExtractQueryParamsScript())
+    console.log(`[vendor:sync-delete][${vendorName}] Extracted query params: ${queryStr ? queryStr.substring(0, 100) + '...' : '(empty)'}`)
+
+    for (let i = 0; i < vendorIds.length; i++) {
+      const vid = vendorIds[i]
+      // Skip fake/local-only IDs that were never on the vendor's platform
+      if (vid.startsWith('page_') || vid.startsWith('local_')) {
+        successCount++
+        continue
+      }
+      try {
+        mainWindow.webContents.send('vendor:sync-delete-progress', {
+          vendor: vendorName,
+          current: i + 1,
+          total: vendorIds.length,
+          currentId: vid
+        })
+
+        const req = engine.buildDeleteRequest([vid], queryStr, '')
+        console.log(`[vendor:sync-delete][${vendorName}] Calling delete API for: ${vid}`)
+
+        // Execute the fetch inside the BrowserView context (to use the platform's cookies/session)
+        const result = await view.webContents.executeJavaScript(`
+          new Promise(async (resolve) => {
+            try {
+              const resp = await fetch(${JSON.stringify(req.url)}, {
+                method: ${JSON.stringify(req.method)},
+                headers: ${JSON.stringify(req.headers)},
+                body: ${JSON.stringify(req.body)}
+              });
+              const text = await resp.text();
+              try {
+                const data = JSON.parse(text);
+                resolve({ success: true, status: resp.status, data });
+              } catch(e) {
+                resolve({ success: false, status: resp.status, error: 'parse_error', responseText: text.substring(0, 500) });
+              }
+            } catch(e) {
+              resolve({ success: false, error: 'fetch_error', message: e.message });
+            }
+          })
+        `)
+
+        const parsed = engine.parseDeleteResponse(result.data || result)
+        if (parsed.success) {
+          successCount++
+          console.log(`[vendor:sync-delete][${vendorName}] Successfully deleted ${vid}`)
+        } else {
+          console.log(`[vendor:sync-delete][${vendorName}] API failed for ${vid}:`, JSON.stringify(result))
+          failedIds.push(vid)
+        }
+      } catch (err: any) {
+        console.error(`[vendor:sync-delete][${vendorName}] Error deleting ${vid}:`, err.message)
+        failedIds.push(vid)
+      }
+    }
+
+    return ok({ successCount, failedIds })
+  })
+
+  // ─── Vendor info ────────────────────────────────────────
+  ipcMain.handle('vendor:list', async () => {
+    return ok(getAllVendorInfo())
+  })
+
+  ipcMain.handle('vendor:set-enabled', async (_e, vendorName: string, enabled: boolean) => {
+    try {
+      setSetting(`vendor_enabled_${vendorName}`, enabled ? 'true' : 'false')
+      return ok({ vendorName, enabled })
+    } catch (err: any) {
+      return fail('SETTINGS_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('vendor:show-view', async (_e, vendorName: string, show: boolean) => {
+    const getOrCreateVendorView = (global as any).__getOrCreateVendorView as ((name: string) => BrowserView | null) | undefined
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!mainWindow) return fail('VIEW_NOT_READY', 'Main window not ready')
+
+    if (show) {
+      // Lazy-create if needed
+      const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+      if (!view) return fail('VIEW_NOT_READY', `Cannot create view for ${vendorName}`)
+
+      const sidebarWidth = 180
+      const [width, height] = mainWindow.getContentSize()
+      view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
+      mainWindow.addBrowserView(view)
+    } else {
+      const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
+      const view = vendorViews?.get(vendorName)
+      if (view) mainWindow.removeBrowserView(view)
+    }
+    return ok(null)
+  })
+
+  // Switch active vendor: hide all others, show target (lazy-create)
+  ipcMain.handle('vendor:switch', async (_e, vendorName: string) => {
+    const getOrCreateVendorView = (global as any).__getOrCreateVendorView as ((name: string) => BrowserView | null) | undefined
+    const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!mainWindow) return fail('VIEW_NOT_READY', 'Main window not ready')
+
+    // Hide all existing vendor views
+    if (vendorViews) {
+      for (const view of vendorViews.values()) {
+        mainWindow.removeBrowserView(view)
+      }
+    }
+
+    // Create/show the target vendor view
+    const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+    if (!view) return fail('VIEW_NOT_READY', `Cannot create view for ${vendorName}`)
+
+    const sidebarWidth = 180
+    const [width, height] = mainWindow.getContentSize()
+    view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
+    mainWindow.addBrowserView(view)
+
+    // Save as active vendor
+    setSetting('active_vendor', vendorName)
+
+    return ok(null)
+  })
+
+  // Diagnostic: inspect current Doubao page DOM structure
+  ipcMain.handle('doubao:diagnose-dom', async () => {
+    const doubaoView = (global as any).__doubaoView as BrowserView | null
+    if (!doubaoView) return { error: 'no view' }
+    try {
+      return await doubaoView.webContents.executeJavaScript(`
+        (() => {
+          var url = window.location.href;
+          var listItems = document.querySelector('.list_items');
+          var listItemsInfo = null;
+          if (listItems) {
+            var children = listItems.children;
+            var childInfo = [];
+            for (var i = 0; i < Math.min(children.length, 20); i++) {
+              var c = children[i];
+              childInfo.push({
+                tag: c.tagName,
+                className: (c.className || '').slice(0, 200),
+                textLen: (c.textContent || '').trim().length,
+                textPreview: (c.textContent || '').trim().slice(0, 80),
+                hasIndicator: c.innerHTML.indexOf('v_list_top_indicator') !== -1 || c.innerHTML.indexOf('v_list_bottom_indicator') !== -1,
+                hasCopyTelemetry: !!c.querySelector('[data-copy-telemetry]'),
+                childCount: c.children.length
+              });
+            }
+            listItemsInfo = { childCount: children.length, children: childInfo };
+          }
+          // Find scrollable containers
+          var scrollables = [];
+          var allDivs = document.querySelectorAll('div');
+          for (var si = 0; si < allDivs.length; si++) {
+            var d = allDivs[si];
+            var st = window.getComputedStyle(d);
+            if (d.scrollHeight > d.clientHeight + 50 &&
+                (st.overflowY === 'auto' || st.overflowY === 'scroll' || st.overflowY === 'overlay') &&
+                d.clientHeight > 200) {
+              scrollables.push({
+                className: (d.className || '').slice(0, 100),
+                scrollHeight: d.scrollHeight,
+                clientHeight: d.clientHeight,
+                hasListItems: !!d.querySelector('.list_items'),
+                hasChatLinks: d.querySelectorAll('a[href*="/chat/"]').length
+              });
+            }
+          }
+          // Check for other message container selectors
+          var alternativeSelectors = [
+            '.message-list', '.chat-messages', '[class*="message"]',
+            '[class*="chat-content"]', '[class*="conversation"]',
+            '[data-testid]', '.virtual-list', '[class*="virtual"]'
+          ];
+          var altResults = {};
+          for (var ai = 0; ai < alternativeSelectors.length; ai++) {
+            var sel = alternativeSelectors[ai];
+            var els = document.querySelectorAll(sel);
+            if (els.length > 0) altResults[sel] = els.length;
+          }
+          return {
+            url: url,
+            listItems: listItemsInfo,
+            scrollables: scrollables,
+            alternativeSelectors: altResults,
+            bodyChildCount: document.body.children.length,
+            title: document.title
+          };
+        })()
+      `)
+    } catch (e) {
+      return { error: String(e) }
+    }
+  })
+
+  // Probe doubao DOM to discover hover menu structure for a conversation
+  ipcMain.handle('doubao:probe-delete-menu', async (_e, doubaoId: string) => {
+    const doubaoView = (global as any).__doubaoView as BrowserView | null
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!doubaoView || !mainWindow) return fail('VIEW_NOT_READY', 'Doubao view not ready')
+
+    // Temporarily show if hidden
+    const currentBounds = doubaoView.getBounds()
+    const isHidden = currentBounds.width === 0 || currentBounds.height === 0
+    if (isHidden) {
+      const winBounds = mainWindow.getContentBounds()
+      doubaoView.setBounds({ x: 0, y: 48, width: winBounds.width, height: winBounds.height - 48 })
+      await new Promise((r) => setTimeout(r, 500))
+    }
+
+    try {
+      const result = await doubaoView.webContents.executeJavaScript(`
+        (async () => {
+          const link = document.querySelector('a[href*="/chat/${doubaoId}"]');
+          if (!link) return { error: 'link_not_found' };
+
+          const linkInfo = {
+            id: link.id,
+            href: link.href,
+            className: link.className,
+            rect: link.getBoundingClientRect(),
+            innerHTML_length: link.innerHTML.length
+          };
+
+          // Hover
+          link.scrollIntoView({ block: 'center', behavior: 'instant' });
+          await new Promise(r => setTimeout(r, 200));
+          const rect = link.getBoundingClientRect();
+          const hoverEvents = ['pointerenter', 'pointerover', 'mouseenter', 'mouseover', 'pointermove', 'mousemove'];
+          for (const evt of hoverEvents) {
+            link.dispatchEvent(new PointerEvent(evt, {
+              bubbles: true, cancelable: true,
+              clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+              pointerId: 1, pointerType: 'mouse'
+            }));
+          }
+          await new Promise(r => setTimeout(r, 800));
+
+          // Capture what appeared after hover
+          let searchRoot = link;
+          for (let p = 0; p < 4; p++) {
+            if (searchRoot.parentElement) searchRoot = searchRoot.parentElement;
+          }
+
+          const allClickables = searchRoot.querySelectorAll('button, [role="button"], svg, [class*="action"], [class*="more"], [class*="extra"], [class*="menu"]');
+          const clickableInfo = Array.from(allClickables).map(el => ({
+            tag: el.tagName,
+            text: (el.textContent || '').trim().substring(0, 50),
+            className: (el.className || '').substring(0, 100),
+            ariaLabel: el.getAttribute('aria-label'),
+            title: el.getAttribute('title'),
+            rect: el.getBoundingClientRect(),
+            hasSvg: el.querySelector('svg') !== null,
+            childCount: el.children.length
+          }));
+
+          // Try clicking the first small icon button to see what menu appears
+          let menuInfo = null;
+          for (const btn of allClickables) {
+            const btnRect = btn.getBoundingClientRect();
+            if (btnRect.width > 0 && btnRect.width < 50 && btn.querySelector('svg')) {
+              btn.click();
+              await new Promise(r => setTimeout(r, 500));
+
+              // Capture any popup/menu that appeared
+              const popups = document.querySelectorAll('[role="menu"], [role="listbox"], [class*="menu"], [class*="popup"], [class*="popover"], [class*="dropdown"], [class*="overlay"], [class*="portal"]');
+              menuInfo = Array.from(popups).map(popup => ({
+                tag: popup.tagName,
+                className: (popup.className || '').substring(0, 200),
+                role: popup.getAttribute('role'),
+                items: Array.from(popup.querySelectorAll('*')).filter(el => el.textContent && el.children.length === 0).map(el => ({
+                  tag: el.tagName,
+                  text: (el.textContent || '').trim().substring(0, 50),
+                  className: (el.className || '').substring(0, 100)
+                })).filter(x => x.text.length > 0).slice(0, 20)
+              }));
+
+              // Dismiss by pressing Escape
+              document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+              await new Promise(r => setTimeout(r, 300));
+              break;
+            }
+          }
+
+          // Clean up hover
+          link.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+
+          return { linkInfo, clickableInfo, menuInfo };
+        })()
+      `)
+
+      console.log('[probe-delete] Result:', JSON.stringify(result, null, 2))
+      return ok(result)
+    } catch (err: any) {
+      return fail('PROBE_ERROR', err.message)
+    } finally {
+      if (isHidden) doubaoView.setBounds(currentBounds)
+    }
+  })
+
+  // ─── DOM Debug: Inspect vendor page structure ────────
+
+  // Open main window DevTools (useful for production builds where Cmd+Opt+I is disabled)
+  ipcMain.handle('debug:open-devtools', async () => {
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' })
+      return ok({ opened: true })
+    }
+    return fail('NO_WINDOW', 'Main window not available')
+  })
+
+  // Open vendor BrowserView DevTools (to see preload console.logs)
+  ipcMain.handle('debug:open-vendor-devtools', async (_e, vendorName: string) => {
+    const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
+    const view = vendorViews?.get(vendorName)
+    if (view && !view.webContents.isDestroyed()) {
+      view.webContents.openDevTools({ mode: 'detach' })
+      return ok({ opened: true, vendor: vendorName })
+    }
+    return fail('VIEW_NOT_READY', `No view for ${vendorName}`)
+  })
+
+  /**
+   * Load a vendor page and dump its DOM structure for analysis.
+   * Useful for developing new vendor engines without Playwright.
+   */
+  ipcMain.handle('debug:inspect-vendor-dom', async (_e, vendorName: string, pagePath?: string) => {
+    const engine = getEngine(vendorName)
+    if (!engine) return fail('UNKNOWN_VENDOR', `Unknown vendor: ${vendorName}`)
+
+    const getOrCreateVendorView = (global as any).__getOrCreateVendorView as ((name: string) => BrowserView | null) | undefined
+    const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!view || !mainWindow) return fail('VIEW_NOT_READY', `${engine.displayName} view not ready`)
+
+    try {
+      // Show the view so it renders
+      const sidebarWidth = 180
+      const [width, height] = mainWindow.getContentSize()
+      view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
+      if (!mainWindow.getBrowserViews().includes(view)) {
+        mainWindow.addBrowserView(view)
+      }
+
+      // Navigate to target page
+      const targetUrl = pagePath ? engine.getChatPageUrl(pagePath) : engine.homeUrl
+      console.log(`[debug:dom] Navigating to ${targetUrl}`)
+      await view.webContents.loadURL(targetUrl)
+      await new Promise((r) => setTimeout(r, 5000))
+
+      // Dump the DOM structure
+      const domInfo = await view.webContents.executeJavaScript(`
+        (() => {
+          const result = {
+            url: window.location.href,
+            title: document.title,
+            bodyClasses: document.body ? document.body.className : '',
+
+            // All links with /chat/ pattern (sidebar conversations)
+            chatLinks: Array.from(document.querySelectorAll('a[href*="/chat/"]')).map(a => ({
+              href: a.getAttribute('href'),
+              text: (a.textContent || '').trim().substring(0, 80),
+              className: (a.className || '').toString().substring(0, 100),
+              parentTag: a.parentElement ? a.parentElement.tagName : '',
+              parentClass: a.parentElement ? (a.parentElement.className || '').toString().substring(0, 100) : ''
+            })).slice(0, 30),
+
+            // All links anywhere (to discover navigation patterns)
+            allNavLinks: Array.from(document.querySelectorAll('a')).filter(a => {
+              const href = a.getAttribute('href') || '';
+              return href && !href.startsWith('http') && !href.startsWith('#');
+            }).map(a => ({
+              href: a.getAttribute('href'),
+              text: (a.textContent || '').trim().substring(0, 60)
+            })).slice(0, 40),
+
+            // Sidebar/NAV elements
+            sidebarElements: Array.from(document.querySelectorAll(
+              'nav, aside, [class*="sidebar"], [class*="nav"], [class*="drawer"], [class*="menu"]'
+            )).map(el => ({
+              tag: el.tagName,
+              className: (el.className || '').toString().substring(0, 80),
+              rect: el.getBoundingClientRect(),
+              chatLinkCount: el.querySelectorAll('a[href*="/chat/"]').length,
+              childTags: Array.from(el.children).slice(0, 5).map(c => c.tagName + (c.className ? '.' + (c.className || '').toString().substring(0, 30) : ''))
+            })),
+
+            // Main content area
+            mainContent: Array.from(document.querySelectorAll(
+              'main, [role="main"], [class*="content"], [class*="layout"]'
+            )).map(el => ({
+              tag: el.tagName,
+              className: (el.className || '').toString().substring(0, 80),
+              rect: el.getBoundingClientRect(),
+              childCount: el.children.length
+            })),
+
+            // Message-like elements (to understand chat structure)
+            messageLike: Array.from(document.querySelectorAll(
+              '[class*="message"], [class*="chat-item"], [class*="bubble"], ' +
+              '[class*="speech"], [class*="turn"], [class*="dialogue"], ' +
+              '[class*="conversation"]'
+            )).map(el => ({
+              tag: el.tagName,
+              className: (el.className || '').toString().substring(0, 120),
+              textPreview: (el.textContent || '').trim().substring(0, 80),
+              rect: { w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) }
+            })).slice(0, 20),
+
+            // All elements with 'chat' in class name
+            chatClassed: Array.from(document.querySelectorAll('[class*="chat"]')).map(el => ({
+              tag: el.tagName,
+              className: (el.className || '').toString().substring(0, 80)
+            })).slice(0, 20)
+          };
+          return result;
+        })()
+      `)
+
+      // Save to file for analysis
+      const outFile = join(app.getPath('temp'), `doujia-dom-${vendorName}-${Date.now()}.json`)
+      writeFileSync(outFile, JSON.stringify(domInfo, null, 2), 'utf-8')
+      console.log(`[debug:dom] Saved DOM dump to ${outFile}`)
+
+      return ok({ savedTo: outFile, summary: {
+        chatLinks: domInfo.chatLinks.length,
+        allNavLinks: domInfo.allNavLinks.length,
+        messageElements: domInfo.messageLike.length,
+        chatClassedElements: domInfo.chatClassed.length
+      }, domInfo })
+    } catch (err: any) {
+      return fail('DEBUG_ERROR', err.message)
+    }
+  })
+
+  // Deep probe: specifically for conversation list items and message structure
+  ipcMain.handle('debug:deep-probe-vendor', async (_e, vendorName: string) => {
+    const engine = getEngine(vendorName)
+    if (!engine) return fail('UNKNOWN_VENDOR', `Unknown vendor: ${vendorName}`)
+
+    const getOrCreateVendorView = (global as any).__getOrCreateVendorView as ((name: string) => BrowserView | null) | undefined
+    const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+    if (!view) return fail('VIEW_NOT_READY', `${engine.displayName} view not ready`)
+
+    try {
+      const probeResult = await view.webContents.executeJavaScript(`
+        (() => {
+          const result: any = {};
+
+          // 1. Specifically probe the conversation list
+          const convList = document.querySelector('.yb-tencent-yuanbao-list');
+          if (convList) {
+            result.conversationList = {
+              tag: convList.tagName,
+              className: (convList.className || '').toString(),
+              childCount: convList.children.length,
+              innerHTML_preview: convList.innerHTML.substring(0, 3000)
+            };
+
+            // Look at each child
+            result.conversationItems = Array.from(convList.children).map((child, i) => {
+              const el = child as HTMLElement;
+              const info: any = {
+                index: i,
+                tag: el.tagName,
+                className: (el.className || '').toString().substring(0, 150),
+                text: (el.textContent || '').trim().substring(0, 100),
+                childCount: el.children.length,
+                rect: { w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) },
+              };
+
+              // Find any links inside
+              const links = el.querySelectorAll('a');
+              info.linkCount = links.length;
+              if (links.length > 0) {
+                info.links = Array.from(links).slice(0, 5).map(a => ({
+                  href: a.getAttribute('href'),
+                  text: (a.textContent || '').trim().substring(0, 60)
+                }));
+              }
+
+              // Find React fiber key
+              const fiberKey = Object.keys(el).find(k => k.startsWith('__reactFiber') || k.startsWith('__reactInternalInstance'));
+              if (fiberKey) {
+                info.hasFiber = true;
+                try {
+                  let fiber = (el as any)[fiberKey];
+                  for (let d = 0; d < 20 && fiber; d++) {
+                    if (fiber.memoizedProps) {
+                      const props = fiber.memoizedProps;
+                      // Look for conversation data
+                      const dataKeys = Object.keys(props).filter(k =>
+                        typeof props[k] !== 'function' &&
+                        !k.startsWith('on') &&
+                        !k.startsWith('_') &&
+                        k !== 'children'
+                      );
+                      info.fiberProps = {};
+                      for (const k of dataKeys.slice(0, 15)) {
+                        const v = props[k];
+                        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+                          info.fiberProps[k] = String(v).substring(0, 200);
+                        } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+                          info.fiberProps[k] = Object.keys(v).slice(0, 10).join(', ');
+                        } else if (Array.isArray(v)) {
+                          info.fiberProps[k] = 'Array[' + v.length + ']';
+                        }
+                      }
+                      break;
+                    }
+                    fiber = fiber.return;
+                  }
+                } catch(e) {
+                  info.fiberError = e.message;
+                }
+              }
+
+              return info;
+            });
+          } else {
+            result.conversationList = null;
+            // Try to find it by broader search
+            const listCandidates = document.querySelectorAll('[class*="list"], [class*="conversation"], [class*="history"]');
+            result.listCandidates = Array.from(listCandidates).slice(0, 10).map(el => ({
+              tag: el.tagName,
+              className: (el.className || '').toString().substring(0, 100),
+              childCount: el.children.length,
+              textSample: (el.textContent || '').trim().substring(0, 60)
+            }));
+          }
+
+          // 2. Probe message elements inside an open conversation
+          const messageArea = document.querySelector('.agent-dialogue__content--common__content');
+          if (messageArea) {
+            result.messageArea = {
+              tag: messageArea.tagName,
+              className: (messageArea.className || '').toString().substring(0, 150),
+              childCount: messageArea.children.length,
+              innerHTML_preview: messageArea.innerHTML.substring(0, 5000)
+            };
+
+            // Look for individual messages
+            const msgSelectors = [
+              '[class*="message"]', '[class*="msg"]', '[class*="item"]',
+              '[class*="turn"]', '[class*="row"]', '[class*="bubble"]',
+              '[class*="speech"]', '[class*="dialogue"]', '[class*="chat"]',
+              '[class*="human"]', '[class*="ai"]', '[class*="bot"]',
+              '[class*="user"]', '[class*="assistant"]', '[class*="answer"]',
+              '[class*="question"]'
+            ];
+            result.messageElements = {};
+            for (const sel of msgSelectors) {
+              const els = messageArea.querySelectorAll(sel);
+              if (els.length > 0) {
+                result.messageElements[sel] = Array.from(els).slice(0, 5).map(el => ({
+                  tag: el.tagName,
+                  className: (el.className || '').toString().substring(0, 120),
+                  textPreview: (el.textContent || '').trim().substring(0, 80),
+                  roleHint: (el as HTMLElement).getAttribute('data-role') || (el as HTMLElement).getAttribute('role') || ''
+                }));
+              }
+            }
+
+            // Get ALL direct children and grandchildren with class names
+            result.messageAreaChildren = Array.from(messageArea.children).map((child, i) => {
+              const el = child as HTMLElement;
+              return {
+                index: i,
+                tag: el.tagName,
+                className: (el.className || '').toString().substring(0, 120),
+                textPreview: (el.textContent || '').trim().substring(0, 60),
+                childCount: el.children.length
+              };
+            });
+          } else {
+            result.messageArea = null;
+          }
+
+          // 3. Current URL and conversation ID
+          result.currentUrl = window.location.href;
+          result.documentTitle = document.title;
+
+          return result;
+        })()
+      `)
+
+      // Save to file
+      const outFile = join(app.getPath('temp'), `doujia-deep-probe-${vendorName}-${Date.now()}.json`)
+      writeFileSync(outFile, JSON.stringify(probeResult, null, 2), 'utf-8')
+      console.log(`[debug:deep-probe] Saved to ${outFile}`)
+
+      return ok({ savedTo: outFile, probeResult })
+    } catch (err: any) {
+      return fail('DEBUG_ERROR', err.message)
+    }
+  })
+
+  // ─── Capture ──────────────────────────────────────
+
+  // Receive auto-captured data from vendor preload DOM scrapers
+  ipcMain.on('capture:auto-captured', (_e, payload) => {
+    try {
+      if (!payload || !payload.id || !payload.messages || payload.messages.length === 0) return
+      const vendor = payload.vendor || 'doubao'
+      console.log(`[capture] auto-captured[${vendor}]: id=${payload.id}, msgs=${payload.messages.length}, title="${payload.title}"`)
+
+      const conv = upsertConversation({
+        vendor: vendor,
+        vendor_id: payload.id,
+        doubao_id: vendor === 'doubao' ? payload.id : undefined,
+        title: payload.title || '未命名对话',
+        source_url: payload.url,
+        messages: payload.messages
+      })
+
+      // Notify renderer UI
+      const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('capture:new-conversation', conv)
+      }
+    } catch (err) {
+      console.error('[capture] auto-capture error:', err)
+    }
+  })
+
+  // Receive scrape result from manual capture
+  ipcMain.on('capture:scrape-result', (_e, result) => {
+    // Stored temporarily for the pending manual capture promise
+    const resolver = (global as any).__captureResolver
+    if (resolver) {
+      ;(global as any).__captureResolver = null
+      resolver(result)
+    }
+  })
+
+  // Receive sidebar conversation list
+  ipcMain.on('capture:sidebar-result', (_e, items) => {
+    const resolver = (global as any).__sidebarResolver
+    if (resolver) {
+      ;(global as any).__sidebarResolver = null
+      resolver(items)
+    }
+  })
+
+  // Debug: log intercepted API calls to help discover doubao's actual API
+  ipcMain.on('capture:api-intercepted', (_e, info) => {
+    if (info.isList && info.fullData) {
+      console.log(`[capture] API LIST found: ${info.url} (${info.method}) keys:`, info.dataKeys)
+      // Store for import to use
+      ;(global as any).__lastApiListData = {
+        url: info.url,
+        data: info.fullData,
+        timestamp: info.timestamp
+      }
+    } else {
+      console.log(`[capture] API: ${info.url}`, info.dataKeys || info.type || '')
+    }
+  })
+
+  // Manual capture — request the active vendor's preload to scrape the DOM
+  ipcMain.handle('capture:manual', async () => {
+    const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+
+    // Determine which vendor view is currently active
+    let activeView: BrowserView | null = null
+    let activeVendor = 'doubao'
+    if (vendorViews && mainWindow) {
+      const visibleViews = mainWindow.getBrowserViews()
+      for (const [name, view] of vendorViews) {
+        if (visibleViews.includes(view)) {
+          activeView = view
+          activeVendor = name
+          break
+        }
+      }
+    }
+
+    // Fallback to doubao view for backward compat
+    if (!activeView) {
+      activeView = (global as any).__doubaoView as BrowserView | null
+    }
+    if (!activeView) return fail('VIEW_NOT_READY', 'No vendor view is active')
+
+    try {
+      // Ask preload to scrape and wait for response
+      const result = await new Promise<any>((resolve) => {
+        ;(global as any).__captureResolver = resolve
+        activeView!.webContents.send('capture:do-scrape')
+        // Timeout after 5 seconds
+        setTimeout(() => {
+          if ((global as any).__captureResolver) {
+            ;(global as any).__captureResolver = null
+            resolve(null)
+          }
+        }, 5000)
+      })
+
+      if (!result || !result.messages || result.messages.length === 0) {
+        return fail('NO_MESSAGES', '未能从页面中提取到对话内容。请确保已打开一个对话。')
+      }
+
+      const conv = upsertConversation({
+        vendor: activeVendor,
+        vendor_id: result.id,
+        doubao_id: activeVendor === 'doubao' ? result.id : undefined,
+        title: result.title,
+        source_url: result.url,
+        messages: result.messages
+      })
+
+      return ok({ ...conv, message_count: result.messages.length })
+    } catch (err: any) {
+      return fail('CAPTURE_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('capture:status', async () => {
+    const autoEnabled = getSetting('auto_capture') === 'true'
+    return ok({ autoEnabled, capturedCount: 0 })
+  })
+
+  // Import all conversations from doubao sidebar
+  ipcMain.handle('capture:import-all', async () => {
+    const doubaoView = (global as any).__doubaoView as BrowserView | null
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
+
+    try {
+      // Disable auto-capture during import to prevent title overwrites
+      doubaoView.webContents.send('capture:set-auto', false)
+
+      // Ensure we're on doubao.com chat page
+      const currentUrl = doubaoView.webContents.getURL()
+      if (!currentUrl.includes('doubao.com')) {
+        await doubaoView.webContents.loadURL('https://www.doubao.com/chat/')
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+
+      // ═══ PHASE 1: Try API interception to get ALL conversations ═══
+      console.log('[import] Phase 1: Trying API interception...')
+
+      let apiConversations: { id: string; title: string; created_at?: string; updated_at?: string }[] = []
+
+      // Check if we have cached API list data from the fetch interceptor
+      const cachedApiData = (global as any).__lastApiListData
+      if (cachedApiData && Date.now() - cachedApiData.timestamp < 60000) {
+        console.log('[import] Found cached API list data from interceptor:', cachedApiData.url)
+        try {
+          const data = cachedApiData.data
+          let items: any[] | null = null
+          if (Array.isArray(data?.data)) items = data.data
+          else if (Array.isArray(data?.conversations)) items = data.conversations
+          else if (Array.isArray(data?.items)) items = data.items
+          else if (Array.isArray(data?.list)) items = data.list
+          else if (data?.data?.conversations) items = data.data.conversations
+          else if (data?.data?.items) items = data.data.items
+          else if (data?.data?.list) items = data.data.list
+
+          if (items && items.length > 0) {
+            apiConversations = items
+              .map((item: any) => ({
+                id: String(item.id || item.conversation_id || item.conv_id || ''),
+                title: item.title || item.name || item.summary || '',
+                created_at: item.created_at || item.create_time || item.createTime || item.created || '',
+                updated_at: item.updated_at || item.update_time || item.updateTime || item.updated || item.last_message_time || ''
+              }))
+              .filter((i: any) => i.id && /^\d+$/.test(i.id))
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (apiConversations.length === 0) {
+        // Call /im/chain/recent_conv API with correct POST format + Agw-Js-Conv header
+        try {
+          apiConversations = await doubaoView.webContents.executeJavaScript(`
+            (async () => {
+              try {
+                var allConvs = [];
+                var convVersion = 0;
+                var hasMore = true;
+                var pages = 0;
+                var params = 'version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version';
+
+                while (hasMore && pages < 50) {
+                  var body = {
+                    cmd: 3200,
+                    uplink_body: {
+                      pull_recent_conv_chain_uplink_body: {
+                        limit: 20,
+                        message_count_per_conv: 0,
+                        api_version: 1,
+                        conv_version: convVersion,
+                        direction: convVersion === 0 ? 3 : 2,
+                        option: {
+                          not_need_message: true,
+                          need_complete_conversation: true,
+                          need_coco_conversation: true,
+                          need_coco_bot: true
+                        }
+                      }
+                    },
+                    sequence_id: crypto.randomUUID(),
+                    channel: 2,
+                    version: '1'
+                  };
+
+                  var resp = await fetch('/im/chain/recent_conv?' + params, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                      'Content-Type': 'application/json; encoding=utf-8',
+                      'Agw-Js-Conv': 'str'
+                    },
+                    body: JSON.stringify(body)
+                  });
+
+                  var data = await resp.json();
+                  if (data.status_code && data.status_code !== 0) break;
+
+                  var dl = data.downlink_body && data.downlink_body.pull_recent_conv_chain_downlink_body;
+                  if (!dl) break;
+
+                  var cells = dl.cells || [];
+                  if (cells.length === 0) break;
+
+                  for (var ci = 0; ci < cells.length; ci++) {
+                    var conv = cells[ci].conversation;
+                    if (!conv || !conv.conversation_id) continue;
+                    var cid = String(conv.conversation_id);
+                    if (!/^\\d+$/.test(cid)) continue;
+
+                    // Parse timestamps (seconds or milliseconds)
+                    var ut = conv.update_time ? String(conv.update_time) : '';
+                    var ct = conv.create_time ? String(conv.create_time) : '';
+                    function tsToStr(ts) {
+                      if (!ts || !/^\\d{10,13}$/.test(ts)) return '';
+                      var ms = ts.length <= 10 ? Number(ts) * 1000 : Number(ts);
+                      var d = new Date(ms);
+                      var pad = function(n) { return n.toString().padStart(2, '0'); };
+                      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+                    }
+
+                    allConvs.push({
+                      id: cid,
+                      title: conv.name || '',
+                      created_at: tsToStr(ct),
+                      updated_at: tsToStr(ut)
+                    });
+                  }
+
+                  hasMore = dl.has_more === true;
+                  if (hasMore && dl.next_conv_version) {
+                    convVersion = Number(dl.next_conv_version);
+                  } else {
+                    hasMore = false;
+                  }
+                  pages++;
+                }
+                return allConvs;
+              } catch(e) {
+                return [];
+              }
+            })()
+          `)
+        } catch (err: any) {
+          console.log('[import] API call failed:', err.message)
+        }
+      }
+
+      if (apiConversations.length > 0) {
+        console.log(`[import] API found ${apiConversations.length} conversations`)
+      } else {
+        console.log('[import] API interception found nothing')
+      }
+
+      // ═══ PHASE 2: DOM scraping with SCROLL ACCUMULATION ═══
+      // Doubao uses virtual scrolling — only ~20 items visible at a time.
+      // We scroll the sidebar incrementally and accumulate all discovered IDs.
+      // Optimization: doubao sorts newest-first, so once we find items matching
+      // local DB timestamps, we can stop scrolling.
+      console.log('[import] Phase 2: DOM scraping with scroll accumulation...')
+
+      // Pre-fetch local timestamps for early termination during scroll
+      const localTimestamps = getLocalTimestampMap()
+      console.log(`[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
+
+      // Initialize accumulation store on the page
+      await doubaoView.webContents.executeJavaScript(`window.__doujia_collected = {};`)
+
+      // Find scrollable sidebar container
+      const containerInfo = await doubaoView.webContents.executeJavaScript(`
+        (() => {
+          // Strategy 1: Find scroll-capable parent of any chat link
+          // Doubao uses virtual scroll, so scrollHeight may equal clientHeight.
+          // Detect by: overflowY is auto/scroll/overlay + contains multiple chat links + reasonable height.
+          var anyLink = document.querySelector('a[href*="/chat/"]');
+          if (anyLink) {
+            var p = anyLink.parentElement;
+            while (p && p !== document.body) {
+              var style = window.getComputedStyle(p);
+              var oy = style.overflowY;
+              if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+                  p.clientHeight > 100) {
+                var chatLinks = p.querySelectorAll('a[href*="/chat/"]');
+                if (chatLinks.length >= 2) {
+                  p.setAttribute('data-doujia-sidebar', 'true');
+                  return { found: true, strategy: 'parent-walk', scrollHeight: p.scrollHeight, clientHeight: p.clientHeight, chatLinks: chatLinks.length, overflowY: oy, tag: p.tagName, className: (p.className || '').substring(0, 80) };
+                }
+              }
+              p = p.parentElement;
+            }
+          }
+          // Strategy 2: Brute force scan
+          var allEls = document.querySelectorAll('div, nav, aside');
+          for (var el of allEls) {
+            var rect = el.getBoundingClientRect();
+            var style = window.getComputedStyle(el);
+            var oy = style.overflowY;
+            if (
+              rect.left < 400 && rect.width > 50 && rect.width < 600 &&
+              rect.height > 100 &&
+              (oy === 'auto' || oy === 'scroll' || oy === 'overlay' || oy === 'hidden')
+            ) {
+              var chatLinks = el.querySelectorAll('a[href*="/chat/"]');
+              if (chatLinks.length >= 2) {
+                el.setAttribute('data-doujia-sidebar', 'true');
+                return { found: true, strategy: 'brute-force', scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, chatLinks: chatLinks.length };
+              }
+            }
+          }
+          return { found: false };
+        })()
+      `)
+      console.log('[import] Sidebar container:', JSON.stringify(containerInfo))
+
+      // Script: collect visible items into accumulator + scroll down using wheel events
+      // NOTE: scrollTop assignment does NOT trigger doubao's virtual scroll handler.
+      // We must dispatch WheelEvent to trigger lazy loading of more conversation items.
+      const collectAndScrollScript = `
+        (() => {
+          document.querySelectorAll('a[href*="/chat/"]').forEach(function(link) {
+            var href = link.getAttribute('href') || '';
+            var match = href.match(/\\/chat\\/(\\d+)/);
+            if (match) {
+              var id = match[1];
+              if (!window.__doujia_collected[id]) {
+                var title = (link.textContent || '').trim();
+                if (title && title.length < 200) {
+                  window.__doujia_collected[id] = { title: title };
+                }
+              }
+            }
+          });
+          var container = document.querySelector('[data-doujia-sidebar="true"]');
+          if (container) {
+            // Use WheelEvent to trigger virtual scroll loading
+            container.dispatchEvent(new WheelEvent('wheel', {
+              deltaY: 300, deltaMode: 0, bubbles: true, cancelable: true
+            }));
+            // Also set scrollTop as fallback
+            container.scrollTop += container.clientHeight * 0.7;
+            // Dispatch scroll event (React virtualizers often listen on this)
+            container.dispatchEvent(new Event('scroll', { bubbles: true }));
+          }
+          return Object.keys(window.__doujia_collected).length;
+        })()
+      `
+
+      // Scroll to top first
+      if (containerInfo.found) {
+        await doubaoView.webContents.executeJavaScript(`
+          void (() => {
+            var c = document.querySelector('[data-doujia-sidebar="true"]');
+            if (c) {
+              c.scrollTop = 0;
+              c.dispatchEvent(new WheelEvent('wheel', { deltaY: -9999, deltaMode: 0, bubbles: true }));
+            }
+          })()
+        `)
+        await new Promise((r) => setTimeout(r, 800))
+      }
+
+      // Collect from initial position
+      let totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
+      console.log(`[import] Initial collection: ${totalCollected} conversations`)
+
+      // Quick fiber check function: check if the last few visible links have timestamps matching local DB
+      // Returns true if we can stop scrolling (found matching timestamps = all older items are unchanged)
+      // Also checks that ALL visible conversations exist in the local DB — if any are missing, must keep scrolling
+      const localTsJson = JSON.stringify(Object.fromEntries(localTimestamps))
+      const checkCanStopScrolling = async (): Promise<boolean> => {
+        if (localTimestamps.size === 0) return false
+        const matchResult = await doubaoView.webContents.executeJavaScript(`
+          (() => {
+            var localTs = ${localTsJson};
+            var links = document.querySelectorAll('a[href*="/chat/"]');
+            // First: check if any visible conversation is NOT in the local DB (= needs import)
+            for (var link of links) {
+              var href = link.getAttribute('href') || '';
+              var m = href.match(/\\/chat\\/(\\d+)/);
+              if (!m) continue;
+              var convId = m[1];
+              if (!localTs[convId]) return -1; // Missing from DB — must not stop
+            }
+            // Check the last few visible links (bottom of current scroll)
+            var lastLinks = Array.from(links).slice(-5);
+            var matched = 0;
+            for (var link of lastLinks) {
+              var href = link.getAttribute('href') || '';
+              var m = href.match(/\\/chat\\/(\\d+)/);
+              if (!m) continue;
+              var convId = m[1];
+              if (!localTs[convId]) continue;
+              // Get fiber update_time
+              var fiberKey = Object.keys(link).find(function(k) { return k.startsWith('__reactFiber'); });
+              if (!fiberKey) continue;
+              try {
+                var fiber = link[fiberKey];
+                var f = fiber;
+                for (var d = 0; d < 15 && f; d++) {
+                  if (f.memoizedProps) {
+                    var data = f.memoizedProps.conversation || f.memoizedProps.item || f.memoizedProps.data;
+                    if (data && data.conversation_id && data.update_time) {
+                      var ut = String(data.update_time);
+                      var ms = ut.length <= 10 ? Number(ut) * 1000 : Number(ut);
+                      var dt = new Date(ms);
+                      var pad = function(n) { return n.toString().padStart(2, '0'); };
+                      var ts = dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) + ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes()) + ':' + pad(dt.getSeconds());
+                      if (localTs[convId] === ts) matched++;
+                      break;
+                    }
+                  }
+                  f = f.return;
+                }
+              } catch(e) {}
+            }
+            return matched;
+          })()
+        `)
+        return matchResult >= 2 // If 2+ of last 5 match, safe to stop (but -1 means missing conv found)
+      }
+
+      // Check if we can skip scrolling entirely
+      let scrollEarlyStop = false
+      if (totalCollected > 0 && localTimestamps.size > 0) {
+        scrollEarlyStop = await checkCanStopScrolling()
+        if (scrollEarlyStop) {
+          console.log(`[import] Early stop: last visible items match local DB, skipping scroll`)
+        } else {
+          console.log(`[import] Cannot early stop: some conversations need import`)
+        }
+      }
+
+      if (containerInfo.found && !scrollEarlyStop) {
+        let noChangeRounds = 0
+        let previousCount = totalCollected
+        let expandAttempts = 0
+        const MAX_EXPAND = 3
+
+        for (let attempt = 0; attempt < 500; attempt++) {
+          await new Promise((r) => setTimeout(r, 600))
+          totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
+
+          if (totalCollected === previousCount) {
+            noChangeRounds++
+
+            // Log scroll position on first stall for debugging
+            if (noChangeRounds === 1) {
+              const scrollInfo = await doubaoView.webContents.executeJavaScript(`
+                (() => {
+                  var c = document.querySelector('[data-doujia-sidebar="true"]');
+                  if (!c) return 'no container';
+                  return 'scrollTop=' + c.scrollTop + ' scrollHeight=' + c.scrollHeight + ' clientHeight=' + c.clientHeight + ' links=' + document.querySelectorAll('a[href*="/chat/"]').length;
+                })()
+              `)
+              console.log(`[import] Scroll stalled: ${scrollInfo}, collected: ${totalCollected}`)
+
+              // Try rapid wheel events to aggressively trigger virtual scroll
+              await doubaoView.webContents.executeJavaScript(`
+                void (() => {
+                  var c = document.querySelector('[data-doujia-sidebar="true"]');
+                  if (!c) return;
+                  for (var i = 0; i < 5; i++) {
+                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, deltaMode: 0, bubbles: true, cancelable: true }));
+                  }
+                  c.dispatchEvent(new Event('scroll', { bubbles: true }));
+                })()
+              `)
+              await new Promise((r) => setTimeout(r, 1000))
+              // Re-collect after aggressive scroll
+              totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
+              if (totalCollected > previousCount) {
+                previousCount = totalCollected
+                noChangeRounds = 0
+                continue
+              }
+            }
+
+            // Try expanding collapsed date groups when scroll stalls (max 3 times)
+            if (noChangeRounds === 5 && expandAttempts < MAX_EXPAND) {
+              expandAttempts++
+              const countBefore = totalCollected
+              await doubaoView.webContents.executeJavaScript(`
+                (() => {
+                  var container = document.querySelector('[data-doujia-sidebar="true"]') || document.body;
+                  // Only click actual "load more" buttons, NOT aria-expanded items
+                  var btns = container.querySelectorAll('button, [role="button"]');
+                  for (var btn of btns) {
+                    var text = (btn.textContent || '').trim();
+                    var rect = btn.getBoundingClientRect();
+                    if (rect.left > 500 || rect.width > 300 || rect.height > 50 || text.length > 20) continue;
+                    var lc = text.toLowerCase();
+                    if (lc === '\\u52a0\\u8f7d\\u66f4\\u591a' || lc === '\\u67e5\\u770b\\u66f4\\u591a' ||
+                        lc === '\\u5c55\\u5f00' || lc === '\\u66f4\\u591a' ||
+                        lc === 'load more' || lc === 'show more') {
+                      btn.click();
+                    }
+                  }
+                })()
+              `)
+              await new Promise((r) => setTimeout(r, 2000))
+              // Scroll to bottom with wheel event to trigger lazy load
+              await doubaoView.webContents.executeJavaScript(`
+                void (() => {
+                  var c = document.querySelector('[data-doujia-sidebar="true"]');
+                  if (c) {
+                    c.scrollTop = c.scrollHeight;
+                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 9999, deltaMode: 0, bubbles: true }));
+                  }
+                })()
+              `)
+              await new Promise((r) => setTimeout(r, 1000))
+              totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
+              if (totalCollected > countBefore) {
+                console.log(`[import] Expand attempt ${expandAttempts}: found ${totalCollected - countBefore} new items (total: ${totalCollected})`)
+                previousCount = totalCollected
+                noChangeRounds = 0
+                continue
+              } else {
+                console.log(`[import] Expand attempt ${expandAttempts}: no new items`)
+              }
+            }
+
+            if (noChangeRounds >= 8) {
+              console.log(`[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
+              break
+            }
+          } else {
+            noChangeRounds = 0
+            if (attempt % 10 === 0) {
+              console.log(`[import] Scroll #${attempt}: ${totalCollected} items (+${totalCollected - previousCount})`)
+            }
+            previousCount = totalCollected
+
+            // Check if bottom items match local DB — if so, no need to scroll further
+            if (localTimestamps.size > 0) {
+              const canStop = await checkCanStopScrolling()
+              if (canStop) {
+                console.log(`[import] Scroll early stop at ${totalCollected} items: bottom items match local DB`)
+                break
+              }
+            }
+          }
+        }
+      }
+
+      // Get final accumulated results
+      const domItems: { id: string; title: string }[] = await doubaoView.webContents.executeJavaScript(`
+        (() => {
+          var result = Object.entries(window.__doujia_collected).map(function(e) {
+            var val = e[1];
+            if (typeof val === 'string') return { id: e[0], title: val };
+            return { id: e[0], title: val.title || '' };
+          });
+          delete window.__doujia_collected;
+          return result;
+        })()
+      `)
+      console.log(`[import] DOM scraping found ${domItems.length} conversations (after scroll)`)
+
+      // ═══ PHASE 2.5: Extract React Fiber data from chat links ═══
+      // Each sidebar link's React Fiber contains conversation metadata including update_time
+      console.log('[import] Phase 2.5: Extracting React Fiber metadata...')
+      const fiberData: { id: string; name: string; update_time: string; bot_id: string; pinned: boolean; conversation_type: number }[] =
+        await doubaoView.webContents.executeJavaScript(`
+          (() => {
+            var results = [];
+            var links = document.querySelectorAll('a[href*="/chat/"]');
+            for (var i = 0; i < links.length; i++) {
+              var link = links[i];
+              var href = link.getAttribute('href') || '';
+              var m = href.match(/\\/chat\\/(\\d+)/);
+              if (!m) continue;
+              // Find React fiber key on the element
+              var fiberKey = Object.keys(link).find(function(k) {
+                return k.startsWith('__reactFiber');
+              });
+              if (!fiberKey) continue;
+              try {
+                var fiber = link[fiberKey];
+                // Walk up fiber tree to find parent with conversation/item/data prop
+                var f = fiber;
+                for (var d = 0; d < 15 && f; d++) {
+                  if (f.memoizedProps) {
+                    var data = f.memoizedProps.conversation || f.memoizedProps.item || f.memoizedProps.data;
+                    if (data && data.conversation_id) {
+                      results.push({
+                        id: String(data.conversation_id),
+                        name: data.name || '',
+                        update_time: String(data.update_time || ''),
+                        bot_id: String(data.bot_id || ''),
+                        pinned: !!data.pinned,
+                        conversation_type: data.conversation_type || 0
+                      });
+                      break;
+                    }
+                  }
+                  f = f.return;
+                }
+              } catch(e) {}
+            }
+            return results;
+          })()
+        `)
+      console.log(`[import] React Fiber extracted metadata for ${fiberData.length} conversations`)
+
+      // Build fiber lookup map by conversation ID
+      const fiberMap = new Map<string, typeof fiberData[0]>()
+      for (const fd of fiberData) {
+        fiberMap.set(fd.id, fd)
+      }
+
+      // ═══ MERGE: API results + DOM results + Fiber data ═══
+      const mergedMap = new Map<string, { id: string; title: string; created_at?: string; updated_at?: string }>()
+
+      for (const item of apiConversations) {
+        mergedMap.set(item.id, item)
+      }
+      for (const item of domItems) {
+        const existing = mergedMap.get(item.id)
+        if (existing) {
+          existing.title = item.title
+        } else {
+          mergedMap.set(item.id, { id: item.id, title: item.title })
+        }
+      }
+      // Enrich with fiber data (update_time is a unix timestamp in seconds)
+      for (const [id, entry] of mergedMap) {
+        const fiber = fiberMap.get(id)
+        if (fiber) {
+          if (fiber.name) entry.title = fiber.name
+          if (fiber.update_time && /^\d{10,13}$/.test(fiber.update_time)) {
+            const ms = fiber.update_time.length <= 10 ? Number(fiber.update_time) * 1000 : Number(fiber.update_time)
+            const dt = new Date(ms)
+            const pad = (n: number) => n.toString().padStart(2, '0')
+            const ts = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
+            // DEBUG: log when fiber overrides API timestamp
+            if (entry.updated_at && entry.updated_at !== ts) {
+              console.log(`[import] MERGE: "${entry.title}" API_ts=${entry.updated_at} FIBER_ts=${ts} (FIBER OVERRIDES)`)
+            }
+            entry.updated_at = ts
+            if (!entry.created_at) entry.created_at = ts
+          }
+        }
+      }
+
+      const sidebarItems = Array.from(mergedMap.values())
+
+      if (sidebarItems.length === 0) {
+        return fail('NO_CONVERSATIONS', '\u672a\u5728\u4fa7\u8fb9\u680f\u4e2d\u53d1\u73b0\u5bf9\u8bdd\u3002\u8bf7\u786e\u4fdd\u5df2\u767b\u5f55\u8c46\u5305\u5e76\u6253\u5f00\u804a\u5929\u9875\u9762\u3002')
+      }
+
+      // Keep API/sidebar natural order — Doubao's sidebar is newest-first,
+      // so we can break early when we find the first unchanged conversation.
+      // No sort needed — the merge Map preserves insertion order from API.
+
+      console.log(`[import] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
+
+      const imported: string[] = []
+      const skipped: string[] = []
+      const errors: string[] = []
+
+      // Step 2: For each conversation, check if unchanged, then navigate and scrape
+      for (let i = 0; i < sidebarItems.length; i++) {
+        const item = sidebarItems[i]
+        try {
+          if (doubaoView.webContents.isDestroyed()) {
+            console.error('[import] BrowserView was destroyed, aborting')
+            break
+          }
+
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('capture:import-progress', {
+              current: i + 1,
+              total: sidebarItems.length,
+              title: item.title
+            })
+          }
+
+          // ═══ SKIP CHECK: already imported with same doubao_id? ═══
+          const existingConv = getConversationByDoubaoId(item.id)
+          // Check if existing data looks corrupt (all same role = bad scraping)
+          const existingNeedsRescrape = existingConv && existingConv.message_count > 1 && hasCorruptRoles(existingConv.id)
+          if (existingConv && existingConv.message_count > 0 && !existingNeedsRescrape) {
+            // Fix title if sidebar has a better one (but don't touch updated_at here)
+            if (item.title && item.title !== '未命名对话' && existingConv.title !== item.title) {
+              updateConversationTimestamps(item.id, { title: item.title })
+              console.log(`[import] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
+            }
+
+            // Quick API check: get max message index to detect new messages.
+            // Doubao's update_time from Fiber/API is unreliable — it doesn't
+            // always update when new messages are added. So we compare actual
+            // message count instead. Only requests 1 message (limit:1) per conversation.
+            let apiMaxIdx = -1
+            try {
+              apiMaxIdx = await doubaoView.webContents.executeJavaScript(`
+                (async () => {
+                  try {
+                    var body = {
+                      cmd: 3100,
+                      uplink_body: {
+                        pull_singe_chain_uplink_body: {
+                          conversation_id: '${item.id}',
+                          anchor_index: 9007199254740991,
+                          conversation_type: 3,
+                          direction: 1,
+                          limit: 1,
+                          ext: {},
+                          filter: { index_list: [] }
+                        }
+                      },
+                      sequence_id: crypto.randomUUID(),
+                      channel: 2,
+                      version: '1'
+                    };
+                    var resp = await fetch('/im/chain/single?version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version', {
+                      method: 'POST',
+                      credentials: 'include',
+                      headers: {
+                        'Content-Type': 'application/json; encoding=utf-8',
+                        'Agw-Js-Conv': 'str'
+                      },
+                      body: JSON.stringify(body)
+                    });
+                    var data = await resp.json();
+                    var msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || [];
+                    if (msgs.length === 0) return 0;
+                    var maxIdx = 0;
+                    for (var i = 0; i < msgs.length; i++) {
+                      var idx = parseInt(msgs[i].index_in_conv) || 0;
+                      if (idx > maxIdx) maxIdx = idx;
+                    }
+                    return maxIdx;
+                  } catch(e) { return -1; }
+                })()
+              `)
+            } catch { apiMaxIdx = -1 }
+
+            console.log(`[import] ${i + 1}/${sidebarItems.length}: SKIP-CHECK "${item.title}" db_msgs=${existingConv.message_count} db_max_idx=${existingConv.max_msg_index} api_max_idx=${apiMaxIdx}`)
+
+            if (apiMaxIdx >= 0 && apiMaxIdx <= existingConv.max_msg_index) {
+              // Max index matches — conversation is unchanged.
+              // Since sidebar is ordered newest-first, all subsequent
+              // conversations are older and also unchanged → break.
+              const remaining = sidebarItems.length - i
+              console.log(`[import] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" (msgs=${existingConv.message_count}, maxIdx=${existingConv.max_msg_index}), skipping remaining ${remaining} older conversations`)
+              for (let j = i; j < sidebarItems.length; j++) {
+                skipped.push(sidebarItems[j].title)
+              }
+              break
+            }
+
+            // API has higher max index — new messages exist, need to rescrape
+            console.log(`[import] ${i + 1}/${sidebarItems.length}: RESCRAPE "${item.title}" (maxIdx: db=${existingConv.max_msg_index} api=${apiMaxIdx})`)
+          }
+
+          const convUrl = `https://www.doubao.com/chat/${item.id}`
+          try {
+            // Use loadURL for reliable navigation — sidebar click doesn't work
+            // when BrowserView is hidden (Doubao's SPA router ignores clicks)
+            await doubaoView.webContents.loadURL(convUrl)
+            console.log(`[import] Nav to "${item.title}": loadURL`)
+          } catch (e) {
+            console.log(`[import] Nav error for "${item.title}": ${e}`)
+            errors.push(`${item.title}: navigation failed`)
+            continue
+          }
+
+          // Wait for page to load after full navigation
+          await new Promise((r) => setTimeout(r, 3000))
+
+          // Wait for content to render — poll for message elements
+          // Use stabilization: wait until message count stops changing
+          let messages: { role: string; content: string }[] = []
+          let maxMsgIndex = 0
+          let pageTimestamp = ''
+          let prevMsgCount = 0
+          let stableRounds = 0
+
+          // Script to scrape currently visible messages from virtual list
+          const scrapeVisibleMsgs = `
+            (() => {
+              var msgs = [];
+
+              // Use .list_items as readiness signal (not URL — Doubao may not update URL)
+              var listItems = document.querySelector('.list_items');
+              if (!listItems) return { msgs: [], timestamp: '', ready: false, debug: 'no .list_items' };
+
+              var rows = listItems.children;
+              var totalChildren = rows.length;
+              var skippedIndicators = 0;
+              var skippedShort = 0;
+              for (var i = 0; i < rows.length; i++) {
+                var row = rows[i];
+                var text = (row.textContent || '').trim();
+                if (text.length < 2) { skippedShort++; continue; }
+                if (row.innerHTML.indexOf('v_list_top_indicator') !== -1) { skippedIndicators++; continue; }
+                if (row.innerHTML.indexOf('v_list_bottom_indicator') !== -1) { skippedIndicators++; continue; }
+                var role = 'user';
+                if (row.querySelector('[data-copy-telemetry]')) role = 'assistant';
+                msgs.push({ role: role, content: text.slice(0, 30000) });
+              }
+
+              // Fallback: scrollable container approach
+              if (msgs.length === 0) {
+                var mainArea = document.querySelector('main') || document.body;
+                var allDivs = mainArea.querySelectorAll('div');
+                for (var ci = 0; ci < allDivs.length; ci++) {
+                  var c = allDivs[ci];
+                  var style = window.getComputedStyle(c);
+                  if (c.scrollHeight > c.clientHeight + 50 &&
+                      (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay') &&
+                      c.clientHeight > 200) {
+                    var chatLinks = c.querySelectorAll('a[href*="/chat/"]');
+                    if (chatLinks.length === 0) {
+                      var li = c.querySelector('.list_items');
+                      if (li) {
+                        var rs = li.children;
+                        for (var ri = 0; ri < rs.length; ri++) {
+                          var r = rs[ri];
+                          var t = (r.textContent || '').trim();
+                          if (t.length < 2) continue;
+                          if (r.innerHTML.indexOf('v_list_top_indicator') !== -1) continue;
+                          if (r.innerHTML.indexOf('v_list_bottom_indicator') !== -1) continue;
+                          var rl = 'user';
+                          if (r.querySelector('[data-copy-telemetry]')) rl = 'assistant';
+                          msgs.push({ role: rl, content: t.slice(0, 30000) });
+                        }
+                      }
+                      break;
+                    }
+                  }
+                }
+              }
+
+              var timestamp = '';
+              var mainArea2 = document.querySelector('main') || document.body;
+              var timeEls = mainArea2.querySelectorAll('time, [class*="time"], [class*="date"], [class*="timestamp"], [data-time]');
+              for (var te = 0; te < timeEls.length; te++) {
+                var dt = timeEls[te].getAttribute('datetime') || timeEls[te].getAttribute('data-time') || timeEls[te].textContent || '';
+                if (dt && dt.trim()) { timestamp = dt.trim(); }
+              }
+
+              return { msgs: msgs, timestamp: timestamp, debug: 'children=' + totalChildren + ' indicators=' + skippedIndicators + ' short=' + skippedShort };
+            })()
+          `
+
+          // Phase A: Wait for initial content to appear
+          let listItemsFound = false
+          for (let wait = 0; wait < 15; wait++) {
+            await new Promise((r) => setTimeout(r, 2000))
+            try {
+              const scrapeResult = await doubaoView.webContents.executeJavaScript(scrapeVisibleMsgs)
+              messages = scrapeResult.msgs || []
+              pageTimestamp = scrapeResult.timestamp || ''
+              if (scrapeResult.ready !== false) listItemsFound = true
+              console.log(`[import] Phase A round ${wait}: msgs=${messages.length}, ${scrapeResult.debug || ''}, listItems=${listItemsFound}`)
+            } catch (e) {
+              console.log(`[import] Phase A round ${wait}: error=${e}`)
+              messages = []
+            }
+            if (messages.length > 0) {
+              if (messages.length === prevMsgCount) {
+                stableRounds++
+                if (stableRounds >= 2) break
+              } else {
+                stableRounds = 0
+                prevMsgCount = messages.length
+              }
+            }
+            // If list_items found but no messages yet, keep waiting (virtual list still loading)
+          }
+
+          console.log(`[import] Phase A done: "${item.title}" msgs=${messages.length}, listItemsFound=${listItemsFound}`)
+
+          // Phase B: Direct API call for complete message history
+          // Doubao virtualizes chat messages so DOM scraping only gets a few.
+          // Instead, call /im/chain/single API directly from page context
+          // (inherits session cookies), paginating to collect all messages.
+          // Key header: Agw-Js-Conv: str — tells server to accept/return JSON.
+          if (messages.length > 0 || listItemsFound) {
+            try {
+              const apiResult: { messages: { role: string; content: string }[]; maxIdx: number } = await doubaoView.webContents.executeJavaScript(`
+                (async () => {
+                  try {
+                    var all = [];
+                    var seen = new Set();
+                    var anchor = 9007199254740991;
+                    var hasMore = true;
+                    var pages = 0;
+                    var globalMaxIdx = 0;
+
+                    while (hasMore && pages < 50) {
+                      var body = {
+                        cmd: 3100,
+                        uplink_body: {
+                          pull_singe_chain_uplink_body: {
+                            conversation_id: '${item.id}',
+                            anchor_index: anchor,
+                            conversation_type: 3,
+                            direction: 1,
+                            limit: 20,
+                            ext: {},
+                            filter: { index_list: [] }
+                          }
+                        },
+                        sequence_id: crypto.randomUUID(),
+                        channel: 2,
+                        version: '1'
+                      };
+
+                      var resp = await fetch('/im/chain/single?version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                          'Content-Type': 'application/json; encoding=utf-8',
+                          'Agw-Js-Conv': 'str'
+                        },
+                        body: JSON.stringify(body)
+                      });
+
+                      var data = await resp.json();
+                      if (data.status_code && data.status_code !== 0) break;
+
+                      var msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || [];
+                      if (msgs.length === 0) break;
+
+                      for (var mi = 0; mi < msgs.length; mi++) {
+                        var m = msgs[mi];
+                        if (seen.has(m.message_id)) continue;
+                        seen.add(m.message_id);
+
+                        var text = '';
+                        try {
+                          var c = JSON.parse(m.content || '{}');
+                          text = c.text || '';
+                        } catch(e) {
+                          text = m.content || '';
+                        }
+                        if (!text) continue;
+
+                        all.push({
+                          idx: parseInt(m.index_in_conv) || 0,
+                          role: m.user_type === 1 ? 'user' : 'assistant',
+                          content: text
+                        });
+                        if (all[all.length - 1].idx > globalMaxIdx) globalMaxIdx = all[all.length - 1].idx;
+                      }
+
+                      var minIdx = Math.min.apply(null, msgs.map(function(m) { return parseInt(m.index_in_conv) || 0; }));
+                      anchor = minIdx;
+                      hasMore = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.has_more) !== false && msgs.length >= 20;
+                      pages++;
+                    }
+
+                    all.sort(function(a, b) { return a.idx - b.idx; });
+                    return { messages: all.map(function(m) { return { role: m.role, content: m.content }; }), maxIdx: globalMaxIdx };
+                  } catch(e) {
+                    return { messages: [], maxIdx: 0 };
+                  }
+                })()
+              `)
+
+              if (apiResult.messages.length > messages.length) {
+                console.log(`[import] API fetch: ${messages.length} → ${apiResult.messages.length} messages for "${item.title}" (maxIdx=${apiResult.maxIdx})`)
+                messages = apiResult.messages
+                maxMsgIndex = apiResult.maxIdx
+              }
+              console.log(`[import] Phase B: "${item.title}" api_msgs=${apiResult.messages.length} maxIdx=${apiResult.maxIdx}`)
+            } catch (e) {
+              console.log(`[import] API fetch failed for "${item.title}": ${e}, keeping Phase A results`)
+            }
+          }
+
+          // Determine timestamps: prefer fiber update_time (already parsed in merge step) > page timestamp
+          let createdAt: string | undefined = item.created_at
+          let updatedAt: string | undefined = item.updated_at
+
+          if (!updatedAt && pageTimestamp) {
+            try {
+              const parsed = new Date(pageTimestamp)
+              if (!isNaN(parsed.getTime())) {
+                updatedAt = parsed.toISOString().replace('T', ' ').slice(0, 19)
+              }
+            } catch { /* ignore */ }
+          }
+          if (!createdAt && updatedAt) createdAt = updatedAt
+          if (!updatedAt && createdAt) updatedAt = createdAt
+
+          // Never overwrite existing messages with empty results
+          const existingForMerge = getConversationByDoubaoId(item.id)
+          if (messages.length === 0 && existingForMerge && existingForMerge.message_count > 0) {
+            console.log(`[import] ${i + 1}/${sidebarItems.length}: "${item.title}" - scrape returned 0 msgs, keeping existing ${existingForMerge.message_count} msgs`)
+            // Only update title, NOT updated_at — we failed to get new messages,
+            // so keep old timestamp to trigger re-scrape on next import
+            if (item.title && item.title !== '未命名对话' && existingForMerge.title !== item.title) {
+              updateConversationTimestamps(item.id, { title: item.title })
+            }
+            skipped.push(item.title)
+            continue
+          }
+
+          upsertConversation({
+            doubao_id: item.id,
+            title: item.title,
+            source_url: convUrl,
+            created_at: createdAt,
+            updated_at: updatedAt,
+            max_msg_index: maxMsgIndex,
+            messages
+          })
+          imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
+          console.log(`[import] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
+        } catch (err: any) {
+          console.error(`[import] Error importing "${item.title}":`, err.message)
+          errors.push(`${item.title}: ${err.message}`)
+        }
+      }
+
+      return ok({
+        total: sidebarItems.length,
+        imported: imported.length,
+        skipped: skipped.length,
+        errors: errors.length,
+        errorDetails: errors
+      })
+    } catch (err: any) {
+      return fail('IMPORT_ERROR', err.message)
+    } finally {
+      if (doubaoView && !doubaoView.webContents.isDestroyed()) {
+        const autoEnabled = getSetting('auto_capture') === 'true'
+        if (autoEnabled) {
+          doubaoView.webContents.send('capture:set-auto', true)
+        }
+      }
+    }
+  })
+
+  // ─── Vendor-agnostic Import All ─────────────────────
+
+  /**
+   * Import all conversations from a vendor platform.
+   * Uses the vendor's preload script for DOM/API specifics.
+   */
+  ipcMain.handle('capture:import-all-vendor', async (_e, vendorName: string) => {
+    const engine = getEngine(vendorName)
+    if (!engine) return fail('UNKNOWN_VENDOR', `Unknown vendor: ${vendorName}`)
+
+    const getOrCreateVendorView = (global as any).__getOrCreateVendorView as ((name: string) => BrowserView | null) | undefined
+    const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!view || !mainWindow) return fail('VIEW_NOT_READY', `${engine.displayName} view not ready`)
+
+    try {
+      // Disable auto-capture during import to prevent title overwrites
+      view.webContents.send('capture:set-auto', false)
+
+      // Ensure we're on the vendor's chat page
+      const currentUrl = view.webContents.getURL()
+      if (!currentUrl.includes(new URL(engine.homeUrl).hostname)) {
+        await view.webContents.loadURL(engine.homeUrl)
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+
+      // ═══ PHASE 1: Try API interception to get ALL conversations ═══
+      console.log(`[import][${vendorName}] Phase 1: Trying API interception...`)
+
+      // Clear stale API cache to prevent phantom items from previous imports
+      ;(global as any).__lastApiListData = null
+
+      let apiConversations: { id: string; title: string; created_at?: string; updated_at?: string }[] = []
+
+      // Check if we have cached API list data from the fetch interceptor
+      const cachedApiData = (global as any).__lastApiListData
+      if (cachedApiData && Date.now() - cachedApiData.timestamp < 60000) {
+        console.log(`[import][${vendorName}] Found cached API list data from interceptor:`, cachedApiData.url)
+        try {
+          const data = cachedApiData.data
+          let items: any[] | null = null
+          if (Array.isArray(data?.data)) items = data.data
+          else if (Array.isArray(data?.conversations)) items = data.conversations
+          else if (Array.isArray(data?.items)) items = data.items
+          else if (Array.isArray(data?.list)) items = data.list
+          else if (data?.data?.conversations) items = data.data.conversations
+          else if (data?.data?.items) items = data.data.items
+          else if (data?.data?.list) items = data.data.list
+
+          if (items && items.length > 0) {
+            apiConversations = items
+              .map((item: any) => ({
+                id: String(item.id || item.conversation_id || item.conv_id || ''),
+                title: item.title || item.name || item.summary || '',
+                created_at: item.created_at || item.create_time || item.createTime || item.created || '',
+                updated_at: item.updated_at || item.update_time || item.updateTime || item.updated || item.last_message_time || ''
+              }))
+              .filter((i: any) => i.id && i.id.length > 2)
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (apiConversations.length > 0) {
+        console.log(`[import][${vendorName}] API found ${apiConversations.length} conversations`)
+      } else {
+        console.log(`[import][${vendorName}] API interception found nothing`)
+      }
+
+      // ═══ PHASE 2: Use preload's platform-specific sidebar scraper ═══
+      console.log(`[import][${vendorName}] Phase 2: Using preload sidebar scraper...`)
+
+      // Pre-fetch local timestamps for skip logic
+      const localTimestamps = getLocalTimestampMapByVendor(vendorName)
+      console.log(`[import][${vendorName}] Local DB has ${localTimestamps.size} conversations with timestamps`)
+
+      // Delegate to preload's scrollAndScrapeSidebar (handles vendor-specific DOM)
+      const domItems: { id: string; title: string }[] = await new Promise((resolve) => {
+        const timeout = setTimeout(() => {
+          ;(global as any).__sidebarResolver = null
+          console.log(`[import][${vendorName}] Sidebar scrape timed out after 90s`)
+          resolve([])
+        }, 90000)
+
+        ;(global as any).__sidebarResolver = (items: { id: string; title: string }[]) => {
+          clearTimeout(timeout)
+          resolve(items || [])
+        }
+        view.webContents.send('capture:list-sidebar')
+      })
+
+      console.log(`[import][${vendorName}] Preload sidebar scraper found ${domItems.length} conversations`)
+
+      // If nothing found via preload, try a direct DOM dump for debugging
+      if (domItems.length === 0) {
+        console.log(`[import][${vendorName}] WARNING: sidebar scraper returned 0. Dumping DOM for debug...`)
+        const debugDom = await view.webContents.executeJavaScript(`
+          (() => {
+            var r = { url: window.location.href, title: document.title };
+            var list = document.querySelector('.yb-tencent-yuanbao-list');
+            if (list) {
+              r.listExists = true;
+              r.listChildCount = list.children.length;
+              r.listChildren = Array.from(list.children).slice(0, 5).map((c,i) => ({
+                idx: i, tag: c.tagName,
+                cls: (c.className||'').toString().substring(0,100),
+                text: (c.textContent||'').trim().substring(0,60)
+              }));
+            } else {
+              r.listExists = false;
+            }
+            var nav = document.querySelector('.yb-nav__content');
+            if (nav) {
+              r.navChildCount = nav.children.length;
+              r.navChildren = Array.from(nav.children).map((c,i) => ({
+                idx: i, tag: c.tagName,
+                cls: (c.className||'').toString().substring(0,80)
+              }));
+            }
+            return r;
+          })()
+        `)
+        console.log(`[import][${vendorName}] Debug DOM:`, JSON.stringify(debugDom))
+      }
+
+      // ═══ PHASE 2.5: React Fiber extraction (only for doubao <a> links; skip for others) ═══
+      const fiberData: any[] = vendorName === 'doubao' ? await view.webContents.executeJavaScript(`
+          (() => {
+            var results = [];
+            var links = document.querySelectorAll('a[href*="/chat/"]');
+            for (var i = 0; i < links.length; i++) {
+              var link = links[i];
+              var href = link.getAttribute('href') || '';
+              var m = href.match(/\\/chat\\/([a-zA-Z0-9_-]+)/);
+              if (!m) continue;
+              var fiberKey = Object.keys(link).find(function(k) {
+                return k.startsWith('__reactFiber');
+              });
+              if (!fiberKey) continue;
+              try {
+                var fiber = link[fiberKey];
+                var f = fiber;
+                for (var d = 0; d < 15 && f; d++) {
+                  if (f.memoizedProps) {
+                    var data = f.memoizedProps.conversation || f.memoizedProps.item || f.memoizedProps.data;
+                    if (data && (data.conversation_id || data.id)) {
+                      results.push({
+                        id: String(data.conversation_id || data.id),
+                        name: data.name || data.title || '',
+                        update_time: String(data.update_time || data.updateTime || data.updated_at || data.updatedAt || ''),
+                        pinned: !!data.pinned
+                      });
+                      break;
+                    }
+                  }
+                  f = f.return;
+                }
+              } catch(e) {}
+            }
+            return results;
+          })()
+        `) : []
+      console.log(`[import][${vendorName}] React Fiber extracted metadata for ${fiberData.length} conversations`)
+
+      // Build fiber lookup map
+      const fiberMap = new Map<string, typeof fiberData[0]>()
+      for (const fd of fiberData) {
+        fiberMap.set(fd.id, fd)
+      }
+
+      // ═══ MERGE: API results + DOM results + Fiber data ═══
+      const mergedMap = new Map<string, { id: string; title: string; created_at?: string; updated_at?: string }>()
+
+      for (const item of apiConversations) {
+        mergedMap.set(item.id, item)
+      }
+      for (const item of domItems) {
+        const existing = mergedMap.get(item.id)
+        if (existing) {
+          existing.title = item.title
+        } else {
+          mergedMap.set(item.id, { id: item.id, title: item.title })
+        }
+      }
+      // Enrich with fiber data
+      for (const [id, entry] of mergedMap) {
+        const fiber = fiberMap.get(id)
+        if (fiber) {
+          if (fiber.name) entry.title = fiber.name
+          if (fiber.update_time && /^\d{10,13}$/.test(fiber.update_time)) {
+            const ms = fiber.update_time.length <= 10 ? Number(fiber.update_time) * 1000 : Number(fiber.update_time)
+            const dt = new Date(ms)
+            const pad = (n: number) => n.toString().padStart(2, '0')
+            const ts = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
+            entry.updated_at = ts
+            if (!entry.created_at) entry.created_at = ts
+          }
+        }
+      }
+
+      const sidebarItems = Array.from(mergedMap.values())
+
+      if (sidebarItems.length === 0) {
+        return fail('NO_CONVERSATIONS', `未在${engine.displayName}侧边栏中发现对话。请确保已登录并打开聊天页面。`)
+      }
+
+      console.log(`[import][${vendorName}] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
+
+      const imported: string[] = []
+      const skipped: string[] = []
+      const errors: string[] = []
+
+      // Step 2: For each conversation, check if unchanged, then navigate and scrape
+      for (let i = 0; i < sidebarItems.length; i++) {
+        const item = sidebarItems[i]
+        try {
+          if (view.webContents.isDestroyed()) {
+            console.error(`[import][${vendorName}] BrowserView was destroyed, aborting`)
+            break
+          }
+
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('capture:import-progress', {
+              current: i + 1,
+              total: sidebarItems.length,
+              title: item.title
+            })
+          }
+
+          // ═══ SKIP CHECK: already imported with same vendor_id? ═══
+          const existingConv = getConversationByVendorId(vendorName, item.id)
+          const existingNeedsRescrape = existingConv && existingConv.message_count > 1 && hasCorruptRoles(existingConv.id)
+          if (existingConv && existingConv.message_count > 0 && !existingNeedsRescrape) {
+            // Fix title if sidebar has a better one
+            if (item.title && item.title !== '未命名对话' && existingConv.title !== item.title) {
+              updateConversationTimestampsByVendor(vendorName, item.id, {
+                updated_at: item.updated_at || existingConv.updated_at,
+                created_at: item.created_at || existingConv.created_at
+              })
+              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
+            }
+
+            // Check if timestamps match
+            if (item.updated_at && existingConv.updated_at === item.updated_at) {
+              const remaining = sidebarItems.length - i
+              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: MATCH "${item.title}" — timestamps identical, skipping remaining ${remaining} conversations`)
+              // Fix titles for remaining skipped conversations
+              for (let j = i; j < sidebarItems.length; j++) {
+                skipped.push(sidebarItems[j].title)
+                const skippedConv = getConversationByVendorId(vendorName, sidebarItems[j].id)
+                if (skippedConv && sidebarItems[j].title && sidebarItems[j].title !== '未命名对话' && skippedConv.title !== sidebarItems[j].title) {
+                  updateConversationTimestampsByVendor(vendorName, sidebarItems[j].id, { title: sidebarItems[j].title })
+                }
+              }
+              break
+            }
+
+            // Timestamps differ — update them
+            if (item.updated_at) {
+              updateConversationTimestampsByVendor(vendorName, item.id, {
+                updated_at: item.updated_at,
+                created_at: item.created_at || item.updated_at
+              })
+              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+            } else {
+              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+            }
+            skipped.push(item.title)
+            continue
+          }
+
+          const convUrl = engine.getChatPageUrl(item.id)
+          try {
+            await view.webContents.executeJavaScript(`window.location.href = '${convUrl}';`)
+          } catch {
+            errors.push(`${item.title}: navigation failed`)
+            continue
+          }
+
+          // Wait for page to load + SPA to render
+          await new Promise(r => setTimeout(r, 4000))
+
+          // Use the preload's native scrapeCurrentConversation via IPC
+          let messages: { role: string; content: string }[] = []
+          try {
+            const scrapeResult = await new Promise<any>((resolve) => {
+              const timeout = setTimeout(() => {
+                ;(global as any).__captureResolver = null
+                resolve(null)
+              }, 8000)
+              ;(global as any).__captureResolver = (result: any) => {
+                clearTimeout(timeout)
+                resolve(result)
+              }
+              view.webContents.send('capture:do-scrape')
+            })
+            if (scrapeResult?.messages?.length > 0) {
+              messages = scrapeResult.messages
+              console.log(`[import][${vendorName}] scrapeResult: ${messages.length} msgs, title="${scrapeResult.title}"`)
+            }
+          } catch {
+            messages = []
+          }
+
+          // Determine timestamps
+          let createdAt: string | undefined = item.created_at
+          let updatedAt: string | undefined = item.updated_at
+
+          // Never overwrite existing messages with empty results
+          const existingForMerge = getConversationByVendorId(vendorName, item.id)
+          if (messages.length === 0 && existingForMerge && existingForMerge.message_count > 0) {
+            console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: "${item.title}" - scrape returned 0 msgs, keeping existing ${existingForMerge.message_count} msgs`)
+            if (item.title && item.title !== '未命名对话') {
+              updateConversationTimestampsByVendor(vendorName, item.id, {
+                updated_at: item.updated_at || existingForMerge.updated_at,
+                created_at: item.created_at || existingForMerge.created_at
+              })
+            } else if (item.updated_at) {
+              updateConversationTimestampsByVendor(vendorName, item.id, {
+                updated_at: item.updated_at,
+                created_at: item.created_at || item.updated_at
+              })
+            }
+            skipped.push(item.title)
+            continue
+          }
+
+          upsertConversation({
+            vendor: vendorName,
+            vendor_id: item.id,
+            doubao_id: vendorName === 'doubao' ? item.id : undefined,
+            title: item.title,
+            source_url: convUrl,
+            created_at: createdAt,
+            updated_at: updatedAt,
+            messages
+          })
+          imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
+          console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
+        } catch (err: any) {
+          console.error(`[import][${vendorName}] Error importing "${item.title}":`, err.message)
+          errors.push(`${item.title}: ${err.message}`)
+        }
+      }
+
+      return ok({
+        total: sidebarItems.length,
+        imported: imported.length,
+        skipped: skipped.length,
+        errors: errors.length,
+        errorDetails: errors
+      })
+    } catch (err: any) {
+      return fail('IMPORT_ERROR', err.message)
+    } finally {
+      if (view && !view.webContents.isDestroyed()) {
+        const autoEnabled = getSetting('auto_capture') === 'true'
+        if (autoEnabled) {
+          view.webContents.send('capture:set-auto', true)
+        }
+      }
+    }
+  })
+
+  // ─── Tags ─────────────────────────────────────────
+
+  ipcMain.handle('tags:list', async () => {
+    try {
+      return ok(listTags())
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('tags:create', async (_e, name: string, color?: string) => {
+    try {
+      return ok(createTag(name, color))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('tags:update', async (_e, id: number, data: any) => {
+    try {
+      return ok(updateTag(id, data))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('tags:delete', async (_e, id: number) => {
+    try {
+      deleteTag(id)
+      return ok(null)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('tags:batch-assign', async (_e, conversationIds: string[], tagIds: number[]) => {
+    try {
+      const count = batchAssignTags(conversationIds, tagIds)
+      return ok({ assignedCount: count })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('tags:batch-remove', async (_e, conversationIds: string[], tagIds: number[]) => {
+    try {
+      const count = batchRemoveTags(conversationIds, tagIds)
+      return ok({ removedCount: count })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // ─── Knowledge Cards ──────────────────────────────
+
+  ipcMain.handle('cards:list', async (_e, params) => {
+    try {
+      return ok(listKnowledgeCards(params))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('cards:get', async (_e, id: number) => {
+    try {
+      const card = getKnowledgeCard(id)
+      if (!card) return fail('NOT_FOUND', 'Card not found')
+      return ok(card)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('cards:update', async (_e, id: number, data: any) => {
+    try {
+      return ok(updateKnowledgeCard(id, data))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('cards:delete', async (_e, id: number) => {
+    try {
+      deleteKnowledgeCard(id)
+      return ok(null)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // ─── Export ───────────────────────────────────────
+
+  ipcMain.handle('export:markdown', async (_e, conversationId: string) => {
+    try {
+      const defaultDir = getSetting('export_default_dir') || undefined
+      const filePath = await exportMarkdown(conversationId, defaultDir)
+      return ok({ filePath })
+    } catch (err: any) {
+      return fail('EXPORT_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('export:html', async (_e, conversationId: string) => {
+    try {
+      const defaultDir = getSetting('export_default_dir') || undefined
+      const filePath = await exportHtml(conversationId, defaultDir)
+      return ok({ filePath })
+    } catch (err: any) {
+      return fail('EXPORT_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('export:pdf', async (_e, conversationId: string) => {
+    try {
+      const defaultDir = getSetting('export_default_dir') || undefined
+      const filePath = await exportPdf(conversationId, defaultDir)
+      return ok({ filePath })
+    } catch (err: any) {
+      return fail('EXPORT_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('export:snippet', async (_e, conversationId: string) => {
+    try {
+      const snippet = generateSnippet(conversationId)
+      return ok({ snippet })
+    } catch (err: any) {
+      return fail('EXPORT_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('export:card-markdown', async (_e, cardId: number) => {
+    try {
+      const defaultDir = getSetting('export_default_dir') || undefined
+      const filePath = await exportCardMarkdown(cardId, defaultDir)
+      return ok({ filePath })
+    } catch (err: any) {
+      return fail('EXPORT_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('export:batch-markdown', async (_e, conversationIds: string[]) => {
+    try {
+      const defaultDir = getSetting('export_default_dir') || undefined
+      const filePaths = await batchExportMarkdown(conversationIds, defaultDir)
+      return ok({ filePaths })
+    } catch (err: any) {
+      return fail('EXPORT_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('export:set-default-dir', async () => {
+    try {
+      const window = BrowserWindow.getFocusedWindow()
+      const result = await dialog.showOpenDialog(window!, {
+        title: '选择默认导出目录',
+        properties: ['openDirectory']
+      })
+      if (result.canceled || !result.filePaths[0]) return ok({ changed: false })
+      const dir = result.filePaths[0]
+      setSetting('export_default_dir', dir)
+      return ok({ changed: true, path: dir })
+    } catch (err: any) {
+      return fail('SETTINGS_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('export:get-default-dir', async () => {
+    return ok({ path: getSetting('export_default_dir') || '' })
+  })
+
+  ipcMain.handle('export:clear-default-dir', async () => {
+    setSetting('export_default_dir', '')
+    return ok(null)
+  })
+
+  // ─── Settings ─────────────────────────────────────
+
+  ipcMain.handle('settings:get', async (_e, key: string) => {
+    return ok(getSetting(key))
+  })
+
+  ipcMain.handle('settings:set', async (_e, key: string, value: string) => {
+    try {
+      setSetting(key, value)
+
+      // When auto_capture changes, notify the BrowserView preload
+      if (key === 'auto_capture') {
+        const doubaoView = (global as any).__doubaoView as BrowserView | null
+        if (doubaoView && !doubaoView.webContents.isDestroyed()) {
+          doubaoView.webContents.send('capture:set-auto', value === 'true')
+        }
+      }
+
+      return ok(null)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('settings:get-all', async () => {
+    return ok(getAllSettings())
+  })
+
+  ipcMain.handle('settings:test-ai', async (_e, provider: string, apiKey: string) => {
+    try {
+      const result = await testConnection(provider as any, apiKey)
+      return ok(result)
+    } catch (err: any) {
+      return fail('AI_ERROR', err.message)
+    }
+  })
+
+  // ─── Database Management ──────────────────────────
+
+  ipcMain.handle('db:backup', async () => {
+    try {
+      const window = BrowserWindow.getFocusedWindow()
+      const result = await dialog.showSaveDialog(window!, {
+        title: '备份数据库',
+        defaultPath: `doujia-backup-${new Date().toISOString().slice(0, 10)}.db`,
+        filters: [{ name: 'SQLite Database', extensions: ['db'] }]
+      })
+      if (result.canceled || !result.filePath) return ok({ filePath: null })
+
+      const srcPath = join(app.getPath('userData'), 'doujia.db')
+      copyFileSync(srcPath, result.filePath)
+      return ok({ filePath: result.filePath })
+    } catch (err: any) {
+      return fail('BACKUP_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('db:restore', async (_e, backupPath?: string) => {
+    try {
+      let srcPath = backupPath
+      if (!srcPath) {
+        const win = BrowserWindow.getFocusedWindow()
+        const result = await dialog.showOpenDialog(win!, {
+          title: '选择备份文件',
+          filters: [{ name: 'SQLite Database', extensions: ['db', 'sqlite'] }],
+          properties: ['openFile']
+        })
+        if (result.canceled || result.filePaths.length === 0) {
+          return ok({ restored: false })
+        }
+        srcPath = result.filePaths[0]
+      }
+      const destPath = join(app.getPath('userData'), 'doujia.db')
+      copyFileSync(srcPath, destPath)
+      return ok({ restored: true, path: srcPath })
+    } catch (err: any) {
+      return fail('RESTORE_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('db:stats', async () => {
+    try {
+      return ok(getDbStats())
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('db:get-path', async () => {
+    try {
+      const customPath = getSetting('db_path')
+      const defaultPath = join(app.getPath('userData'), 'doujia.db')
+      return ok({ path: customPath || defaultPath, isCustom: !!customPath })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('db:set-path', async () => {
+    try {
+      const win = BrowserWindow.getFocusedWindow()
+      const result = await dialog.showOpenDialog(win!, {
+        title: '选择数据存储目录',
+        properties: ['openDirectory']
+      })
+      if (result.canceled || result.filePaths.length === 0) {
+        return ok({ changed: false })
+      }
+      const newDir = result.filePaths[0]
+      const newPath = join(newDir, 'doujia.db')
+      // Copy current db to new location
+      const currentPath = getSetting('db_path') || join(app.getPath('userData'), 'doujia.db')
+      if (existsSync(currentPath) && currentPath !== newPath) {
+        copyFileSync(currentPath, newPath)
+      }
+      setSetting('db_path', newPath)
+      return ok({ changed: true, path: newPath })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // ─── AI ───────────────────────────────────────────
+
+  // ─── LAN Sharing ──────────────────────────────────
+
+  ipcMain.handle('share:start', async () => {
+    try {
+      const result = startShareServer()
+      return ok(result)
+    } catch (err: any) {
+      return fail('SHARE_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('share:stop', async () => {
+    try {
+      stopShareServer()
+      return ok({ stopped: true })
+    } catch (err: any) {
+      return fail('SHARE_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('share:status', async () => {
+    return ok({ running: isShareServerRunning(), url: getShareUrl() })
+  })
+
+  // ─── AI (continued) ──────────────────────────────
+
+  ipcMain.handle('ai:classify', async (_e, conversationIds: string[]) => {
+    try {
+      const convs = conversationIds.map((id) => {
+        const conv = getConversation(id)
+        if (!conv) return null
+        const preview = conv.messages.map((m) => m.content).join(' ').slice(0, 300)
+        return { id: conv.id, title: conv.title, preview }
+      }).filter(Boolean) as any[]
+
+      const results = await classifyConversations(convs)
+      return ok({ results })
+    } catch (err: any) {
+      if (err.message === 'AI_NOT_CONFIGURED') {
+        return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
+      }
+      return fail('AI_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('ai:summarize', async (_e, conversationId: string) => {
+    try {
+      const conv = getConversation(conversationId)
+      if (!conv) return fail('NOT_FOUND', 'Conversation not found')
+
+      const summary = await summarizeConversation(conv.messages)
+      // Persist summary to database
+      updateConversationSummary(conversationId, summary)
+      return ok({ summary })
+    } catch (err: any) {
+      if (err.message === 'AI_NOT_CONFIGURED') {
+        return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
+      }
+      return fail('AI_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('ai:suggest-cleanup', async () => {
+    try {
+      const result = listConversations({ page: 1, pageSize: 500, status: 'active' })
+      const convs = result.items.map((c) => ({
+        id: c.id,
+        title: c.title,
+        messageCount: c.message_count,
+        createdAt: c.created_at
+      }))
+
+      const aiResults = await suggestCleanup(convs)
+
+      // AI returns flat array: [{id, reason, score}]
+      // Transform to grouped suggestions with conversation details
+      const suggestions = aiResults.map((item) => {
+        const conv = result.items.find((c) => c.id === item.id)
+        return {
+          action: 'delete',
+          conversation_ids: [item.id],
+          reason: item.reason,
+          score: item.score,
+          conversations: [{
+            id: item.id,
+            title: conv?.title || item.id,
+            message_count: conv?.message_count || 0,
+            vendor: conv?.vendor || null,
+            vendor_id: conv?.vendor_id || null
+          }]
+        }
+      })
+
+      return ok({ suggestions })
+    } catch (err: any) {
+      if (err.message === 'AI_NOT_CONFIGURED') {
+        return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
+      }
+      return fail('AI_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('ai:extract-knowledge', async (_e, conversationIds: string[]) => {
+    try {
+      const convs = conversationIds.map((id) => {
+        const conv = getConversation(id)
+        if (!conv) return null
+        return {
+          title: conv.title,
+          messages: conv.messages.map((m) => ({ role: m.role, content: m.content }))
+        }
+      }).filter(Boolean) as any[]
+
+      const result = await extractKnowledge(convs)
+      const card = createKnowledgeCard(result.title, result.content, conversationIds)
+      return ok(card)
+    } catch (err: any) {
+      if (err.message === 'AI_NOT_CONFIGURED') {
+        return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
+      }
+      return fail('AI_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('ai:cluster', async () => {
+    try {
+      const allConvs = listConversations({ status: 'active', page: 1, pageSize: 200 })
+      const convs = allConvs.items.map((c) => {
+        const detail = getConversation(c.id)
+        const preview = detail
+          ? detail.messages.map((m) => m.content).join(' ').slice(0, 200)
+          : c.title
+        return { id: c.id, title: c.title, preview }
+      })
+
+      if (convs.length === 0) return ok({ clusters: [] })
+      const clusters = await clusterTopics(convs)
+      return ok({ clusters })
+    } catch (err: any) {
+      if (err.message === 'AI_NOT_CONFIGURED') {
+        return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
+      }
+      return fail('AI_ERROR', err.message)
+    }
+  })
+}

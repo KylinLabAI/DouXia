@@ -1,0 +1,83 @@
+# 豆荚 (DouJia)
+
+豆包对话管理桌面应用 — 让用户真正拥有和掌控自己的知识资产。
+
+## 项目背景
+
+豆包用户长期积累大量问答对话，但面临无法导出、无法整理、无法清理、无法引用等问题。豆荚为此提供一站式解决方案。
+
+## 核心功能
+
+- **内嵌豆包**：应用内直接使用豆包，体验与浏览器一致
+- **对话采集**：一键采集当前对话，批量采集历史对话，自动去重
+- **对话浏览与搜索**：按时间范围筛选、关键词全文搜索、标签筛选
+- **批量管理与清理**：批量标记、删除、归档对话
+- **标签与分类**：手动打标 + AI 自动分类
+- **知识组织**：AI 生成摘要与知识卡片，碎片化问答变成知识体系
+- **导出与引用**：支持 Markdown 导出，生成引用链接
+
+## 技术栈
+
+| 层级 | 技术 | 版本 |
+|------|------|------|
+| 桌面框架 | Electron | 33.x |
+| 构建工具 | electron-vite | 3.x |
+| 前端框架 | Vue 3 | 3.5.x |
+| UI 组件库 | Element Plus | 2.9.x |
+| 数据库 | better-sqlite3 | 11.x |
+| AI 引擎 | 豆包 API / Qwen API | — |
+
+## 项目结构
+
+```
+DouJia/
+├── doc/                    # 项目文档
+│   ├── 00-requirement.md   # 需求文档
+│   ├── 01-solution.md      # 技术方案
+│   ├── 05-ui_design.md     # UI 设计
+│   ├── 10-tech_design.md   # 详细技术设计
+│   ├── 15-ta_solution.md   # TA 方案
+│   ├── 20-plan.md          # 开发计划
+│   └── 30-user_manual.md   # 用户手册
+└── doujia-app/             # Electron 应用
+    ├── src/
+    │   ├── main/           # Electron 主进程
+    │   ├── preload/        # 预加载脚本
+    │   └── renderer/       # Vue 3 渲染进程
+    ├── package.json
+    ├── electron.vite.config.ts
+    └── electron-builder.yml
+```
+
+## 快速开始
+
+```bash
+cd doujia-app
+
+# 安装依赖
+npm install
+
+# 开发模式
+npm run dev
+
+# 构建
+npm run build
+
+# 打包分发
+npm run dist
+```
+
+## 常用命令
+
+| 命令 | 说明 |
+|------|------|
+| `npm run dev` | 启动开发服务器 |
+| `npm run build` | 构建应用 |
+| `npm run dist` | 构建并打包可分发版本 |
+| `npm run typecheck` | TypeScript 类型检查 |
+| `npm run lint` | ESLint 代码检查 |
+| `npm run test` | 运行测试 |
+
+## 许可证
+
+MIT
