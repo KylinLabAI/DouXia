@@ -32,24 +32,36 @@ DouJia is an Electron desktop app for managing Doubao (豆包) conversations. It
 - If you notice unrelated dead code, mention it — don't delete it.
 - Every changed line should trace directly to the user's request.
 
-### 4. Goal-Driven Execution
+### 4. Multi-Vendor Isolation — No Regression for Working Platforms
+
+*Each AI chat platform is independent. Common code changes must be justified.*
+
+- The app supports multiple AI chat platforms (doubao, yuanbao, deepseek, gpt) via a `VendorEngine` abstract interface (`src/main/engines/types.ts`). Each platform has its own engine class (`src/main/engines/*.ts`) and preload capture script (`src/preload/*-capture.ts`). They are decoupled by design.
+- **Prefer vendor-specific files.** When adding or modifying a platform, change only its engine class and preload script. Never touch other vendors' engine/preload files unless fixing a cross-platform bug.
+- **Avoid changing common code.** Files like `src/main/ipc.ts`, `src/main/database.ts`, `src/main/index.ts`, `src/renderer/src/App.vue`, and `src/renderer/src/views/ConversationList.vue` are shared across all vendors. Changing them easily triggers regressions in already-working platforms (especially doubao, which is fully functional). If you must change common code:
+  - State explicitly why the change cannot be done in vendor-specific files.
+  - Deep-evaluate the impact on all existing vendors.
+  - Describe the verification steps to ensure no regression.
+- **Placeholder engines.** New platforms start as stub `VendorEngine` implementations + minimal preload scripts that respond to IPC with empty/null results. They are registered in `src/main/engines/registry.ts` so they appear in the UI sidebar. Full capture/scraping logic is added later when the platform's DOM structure is analyzed.
+
+### 5. Goal-Driven Execution
 *Define success criteria. Loop until verified.*
 
 - Transform tasks into verifiable goals with success criteria.
 - For multi-step tasks, state a brief plan with verification checks.
 
-### 5. Document First, Then Implement
+### 6. Document First, Then Implement
 *Keep docs and code in sync. Docs lead, code follows.*
 
 - Review `doc/` before making changes.
 - Update the relevant doc before implementing.
 - If docs and code contradict each other, treat it as a bug.
 
-### 6. E2E Tests for New Features
+### 7. E2E Tests for New Features
 - Add Playwright E2E test cases for new features.
 - Run `npm run test:e2e` to verify nothing regresses.
 
-### 7. E2E Verification for Bug Fixes
+### 8. E2E Verification for Bug Fixes
 - Write a Playwright test that reproduces the bug before fixing it.
 - Confirm the test fails without the fix and passes with it.
 
