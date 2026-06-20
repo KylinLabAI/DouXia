@@ -23,7 +23,10 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   const view = new BrowserView({
     webPreferences: {
       preload: preloadPath,
-      sandbox: false
+      // yuanbao requires sandbox:true to prevent Chromium render process crashes
+      // caused by React hydration mismatches in Next.js conversation pages.
+      // doubao uses sandbox:false for full Node.js access in its preload.
+      sandbox: vendorName === 'yuanbao'
     }
   })
 
@@ -38,8 +41,94 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   // Load URL but don't add to window — caller controls visibility
   view.webContents.loadURL(engine.homeUrl)
 
+  view.webContents.on('did-fail-load', (_e, code, desc) => {
+    console.log(`[main] BrowserView load failed for ${vendorName}: ${code} ${desc}`)
+  })
+
+  // Track pending navigation URL for crash recovery
+  let pendingNavUrl = ''
+  let crashCount = 0
+  let lastCrashUrl = ''
+  const crashedUrls = new Set<string>()
+
+  view.webContents.on('render-process-gone', (_e, details) => {
+    console.log(`[main] BrowserView render process gone: ${vendorName} reason=${details.reason} exitCode=${details.exitCode}`)
+    if (details.reason === 'crashed') {
+      const currentUrl = pendingNavUrl || view.webContents.getURL() || engine.homeUrl
+      // Track this URL as crashed
+      crashedUrls.add(currentUrl)
+      if (currentUrl === lastCrashUrl) {
+        crashCount++
+      } else {
+        crashCount = 1
+        lastCrashUrl = currentUrl
+      }
+      if (crashCount >= 2) {
+        console.log(`[main] BrowserView repeated crash on ${currentUrl}, falling back to homepage`)
+        crashCount = 0
+        lastCrashUrl = ''
+        setTimeout(() => {
+          if (!view.webContents.isDestroyed()) {
+            view.webContents.loadURL(engine.homeUrl)
+          }
+        }, 1000)
+      } else {
+        console.log(`[main] BrowserView crash recovery (${crashCount}/2): reloading ${vendorName} -> ${currentUrl}`)
+        setTimeout(() => {
+          if (!view.webContents.isDestroyed()) {
+            view.webContents.loadURL(currentUrl)
+          }
+        }, 1000)
+      }
+    }
+  })
+
+  view.webContents.on('console-message', (_e, _level, message) => {
+    // Log preload and page console messages for debugging
+    if (message.includes('[yuanbao-capture]') || message.includes('[doubao-capture]') || message.includes('[import]')) {
+      console.log(`[main] ${message}`)
+    }
+  })
+
+  // Intercept navigation to crashed URLs — redirect to homepage instead
+  view.webContents.on('will-navigate', (e, url) => {
+    if (crashedUrls.has(url)) {
+      console.log(`[main] BrowserView blocking crashed URL: ${vendorName} -> ${url}, redirecting to homepage`)
+      e.preventDefault()
+      view.webContents.loadURL(engine.homeUrl)
+    }
+  })
+
+  view.webContents.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+    if (isMainFrame) {
+      console.log(`[main] BrowserView navigating: ${vendorName} -> ${url}`)
+      pendingNavUrl = url
+    }
+  })
+
+  view.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+    if (isMainFrame) {
+      console.log(`[main] BrowserView in-page nav: ${vendorName} -> ${url}`)
+      pendingNavUrl = url
+    }
+  })
+
+  // Prevent new windows — keep navigation inside the BrowserView
+  view.webContents.setWindowOpenHandler((details) => {
+    console.log(`[main] BrowserView new-window blocked: ${vendorName} -> ${details.url}`)
+    return { action: 'deny' }
+  })
+
   // Auto-capture for all vendors
   view.webContents.on('did-finish-load', () => {
+    const loadedUrl = view.webContents.getURL()
+    console.log(`[main] BrowserView loaded for ${vendorName}: ${loadedUrl}`)
+    // Reset crash tracking on successful homepage load
+    if (loadedUrl.startsWith(engine.homeUrl)) {
+      crashCount = 0
+      lastCrashUrl = ''
+      crashedUrls.clear()
+    }
     const autoEnabled = getSetting('auto_capture') === 'true'
     if (autoEnabled) {
       view.webContents.send('capture:set-auto', true)

@@ -137,6 +137,7 @@ const showTagTree = ref(false)
 // Vendor state
 const vendorList = ref<{ name: string; displayName: string; enabled: boolean }[]>([])
 const activeVendor = ref<string>('')
+const isSwitchingVendor = ref(false)
 
 const enabledVendors = computed(() => vendorList.value.filter((v) => v.enabled !== false))
 
@@ -161,6 +162,7 @@ const sidebarActive = computed(() => {
 })
 
 function goToActiveVendor() {
+  console.log('[App] goToActiveVendor activeVendor:', activeVendor.value, 'isVendorTab:', isVendorTabActive.value)
   if (!activeVendor.value) return
   if (!isVendorTabActive.value) {
     window.api.vendor.switch(activeVendor.value)
@@ -176,8 +178,14 @@ function goTo(path: string) {
 }
 
 async function handleMenuSelect(index: string) {
+  console.log('[App] handleMenuSelect index:', index, 'activeVendor:', activeVendor.value, 'isVendorTab:', isVendorTabActive.value, 'isSwitching:', isSwitchingVendor.value)
+  if (isSwitchingVendor.value) {
+    console.log('[App] handleMenuSelect skipped (already switching)')
+    return
+  }
   if (index.startsWith('/vendor/')) {
     const vendorName = index.replace('/vendor/', '')
+    console.log('[App] switching to vendor:', vendorName)
     if (vendorName === activeVendor.value && isVendorTabActive.value) return
 
     // Hide current vendor view if switching
@@ -186,8 +194,13 @@ async function handleMenuSelect(index: string) {
     }
 
     activeVendor.value = vendorName
-    await window.api.vendor.switch(vendorName)
-    router.push(index)
+    isSwitchingVendor.value = true
+    try {
+      await window.api.vendor.switch(vendorName)
+      router.push(index)
+    } finally {
+      isSwitchingVendor.value = false
+    }
   } else {
     // Navigate to manage pages — hide vendor view if on vendor page
     if (activeVendor.value && isVendorTabActive.value) {
@@ -228,6 +241,12 @@ onMounted(async () => {
     if (vendorList.value.length > 0) {
       activeVendor.value = vendorList.value[0].name
     }
+  }
+
+  // Show the active vendor's BrowserView on startup
+  if (activeVendor.value) {
+    await window.api.vendor.switch(activeVendor.value)
+    router.push(`/vendor/${activeVendor.value}`)
   }
 
   try {

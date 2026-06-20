@@ -3,15 +3,16 @@ import { ipcRenderer } from 'electron'
 /**
  * Yuanbao (腾讯元宝) BrowserView preload script.
  *
- * Yuanbao is a Next.js SPA with TDesign components.
- * Key structural differences from Doubao:
- * - No <a> links for sidebar conversations — uses React click handlers
- * - Sidebar conversation list: .yb-tencent-yuanbao-list > children
- * - Chat messages: .agent-dialogue__content--common__content area
- * - URL pattern: /chat/{alphanumeric_id}
+ * Platform structure (analyzed from yuanbao.tencent.com):
+ * - Next.js SPA with TDesign components
+ * - Sidebar: .yb-recent-conv-list > .yb-recent-conv-list__item > .yb-recent-conv-list__item-name[data-item-id]
+ * - Chat: .agent-chat__list > items with .agent-chat__bubble--human / .agent-chat__bubble--ai
+ * - Message content: .agent-chat__bubble__content
+ * - Title: .agent-dialogue__content--common__header__name
+ * - URL: /chat/{agentId}/{conversationId}
  */
 
-// ─── DOM Scraping Utilities ──────────────────────────
+// ── DOM Scraping Utilities ──────────────────────────
 
 /**
  * Extract conversation messages from the current yuanbao chat page.
@@ -19,145 +20,59 @@ import { ipcRenderer } from 'electron'
 function extractMessagesFromDOM(): { role: string; content: string }[] {
   const messages: { role: string; content: string }[] = []
 
-  // ═══ Primary: Look inside the main chat content area ═══
-  const contentArea = document.querySelector('.agent-dialogue__content--common__content')
-  if (contentArea) {
-    // Skip homepage/greeting content — only capture actual conversation
-    const homepage = contentArea.querySelector('[class*="homepage"]')
-    const greeting = contentArea.querySelector('[class*="greeting"], [class*="landing"], [class*="welcome"]')
-    const suggestionList = contentArea.querySelector('[class*="suggestion"], [class*="recommend"]')
-
-    // Get direct children or message containers
-    const msgSelectors = [
-      '[class*="message"]',
-      '[class*="chat-item"]',
-      '[class*="bubble"]',
-      '[class*="turn"]',
-      '[class*="dialogue-item"]',
-      '[class*="speech"]',
-      '[class*="conversation-item"]'
-    ]
-
-    let msgElements: Element[] = []
-    for (const sel of msgSelectors) {
-      const els = contentArea.querySelectorAll(sel)
-      // Filter out elements inside homepage skeletons
-      const filtered = Array.from(els).filter(el =>
-        !homepage?.contains(el) && !greeting?.contains(el) && !suggestionList?.contains(el)
-      )
-      if (filtered.length >= 2) {
-        msgElements = filtered
-        break
-      }
-    }
-
-    if (msgElements.length >= 2) {
-      for (const el of msgElements) {
-        const htmlEl = el as HTMLElement
-        const rect = htmlEl.getBoundingClientRect()
-        if (rect.width < 10 || rect.height < 5) continue
-        const text = (htmlEl.textContent || '').trim()
+  // Primary: look inside .agent-chat__list
+  const chatList = document.querySelector('.agent-chat__list')
+  if (chatList) {
+    // Find all list item wrappers
+    const items = chatList.querySelectorAll('.agent-chat__list__item')
+    if (items.length > 0) {
+      for (const item of items) {
+        const bubble = item.querySelector('.agent-chat__bubble')
+        if (!bubble) continue
+        const contentEl = bubble.querySelector('.agent-chat__bubble__content')
+        const text = (contentEl?.textContent || '').trim()
         if (text.length < 2) continue
 
-        const role = detectMessageRole(htmlEl)
+        const role = bubble.classList.contains('agent-chat__bubble--human')
+          ? 'user'
+          : 'assistant'
         messages.push({ role, content: text.slice(0, 30000) })
       }
+      if (messages.length > 0) return messages
     }
 
-    // ═══ Fallback: look at direct children pattern ═══
-    if (messages.length === 0) {
-      const children = contentArea.children
-      const candidates: { el: HTMLElement; text: string }[] = []
+    // Fallback: look for bubbles directly in the list
+    const bubbles = chatList.querySelectorAll('.agent-chat__bubble')
+    for (const bubble of bubbles) {
+      const contentEl = bubble.querySelector('.agent-chat__bubble__content')
+      const text = (contentEl?.textContent || '').trim()
+      if (text.length < 2) continue
 
-      console.log(`[yuanbao-capture] msgArea has ${children.length} direct children, scraping...`)
-      for (let ci = 0; ci < children.length; ci++) {
-        const child = children[ci] as HTMLElement
-        const rect = child.getBoundingClientRect()
-        const text = (child.textContent || '').trim()
-        const cls = (child.className || '').toString().substring(0, 80)
-
-        // Log for debugging
-        if (text.length > 0) {
-          console.log(`[yuanbao-capture]   child[${ci}]: cls="${cls}" text="${text.substring(0,60)}" rect=${Math.round(rect.width)}x${Math.round(rect.height)}`)
-        }
-
-        // Filter out skeletons, homepage, empty containers
-        if (rect.width < 100 || rect.height < 10) continue
-        if (text.length < 10) continue
-        if (child.querySelector('[class*="skeleton"]')) continue
-        if (cls.includes('homepage')) continue
-        if (cls.includes('greeting')) continue
-        if (cls.includes('copyright')) continue
-        if (cls.includes('skeleton')) continue
-
-        // Avoid deeply nested duplicates
-        let isDuplicate = false
-        for (const existing of candidates) {
-          if (existing.el.contains(child) || child.contains(existing.el)) {
-            if (child.textContent!.length <= existing.el.textContent!.length) {
-              isDuplicate = true
-              break
-            }
-          }
-        }
-        if (!isDuplicate) {
-          candidates.push({ el: child, text })
-        }
-      }
-
-      if (candidates.length >= 2) {
-        for (const c of candidates) {
-          const role = detectMessageRole(c.el)
-          messages.push({ role, content: c.text.slice(0, 30000) })
-        }
-        console.log(`[yuanbao-capture] extracted ${messages.length} messages from direct children`)
-      } else {
-        console.log(`[yuanbao-capture] only ${candidates.length} candidates found (need >= 2)`)
-      }
+      const role = bubble.classList.contains('agent-chat__bubble--human')
+        ? 'user'
+        : 'assistant'
+      messages.push({ role, content: text.slice(0, 30000) })
     }
-
-    // ═══ Last resort: dump the raw HTML for debugging ═══
-    if (messages.length === 0) {
-      console.log('[yuanbao-capture] No messages found. Dumping content area HTML:')
-      console.log(contentArea.innerHTML.substring(0, 2000))
-    }
+    if (messages.length > 0) return messages
   }
 
-  // ═══ Strategy 2: Broader search in any dialogue container ═══
-  if (messages.length === 0) {
-    const dialogueArea = document.querySelector('.agent-dialogue__content--common')
-    if (dialogueArea) {
-      const allChildren = dialogueArea.querySelectorAll('div, section, article, li')
-      const candidates: { el: HTMLElement; text: string; alignRight: boolean }[] = []
+  // Fallback: broader search in the content area
+  const contentArea = document.querySelector('.agent-dialogue__content--common__content')
+  if (contentArea) {
+    // Skip homepage/greeting content
+    const homepage = contentArea.querySelector('[class*="homepage"]')
+    if (homepage) return messages
 
-      for (const child of allChildren) {
-        const htmlChild = child as HTMLElement
-        const rect = htmlChild.getBoundingClientRect()
-        const text = (htmlChild.textContent || '').trim()
-        const style = window.getComputedStyle(htmlChild)
+    const allBubbles = contentArea.querySelectorAll('.agent-chat__bubble')
+    for (const bubble of allBubbles) {
+      const contentEl = bubble.querySelector('.agent-chat__bubble__content')
+      const text = (contentEl?.textContent || '').trim()
+      if (text.length < 2) continue
 
-        if (
-          rect.width > 150 && rect.width < 950 &&
-          rect.height > 20 && text.length > 15 &&
-          rect.left > 100
-        ) {
-          const alignRight =
-            style.marginLeft === 'auto' ||
-            style.justifyContent === 'flex-end' ||
-            style.textAlign === 'right'
-
-          candidates.push({ el: htmlChild, text, alignRight })
-        }
-      }
-
-      if (candidates.length >= 2) {
-        for (const c of candidates) {
-          messages.push({
-            role: c.alignRight ? 'user' : 'assistant',
-            content: c.text.slice(0, 30000)
-          })
-        }
-      }
+      const role = bubble.classList.contains('agent-chat__bubble--human')
+        ? 'user'
+        : 'assistant'
+      messages.push({ role, content: text.slice(0, 30000) })
     }
   }
 
@@ -165,51 +80,18 @@ function extractMessagesFromDOM(): { role: string; content: string }[] {
 }
 
 /**
- * Detect message role from element structure.
- */
-function detectMessageRole(el: HTMLElement): string {
-  const className = (el.className || '').toString().toLowerCase()
-
-  // Explicit class markers
-  if (className.includes('user') || className.includes('human') ||
-      className.includes('question') || className.includes('send') ||
-      className.includes('right')) return 'user'
-  if (className.includes('assistant') || className.includes('ai') ||
-      className.includes('bot') || className.includes('answer') ||
-      className.includes('receive') || className.includes('reply') ||
-      className.includes('left')) return 'assistant'
-
-  // Data attributes
-  const roleAttr = el.getAttribute('data-role') || el.getAttribute('data-speaker') ||
-    el.getAttribute('data-sender')
-  if (roleAttr?.toLowerCase() === 'user') return 'user'
-  if (roleAttr?.toLowerCase() === 'assistant') return 'assistant'
-
-  // CSS alignment
-  const style = window.getComputedStyle(el)
-  if (style.marginLeft === 'auto' || style.justifyContent === 'flex-end') return 'user'
-  if (style.marginRight === 'auto' || style.alignSelf === 'flex-start') return 'assistant'
-
-  return 'user'
-}
-
-/**
  * Extract conversation ID from current URL.
- * Yuanbao URL: https://yuanbao.tencent.com/chat/{id}
+ * URL pattern: /chat/{agentId}/{conversationId}
  */
 function extractConversationId(): string {
   const url = window.location.href
-  const match = url.match(/\/chat\/([a-zA-Z0-9_-]+)/)
-  if (match) return match[1]
+  // Primary: two-segment pattern /chat/{agentId}/{conversationId}
+  const m = url.match(/\/chat\/[a-zA-Z0-9_-]+\/([a-zA-Z0-9_-]+)/)
+  if (m) return m[1]
+  // Fallback: single-segment /chat/{id}
+  const m2 = url.match(/\/chat\/([a-zA-Z0-9_-]+)\/?$/)
+  if (m2) return m2[1]
   return ''
-}
-
-/**
- * Get base conversation ID (strip _N suffix used by Yuanbao for individual messages)
- */
-function getBaseConversationId(): string {
-  const raw = extractConversationId()
-  return raw.replace(/_\d+$/, '')
 }
 
 /**
@@ -220,11 +102,19 @@ function extractTitle(): string {
   const headerName = document.querySelector('.agent-dialogue__content--common__header__name')
   if (headerName?.textContent?.trim()) return headerName.textContent.trim()
 
-  // Strategy 2: Document title (typically "conversation_title - Yuanbao" or similar)
+  // Strategy 2: Document title
   const docTitle = document.title || ''
   const separators = ['-', '–', '—', '|', '·']
   for (const sep of separators) {
     const idx = docTitle.lastIndexOf(` ${sep} `)
+    if (idx > 0) {
+      const candidate = docTitle.substring(0, idx).trim()
+      if (candidate.length > 0 && candidate.length < 100) return candidate
+    }
+  }
+  // Try without space around separator
+  for (const sep of separators) {
+    const idx = docTitle.indexOf(sep)
     if (idx > 0) {
       const candidate = docTitle.substring(0, idx).trim()
       if (candidate.length > 0 && candidate.length < 100) return candidate
@@ -262,7 +152,9 @@ function scrapeCurrentConversation(): {
 // ─── IPC Communication ──────────────────────────────
 
 ipcRenderer.on('capture:do-scrape', () => {
+  console.log('[yuanbao-capture] capture:do-scrape received, scraping...')
   const result = scrapeCurrentConversation()
+  console.log('[yuanbao-capture] scrape result:', result ? `${result.messages.length} msgs, title="${result.title}"` : 'null')
   ipcRenderer.send('capture:scrape-result', result)
 })
 
@@ -314,7 +206,8 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
       url.includes('/chat/') ||
       url.includes('/conversation') ||
       url.includes('/message') ||
-      url.includes('/session')
+      url.includes('/session') ||
+      url.includes('/conv/')
     ) {
       const cloned = response.clone()
       const contentType = cloned.headers.get('content-type') || ''
@@ -347,12 +240,11 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
   return response
 }
 
-// ─── Sidebar Conversation List ──────────────────────
+// ─── Sidebar Conversation List ─────────────────────
 
 /**
  * Scrape the sidebar conversation list.
- * Yuanbao uses React click handlers — no <a> links.
- * We extract from .yb-tencent-yuanbao-list children.
+ * Yuanbao uses data-item-id attributes on .yb-recent-conv-list__item-name elements.
  */
 function scrapeSidebarConversations(): { id: string; title: string }[] {
   const seen = new Set<string>()
@@ -360,126 +252,65 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
 
   function addItem(id: string, title: string): void {
     if (!id || id === 'new' || id === 'search' || id.length < 2) return
-    if (id === 'favorites' || id === 'project' || id === 'agent') return
     const trimmed = title.trim()
     if (!trimmed || trimmed.length > 200) return
-    // Filter out URLs as titles (non-conversation items)
     if (/^https?:\/\//.test(trimmed)) return
     // Filter out group headers and non-conversation labels
     const nonConvTexts = ['今天', '昨天', '本周', '本月', '7天内', '30天内',
       'Today', 'Yesterday', 'This Week', 'This Month',
       '置顶', 'Pinned', '收藏', 'Favorites',
       '更多', 'More', '加载更多', 'Load More',
-      '搜索', 'Search', '新建对话', 'New Chat']
+      '搜索', 'Search', '新建对话', 'New Chat',
+      'Chat', 'Group', 'All Collections', 'Yuanbao']
     if (nonConvTexts.some(t => trimmed === t)) return
-    // Yuanbao message IDs like "abc_1", "abc_2" → strip suffix to get conversation ID
-    const baseId = id.replace(/_\d+$/, '')
-    if (seen.has(baseId)) return
-    seen.add(baseId)
-    items.push({ id: baseId, title: trimmed })
+    if (seen.has(id)) return
+    seen.add(id)
+    items.push({ id, title: trimmed })
   }
 
-  // ═══ Primary: Extract from .yb-tencent-yuanbao-list ═══
-  const convList = document.querySelector('.yb-tencent-yuanbao-list')
-  if (convList) {
-    console.log('[yuanbao-capture] .yb-tencent-yuanbao-list found with', convList.children.length, 'children')
-    for (let i = 0; i < convList.children.length; i++) {
-      const el = convList.children[i] as HTMLElement
-      const text = (el.textContent || '').trim()
-      const cls = (el.className || '').toString().substring(0, 80)
+  // Primary: extract from .yb-recent-conv-list__item-name with data-item-id
+  const itemNameEls = document.querySelectorAll('.yb-recent-conv-list__item-name')
+  for (const el of itemNameEls) {
+    const id = el.getAttribute('data-item-id') || ''
+    const name = el.getAttribute('data-item-name') || el.textContent?.trim() || ''
+    if (id) {
+      addItem(id, name)
+    }
+  }
 
-      // Try to find conversation ID from React Fiber
-      let convId = ''
-      let fiberDepth = 0
-      const fiberKey = Object.keys(el).find(k => k.startsWith('__reactFiber'))
+  // Fallback: try React Fiber on .yb-recent-conv-list__item elements
+  if (items.length === 0) {
+    const convItems = document.querySelectorAll('.yb-recent-conv-list__item')
+    for (const el of convItems) {
+      const htmlEl = el as HTMLElement
+      const fiberKey = Object.keys(htmlEl).find(k => k.startsWith('__reactFiber'))
       if (fiberKey) {
         try {
-          let fiber = (el as any)[fiberKey]
-          for (let d = 0; d < 25 && fiber; d++) {
+          let fiber = (htmlEl as any)[fiberKey]
+          for (let d = 0; d < 15 && fiber; d++) {
             if (fiber.memoizedProps) {
               const props = fiber.memoizedProps
-              // Check conversation object
               const conv = props.conversation || props.item || props.data || props
-              if (conv?.conversation_id) { convId = String(conv.conversation_id); fiberDepth = d; break }
-              if (conv?.id && typeof conv.id === 'string' && conv.id.length > 5) { convId = conv.id; fiberDepth = d; break }
-              if (conv?.cid) { convId = String(conv.cid); fiberDepth = d; break }
-              if (conv?.convId) { convId = String(conv.convId); fiberDepth = d; break }
-              // Check for /chat/ in any prop
-              for (const k of Object.keys(props)) {
-                const v = props[k]
-                if (typeof v === 'string' && v.includes('/chat/')) {
-                  const m = v.match(/\/chat\/([a-zA-Z0-9_-]+)/)
-                  if (m) { convId = m[1]; fiberDepth = d; break }
-                }
-              }
-              if (convId) break
+              if (conv?.conversation_id) { addItem(String(conv.conversation_id), conv.title || conv.name || ''); break }
+              if (conv?.id && typeof conv.id === 'string' && conv.id.length > 5) { addItem(conv.id, conv.title || conv.name || ''); break }
+              if (conv?.cid) { addItem(String(conv.cid), conv.title || conv.name || ''); break }
             }
             fiber = fiber.return
           }
         } catch { /* ignore */ }
       }
-
-      // Try data attributes as fallback
-      if (!convId) {
-        convId = el.getAttribute('data-id') || el.getAttribute('data-conv-id') ||
-                 el.getAttribute('data-conversation-id') || el.getAttribute('data-cid') || ''
-      }
-
-      // Try href on any child element
-      if (!convId) {
-        const linkEl = el.querySelector('[href*="/chat/"]')
-        if (linkEl) {
-          const href = linkEl.getAttribute('href') || ''
-          const m = href.match(/\/chat\/([a-zA-Z0-9_-]+)/)
-          if (m) convId = m[1]
-        }
-      }
-
-      if (convId && text) {
-        console.log(`[yuanbao-capture] sidebar[${i}]: id="${convId}" title="${text.substring(0,60)}" cls="${cls}" fiberDepth=${fiberDepth}`)
-        addItem(convId, text.length > 50 ? text.substring(0, 50) : text)
-      } else if (text && text.length > 1) {
-        // Log skipped items for debugging
-        console.log(`[yuanbao-capture] sidebar[${i}]: SKIPPED — no ID found. cls="${cls}" text="${text.substring(0,60)}"`)
-      }
-    }
-  } else {
-    console.log('[yuanbao-capture] .yb-tencent-yuanbao-list NOT FOUND — looking for alternatives...')
-    // Log what IS in the sidebar
-    const navContent = document.querySelector('.yb-nav__content')
-    if (navContent) {
-      console.log('[yuanbao-capture] .yb-nav__content children:', navContent.children.length)
-      for (let i = 0; i < navContent.children.length; i++) {
-        const c = navContent.children[i] as HTMLElement
-        console.log(`[yuanbao-capture]   navChild[${i}]: tag=${c.tagName} cls="${(c.className||'').toString().substring(0,80)}"`)
-      }
     }
   }
 
-  // ═══ Fallback: Any element with /chat/ in href (may not exist, but keep as fallback) ═══
+  // Fallback: any element with data-item-id
   if (items.length === 0) {
-    document.querySelectorAll('a[href*="/chat/"], [href*="/chat/"]').forEach((el) => {
-      const href = el.getAttribute('href') || ''
-      const match = href.match(/\/chat\/([a-zA-Z0-9_-]+)/)
-      if (match) {
-        addItem(match[1], (el.textContent || '').trim() || '未命名')
-      }
+    document.querySelectorAll('[data-item-id]').forEach(el => {
+      const id = el.getAttribute('data-item-id') || ''
+      const name = el.getAttribute('data-item-name') || (el.textContent || '').trim()
+      if (id) addItem(id, name.substring(0, 50))
     })
   }
 
-  // ═══ Fallback: Any element with data attributes for conversation ═══
-  if (items.length === 0) {
-    document.querySelectorAll('[data-conversation-id], [data-conv-id], [data-id]').forEach((el) => {
-      const id = el.getAttribute('data-conversation-id') ||
-                 el.getAttribute('data-conv-id') ||
-                 el.getAttribute('data-id') || ''
-      if (id) {
-        addItem(id, (el.textContent || '').trim().substring(0, 50) || '未命名')
-      }
-    })
-  }
-
-  console.log('[yuanbao-capture] scrapeSidebarConversations found', items.length, 'items')
   return items
 }
 
@@ -490,7 +321,7 @@ function findSidebarScrollContainers(): HTMLElement[] {
   const containers: HTMLElement[] = []
   const seen = new Set<HTMLElement>()
 
-  // Primary: .yb-nav__content and its children
+  // Primary: .yb-nav__content
   const navContent = document.querySelector('.yb-nav__content')
   if (navContent) {
     const htmlNav = navContent as HTMLElement
@@ -498,10 +329,9 @@ function findSidebarScrollContainers(): HTMLElement[] {
       seen.add(htmlNav)
       containers.push(htmlNav)
     }
-    // Also check children
     for (const child of navContent.children) {
       const htmlChild = child as HTMLElement
-      if (htmlChild.scrollHeight > htmlChild.clientHeight + 20) {
+      if (!seen.has(htmlChild) && htmlChild.scrollHeight > htmlChild.clientHeight + 20) {
         seen.add(htmlChild)
         containers.push(htmlChild)
       }
@@ -552,6 +382,62 @@ async function expandAllSidebarSections(): Promise<void> {
 }
 
 /**
+ * Scrape conversations from group/project sections in the sidebar.
+ * Groups are in .yb-project-list__item elements. Clicking a group expands it
+ * to reveal its conversations.
+ */
+async function scrapeGroupConversations(): Promise<{ id: string; title: string }[]> {
+  const items: { id: string; title: string }[] = []
+  const seen = new Set<string>()
+
+  const projectItems = document.querySelectorAll('.yb-project-list__item')
+  console.log('[yuanbao-capture] Found', projectItems.length, 'project items')
+
+  for (const projectEl of projectItems) {
+    const htmlProject = projectEl as HTMLElement
+    const projectName = projectEl.textContent?.trim().substring(0, 50) || ''
+    console.log('[yuanbao-capture] Clicking project:', projectName)
+
+    // Click to expand the group
+    htmlProject.click()
+    await new Promise((r) => setTimeout(r, 1500))
+
+    // Log current URL after clicking
+    console.log('[yuanbao-capture] After click, URL:', window.location.href)
+
+    // Wait for project page to render
+    await new Promise((r) => setTimeout(r, 1500))
+
+    // Project page uses .yb-project-chat-item elements for conversations
+    const chatItems = document.querySelectorAll('.yb-project-chat-item')
+    console.log('[yuanbao-capture] Found', chatItems.length, 'yb-project-chat-item elements')
+
+    for (const chatItem of chatItems) {
+      const titleEl = chatItem.querySelector('.yb-project-chat-item-title')
+      const title = titleEl?.textContent?.trim() || ''
+
+      // Conversation ID is in the element's id attribute
+      let id = chatItem.id || ''
+
+      // Fallback: try data attributes
+      if (!id) {
+        id = chatItem.getAttribute('data-item-id') ||
+             chatItem.getAttribute('data-id') || ''
+      }
+
+      if (id && title && !seen.has(id)) {
+        seen.add(id)
+        items.push({ id, title: title.substring(0, 200) })
+        console.log('[yuanbao-capture]   Found group conv:', title, '->', id)
+      }
+    }
+  }
+
+  console.log('[yuanbao-capture] Group scraping found', items.length, 'conversations')
+  return items
+}
+
+/**
  * Scroll sidebar to load all lazy items.
  */
 async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]> {
@@ -561,15 +447,28 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
   await new Promise((r) => setTimeout(r, 1000))
 
   let currentItems = scrapeSidebarConversations()
-  console.log('[yuanbao-capture] Initial:', currentItems.length, 'conversations')
+  console.log('[yuanbao-capture] Chat section:', currentItems.length, 'conversations')
+
+  // Also scrape group/project conversations
+  const groupItems = await scrapeGroupConversations()
+  console.log('[yuanbao-capture] Group sections:', groupItems.length, 'conversations')
+
+  // Merge: group items first (they have their own IDs), then chat items
+  const allItems = [...groupItems]
+  const groupIds = new Set(groupItems.map(i => i.id))
+  for (const item of currentItems) {
+    if (!groupIds.has(item.id)) {
+      allItems.push(item)
+    }
+  }
 
   const scrollContainers = findSidebarScrollContainers()
   console.log('[yuanbao-capture] Found', scrollContainers.length, 'scrollable containers')
 
-  if (scrollContainers.length === 0) return currentItems
+  if (scrollContainers.length === 0) return allItems
 
   for (const container of scrollContainers) {
-    let previousCount = currentItems.length
+    let previousCount = allItems.length
     let noChangeRounds = 0
 
     for (let attempt = 0; attempt < 200; attempt++) {
@@ -585,22 +484,30 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
       }
 
       await new Promise((r) => setTimeout(r, 400))
-      currentItems = scrapeSidebarConversations()
+      const newChatItems = scrapeSidebarConversations()
+      // Merge new chat items with existing
+      const existingIds = new Set(allItems.map(i => i.id))
+      for (const item of newChatItems) {
+        if (!existingIds.has(item.id)) {
+          allItems.push(item)
+          existingIds.add(item.id)
+        }
+      }
 
-      if (currentItems.length === previousCount) {
+      if (allItems.length === previousCount) {
         noChangeRounds++
         if (noChangeRounds >= 5) break
       } else {
         noChangeRounds = 0
-        previousCount = currentItems.length
+        previousCount = allItems.length
       }
     }
 
     container.scrollTop = 0
   }
 
-  console.log('[yuanbao-capture] Sidebar scrape done:', currentItems.length)
-  return currentItems
+  console.log('[yuanbao-capture] Sidebar scrape done:', allItems.length)
+  return allItems
 }
 
 ipcRenderer.on('capture:list-sidebar', async () => {

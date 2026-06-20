@@ -57,8 +57,8 @@ async function captureManual() {
 
 onMounted(() => {
   // View management is handled by App.vue via vendor:switch.
-  // Only show if navigated directly (e.g. page refresh).
-  window.api.vendor.showView(props.vendorName, true)
+  // Do NOT call showView here — it overrides the correct vendor switch
+  // and causes the wrong BrowserView to show on startup.
 })
 
 onUnmounted(() => {

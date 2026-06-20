@@ -1,25 +1,35 @@
 import type { VendorEngine, DeleteRequest, DeleteResult } from './types'
 
 /**
- * \u817e\u8baf\u5143\u5b9d\u5f15\u64ce
+ * Yuanbao (腾讯元宝) engine.
  *
- * \u6ce8\u610f\uff1a\u5220\u9664 API \u7684\u5177\u4f53\u7aef\u70b9\u548c\u53c2\u6570\u683c\u5f0f\u9700\u8981\u901a\u8fc7\u7f51\u7edc\u62e6\u622a\u786e\u8ba4\u3002
- * \u4e0b\u9762\u7684\u5b9e\u73b0\u57fa\u4e8e\u5e38\u89c1\u7684\u817e\u8baf Web API \u6a21\u5f0f\uff0c\u53ef\u80fd\u9700\u8981\u6839\u636e\u5b9e\u9645\u62e6\u622a\u7ed3\u679c\u8c03\u6574\u3002
+ * Platform details (analyzed from yuanbao.tencent.com):
+ * - Next.js SPA with TDesign components
+ * - URL: /chat/{agentId}/{conversationId}
+ * - Sidebar: .yb-recent-conv-list with data-item-id attributes
+ * - Messages: .agent-chat__bubble--human / .agent-chat__bubble--ai
+ * - Delete API: POST /api/conv/delete
  */
 export class YuanbaoEngine implements VendorEngine {
   readonly name = 'yuanbao'
-  readonly displayName = '\u5143\u5b9d'
+  readonly displayName = '元宝'
   readonly homeUrl = 'https://yuanbao.tencent.com'
   readonly preloadScript = 'yuanbao-capture.js'
 
   parseConversationUrl(url: string): string | null {
-    // \u5143\u5b9d\u7684 URL \u683c\u5f0f\u5f85\u786e\u8ba4\uff0c\u5e38\u89c1\u6a21\u5f0f\u5982 /chat/{id}
-    const m = url.match(/\/chat\/([a-zA-Z0-9_-]+)/)
-    return m ? m[1] : null
+    // URL pattern: /chat/{agentId}/{conversationId} or /chat/{conversationId}
+    const m = url.match(/\/chat\/[a-zA-Z0-9_-]+\/([a-zA-Z0-9_-]+)/)
+    if (m) return m[1]
+    // Fallback: single-segment /chat/{id}
+    const m2 = url.match(/\/chat\/([a-zA-Z0-9_-]+)\/?$/)
+    if (m2) return m2[1]
+    return null
   }
 
   getChatPageUrl(vendorId: string): string {
-    return `https://yuanbao.tencent.com/chat/${vendorId}`
+    // Yuanbao URL format: /chat/{agentId}/{conversationId}
+    // The agent ID is fixed for the default agent
+    return `https://yuanbao.tencent.com/chat/naQivTmsDa/${vendorId}`
   }
 
   buildDeleteRequest(
@@ -27,9 +37,8 @@ export class YuanbaoEngine implements VendorEngine {
     _queryStr: string,
     _cookies: string
   ): DeleteRequest {
-    // TODO: \u901a\u8fc7\u7f51\u7edc\u62e6\u622a\u786e\u8ba4\u5b9e\u9645\u7aef\u70b9\u548c\u53c2\u6570\u683c\u5f0f
     return {
-      url: '/api/chat/conv_list/del',
+      url: '/api/conv/delete',
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -42,27 +51,27 @@ export class YuanbaoEngine implements VendorEngine {
   }
 
   parseDeleteResponse(data: unknown): DeleteResult {
-    const d = data as any
-    const success = d.ret === 0 || d.code === 0
-    return { success, results: {} }
+    const d = data as Record<string, unknown>
+    // Yuanbao typically returns { code: 0, message: 'success', data: ... }
+    const success = d?.code === 0 || d?.ret === 0 || d?.status_code === 0
+    const results: Record<string, boolean> = {}
+    // If the API returns per-id results, map them
+    if (d?.data && typeof d.data === 'object') {
+      const dataObj = d.data as Record<string, unknown>
+      if (Array.isArray(dataObj.failed_ids)) {
+        const failedIds = new Set<string>(
+          (dataObj.failed_ids as string[]).map(String)
+        )
+        // All IDs succeed unless listed in failed_ids
+        // We don't know which IDs were requested here, so leave results empty
+        void failedIds
+      }
+    }
+    return { success, results }
   }
 
   getExtractQueryParamsScript(): string {
-    // \u5143\u5b9d\u53ef\u80fd\u4e0d\u9700\u8981\u989d\u5916\u7684 query params\uff0c\u4f46\u4fdd\u7559\u63a5\u53e3\u4ee5\u5907\u7528
-    return `
-      (() => {
-        const entries = performance.getEntriesByType('resource');
-        for (const e of entries) {
-          if (e.name && e.name.includes('/api/chat/')) {
-            const qIdx = e.name.indexOf('?');
-            if (qIdx > 0) {
-              const url = new URL(e.name, window.location.origin);
-              return url.search;
-            }
-          }
-        }
-        return '';
-      })()
-    `
+    // Yuanbao delete API doesn't require extra query params
+    return `''`
   }
 }

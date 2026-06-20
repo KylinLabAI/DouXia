@@ -516,10 +516,13 @@ export function registerIpcHandlers(): void {
       const [width, height] = mainWindow.getContentSize()
       view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
       mainWindow.addBrowserView(view)
+      mainWindow.setTopBrowserView(view)
+      console.log(`[ipc] vendor:show-view ${vendorName} show=true, url=${view.webContents.getURL()}`)
     } else {
       const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
       const view = vendorViews?.get(vendorName)
       if (view) mainWindow.removeBrowserView(view)
+      console.log(`[ipc] vendor:show-view ${vendorName} show=false`)
     }
     return ok(null)
   })
@@ -531,9 +534,11 @@ export function registerIpcHandlers(): void {
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!mainWindow) return fail('VIEW_NOT_READY', 'Main window not ready')
 
-    // Hide all existing vendor views
+    console.log(`[ipc] vendor:switch to ${vendorName}`)
+
+    // Remove all vendor views from window first
     if (vendorViews) {
-      for (const view of vendorViews.values()) {
+      for (const [name, view] of vendorViews) {
         mainWindow.removeBrowserView(view)
       }
     }
@@ -546,6 +551,8 @@ export function registerIpcHandlers(): void {
     const [width, height] = mainWindow.getContentSize()
     view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
     mainWindow.addBrowserView(view)
+    mainWindow.setTopBrowserView(view)
+    console.log(`[ipc] vendor:switch added ${vendorName}, url=${view.webContents.getURL()}`)
 
     // Save as active vendor
     setSetting('active_vendor', vendorName)
@@ -2374,28 +2381,71 @@ export function registerIpcHandlers(): void {
           }
 
           // Wait for page to load + SPA to render
-          await new Promise(r => setTimeout(r, 4000))
+          await new Promise(r => setTimeout(r, 6000))
 
-          // Use the preload's native scrapeCurrentConversation via IPC
+          // Scrape messages using executeJavaScript (runs in page context, bypasses sandbox isolation)
+          // Retry up to 3 times if no messages found (page may still be rendering)
           let messages: { role: string; content: string }[] = []
-          try {
-            const scrapeResult = await new Promise<any>((resolve) => {
-              const timeout = setTimeout(() => {
-                ;(global as any).__captureResolver = null
-                resolve(null)
-              }, 8000)
-              ;(global as any).__captureResolver = (result: any) => {
-                clearTimeout(timeout)
-                resolve(result)
+          for (let scrapeAttempt = 0; scrapeAttempt < 3; scrapeAttempt++) {
+            try {
+              const scraped = await view.webContents.executeJavaScript(`
+                (() => {
+                  const messages = [];
+                  // Try .agent-chat__list first
+                  const chatList = document.querySelector('.agent-chat__list');
+                  if (chatList) {
+                    const items = chatList.querySelectorAll('.agent-chat__list__item');
+                    if (items.length > 0) {
+                      for (const item of items) {
+                        const bubble = item.querySelector('.agent-chat__bubble');
+                        if (!bubble) continue;
+                        const contentEl = bubble.querySelector('.agent-chat__bubble__content');
+                        const text = (contentEl?.textContent || '').trim();
+                        if (text.length < 2) continue;
+                        const role = bubble.classList.contains('agent-chat__bubble--human') ? 'user' : 'assistant';
+                        messages.push({ role, content: text.slice(0, 30000) });
+                      }
+                    }
+                    if (messages.length === 0) {
+                      const bubbles = chatList.querySelectorAll('.agent-chat__bubble');
+                      for (const bubble of bubbles) {
+                        const contentEl = bubble.querySelector('.agent-chat__bubble__content');
+                        const text = (contentEl?.textContent || '').trim();
+                        if (text.length < 2) continue;
+                        const role = bubble.classList.contains('agent-chat__bubble--human') ? 'user' : 'assistant';
+                        messages.push({ role, content: text.slice(0, 30000) });
+                      }
+                    }
+                  }
+                  // Fallback: broader search
+                  if (messages.length === 0) {
+                    const contentArea = document.querySelector('.agent-dialogue__content--common__content');
+                    if (contentArea && !contentArea.querySelector('[class*="homepage"]')) {
+                      const allBubbles = contentArea.querySelectorAll('.agent-chat__bubble');
+                      for (const bubble of allBubbles) {
+                        const contentEl = bubble.querySelector('.agent-chat__bubble__content');
+                        const text = (contentEl?.textContent || '').trim();
+                        if (text.length < 2) continue;
+                        const role = bubble.classList.contains('agent-chat__bubble--human') ? 'user' : 'assistant';
+                        messages.push({ role, content: text.slice(0, 30000) });
+                      }
+                    }
+                  }
+                  return messages;
+                })()
+              `)
+              if (scraped && scraped.length > 0) {
+                messages = scraped
+                console.log(`[import][${vendorName}] Scraped ${messages.length} msgs via executeJavaScript`)
+                break
               }
-              view.webContents.send('capture:do-scrape')
-            })
-            if (scrapeResult?.messages?.length > 0) {
-              messages = scrapeResult.messages
-              console.log(`[import][${vendorName}] scrapeResult: ${messages.length} msgs, title="${scrapeResult.title}"`)
+            } catch (err: any) {
+              console.log(`[import][${vendorName}] Scrape error: ${err.message}`)
             }
-          } catch {
-            messages = []
+            if (scrapeAttempt < 2) {
+              console.log(`[import][${vendorName}] Scrape attempt ${scrapeAttempt + 1} returned 0 msgs, retrying...`)
+              await new Promise(r => setTimeout(r, 3000))
+            }
           }
 
           // Determine timestamps
