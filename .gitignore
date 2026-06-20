@@ -22,13 +22,13 @@ Thumbs.db
 *.swp
 *.swo
 
+# Output folder for temp files, debug screenshots, test results
+.output/
+
 # Test results
 test-results/
 
 # TypeScript build cache
 *.tsbuildinfo
-
-# Debug screenshots
-yuanbao-*.png
 
 .kylin_config
