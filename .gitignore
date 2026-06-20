@@ -22,5 +22,13 @@ Thumbs.db
 *.swp
 *.swo
 
-.kylin_configtest-results/
+# Test results
+test-results/
+
+# TypeScript build cache
+*.tsbuildinfo
+
+# Debug screenshots
+yuanbao-*.png
+
 .kylin_config
