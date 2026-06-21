@@ -1835,7 +1835,7 @@ export function registerIpcHandlers(): void {
 
           // Wait for content to render — poll for message elements
           // Use stabilization: wait until message count stops changing
-          let messages: { role: string; content: string }[] = []
+          let messages: { role: 'user' | 'assistant'; content: string }[] = []
           let maxMsgIndex = 0
           let pageTimestamp = ''
           let prevMsgCount = 0
@@ -2027,7 +2027,7 @@ export function registerIpcHandlers(): void {
 
               if (apiResult.messages.length > messages.length) {
                 console.log(`[import] API fetch: ${messages.length} → ${apiResult.messages.length} messages for "${item.title}" (maxIdx=${apiResult.maxIdx})`)
-                messages = apiResult.messages
+                messages = apiResult.messages.map((m: any) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
                 maxMsgIndex = apiResult.maxIdx
               }
               console.log(`[import] Phase B: "${item.title}" api_msgs=${apiResult.messages.length} maxIdx=${apiResult.maxIdx}`)
@@ -2331,6 +2331,9 @@ export function registerIpcHandlers(): void {
         }
       }
 
+      // For GPT: preload already has fetch+XHR interception, just use SPA navigation
+      // (No executeJavaScript injection needed)
+
       // Step 2: For each conversation, check if unchanged, then navigate and scrape
       for (let i = 0; i < sidebarItems.length; i++) {
         const item = sidebarItems[i]
@@ -2479,6 +2482,208 @@ export function registerIpcHandlers(): void {
               errors.push(`${item.title}: API call failed`)
               continue
             }
+          } else if (vendorName === 'gpt') {
+            // GPT: use Chrome DevTools Protocol to capture the conversation API response
+            // Single combined listener to avoid listener replacement issues
+            try {
+              const dbg = view.webContents.debugger
+              
+              // Attach debugger and enable Network domain
+              try {
+                if (!dbg.isAttached()) {
+                  dbg.attach()
+                }
+                await dbg.sendCommand('Network.enable')
+              } catch (attachErr: any) {
+                console.log(`[import][gpt] Debugger attach failed for "${item.title}": ${attachErr.message}`)
+                errors.push(`${item.title}: debugger attach failed`)
+                continue
+              }
+              
+              // Single combined listener for request tracking + response capture
+              const targetUrl = `/backend-api/conversation/${item.id}`
+              let targetRequestId: string | null = null
+              
+              const capturePromise = new Promise<{ messages: { role: 'user' | 'assistant'; content: string }[]; debug: string }>((resolve) => {
+                const timeout = setTimeout(() => {
+                  dbg.removeListener('message', combinedListener)
+                  resolve({ messages: [], debug: 'timeout' })
+                }, 15000)
+                
+                const combinedListener = (_event: any, method: string, params: any) => {
+                  // Track request
+                  if (method === 'Network.requestWillBeSent') {
+                    const url = params?.request?.url || ''
+                    if (url.includes(targetUrl) && !url.includes('/stream_status') && !url.includes('/textdocs') && !url.includes('/init')) {
+                      targetRequestId = params.requestId
+                      console.log(`[import][gpt] CDP request: ${url} (id: ${params.requestId})`)
+                    }
+                  }
+                  
+                  // Log response metadata
+                  if (method === 'Network.responseReceived' && params?.requestId === targetRequestId) {
+                    console.log(`[import][gpt] CDP responseReceived: status=${params?.response?.status}, mime=${params?.response?.mimeType}`)
+                  }
+                  
+                  // ONLY get body on loadingFinished (not responseReceived - body not ready yet)
+                  if (method === 'Network.loadingFinished' && params?.requestId === targetRequestId) {
+                    console.log(`[import][gpt] CDP loadingFinished, encodedDataLength=${params?.encodedDataLength}`)
+                    
+                    // Small delay to ensure body is fully buffered
+                    setTimeout(() => {
+                      dbg.sendCommand('Network.getResponseBody', { requestId: params.requestId })
+                        .then((response: any) => {
+                          const text = response.base64Encoded
+                            ? Buffer.from(response.body, 'base64').toString('utf-8')
+                            : response.body
+                          console.log(`[import][gpt] CDP body length: ${text.length}, base64: ${response.base64Encoded}, preview: ${text.slice(0, 200)}`)
+                          clearTimeout(timeout)
+                          dbg.removeListener('message', combinedListener)
+                          try {
+                            const data = JSON.parse(text)
+                            if (data?.mapping) {
+                              const mapping = data.mapping
+                              const mappingKeys = Object.keys(mapping)
+                              // Diagnostic: log first few nodes to understand structure
+                              const sampleKeys = mappingKeys.slice(0, 3)
+                              for (const sk of sampleKeys) {
+                                const sampleNode = mapping[sk]
+                                console.log(`[import][gpt] mapping node "${sk}": keys=${Object.keys(sampleNode || {}).join(',')}, hasMessage=${!!sampleNode?.message}, authorRole=${sampleNode?.message?.author?.role || 'N/A'}, contentType=${typeof sampleNode?.message?.content}`)
+                                if (sampleNode?.message?.content) {
+                                  const ct = sampleNode.message.content
+                                  console.log(`[import][gpt]   content isArray=${Array.isArray(ct)}, keys=${Object.keys(ct || {}).join(',')}`)
+                                }
+                              }
+                              const entries: { role: string; content: string; time: number }[] = []
+                              for (const key of Object.keys(mapping)) {
+                                const node = mapping[key]
+                                if (node?.message?.content) {
+                                  const role = node.message.author?.role || ''
+                                  if (role === 'user' || role === 'assistant') {
+                                    const content = node.message.content
+                                    let ct = ''
+                                    if (content?.parts && Array.isArray(content.parts)) {
+                                      // ChatGPT format: { content_type: 'text', parts: ['text1', ...] }
+                                      ct = content.parts.filter((p: any) => typeof p === 'string').join('\n')
+                                    } else if (Array.isArray(content)) {
+                                      for (const c of content) { if (c?.text) ct += c.text }
+                                    } else if (typeof content === 'string') {
+                                      ct = content
+                                    }
+                                    if (ct.length > 0) {
+                                      entries.push({ role, content: ct.slice(0, 30000), time: node.message.create_time || 0 })
+                                    }
+                                  }
+                                }
+                              }
+                              entries.sort((a, b) => a.time - b.time)
+                              const msgs = entries.map(e => ({ role: e.role as 'user' | 'assistant', content: e.content }))
+                              resolve({ messages: msgs, debug: `loadingFinished, msgs=${msgs.length}` })
+                            } else {
+                              resolve({ messages: [], debug: `no mapping, keys=${Object.keys(data || {}).join(',')}` })
+                            }
+                          } catch (pe: any) {
+                            resolve({ messages: [], debug: `parse error: ${pe.message}` })
+                          }
+                        })
+                        .catch((bodyErr: any) => {
+                          console.log(`[import][gpt] CDP getResponseBody error at loadingFinished: ${bodyErr.message}`)
+                          // Retry once after 1s
+                          setTimeout(() => {
+                            dbg.sendCommand('Network.getResponseBody', { requestId: params.requestId })
+                              .then((response: any) => {
+                                const text = response.base64Encoded
+                                  ? Buffer.from(response.body, 'base64').toString('utf-8')
+                                  : response.body
+                                console.log(`[import][gpt] CDP retry body length: ${text.length}`)
+                                clearTimeout(timeout)
+                                dbg.removeListener('message', combinedListener)
+                                try {
+                                  const data = JSON.parse(text)
+                                  if (data?.mapping) {
+                                    const mapping = data.mapping
+                                    const entries: { role: string; content: string; time: number }[] = []
+                                    for (const key of Object.keys(mapping)) {
+                                      const node = mapping[key]
+                                      if (node?.message?.content) {
+                                        const role = node.message.author?.role || ''
+                                        if (role === 'user' || role === 'assistant') {
+                                          const content = node.message.content
+                                          let ct = ''
+                                          if (Array.isArray(content)) {
+                                            for (const c of content) { if (c?.text) ct += c.text }
+                                          } else if (typeof content === 'string') {
+                                            ct = content
+                                          }
+                                          if (ct.length > 0) {
+                                            entries.push({ role, content: ct.slice(0, 30000), time: node.message.create_time || 0 })
+                                          }
+                                        }
+                                      }
+                                    }
+                                    entries.sort((a, b) => a.time - b.time)
+                                    const msgs = entries.map(e => ({ role: e.role as 'user' | 'assistant', content: e.content }))
+                                    resolve({ messages: msgs, debug: `retry, msgs=${msgs.length}` })
+                                  } else {
+                                    resolve({ messages: [], debug: `retry no mapping` })
+                                  }
+                                } catch {
+                                  resolve({ messages: [], debug: 'retry parse error' })
+                                }
+                              })
+                              .catch(() => {
+                                resolve({ messages: [], debug: `getResponseBody failed: ${bodyErr.message}` })
+                              })
+                          }, 1000)
+                        })
+                    }, 500)
+                  }
+                }
+                
+                dbg.on('message', combinedListener)
+              })
+              
+              // Navigate to the conversation page
+              try {
+                await view.webContents.loadURL(convUrl)
+              } catch {
+                if (dbg.isAttached()) dbg.detach()
+                errors.push(`${item.title}: navigation failed`)
+                continue
+              }
+              
+              // Wait for capture
+              const result = await capturePromise
+              
+              // Detach debugger
+              try { if (dbg.isAttached()) dbg.detach() } catch { /* ignore */ }
+              
+              console.log(`[import][gpt] CDP result for "${item.title}": ${result.messages.length} msgs, debug: ${result.debug}`)
+              
+              if (result.messages.length > 0) {
+                messages = result.messages.filter((m) => {
+                  if (m.role === 'assistant') {
+                    const isGreeting = m.content.startsWith('Hello!') ||
+                      m.content.startsWith('Hi!') ||
+                      m.content.startsWith('Hey!') ||
+                      m.content.startsWith('How can I help') ||
+                      m.content.startsWith('What can I help') ||
+                      m.content.startsWith('I\'m running on') ||
+                      m.content.startsWith('If you\'re using ChatGPT')
+                    if (isGreeting) return false
+                  }
+                  return true
+                })
+                console.log(`[import][gpt] ${messages.length} msgs after filtering for "${item.title}"`)
+              } else {
+                console.log(`[import][gpt] CDP 0 msgs for "${item.title}", debug: ${result.debug}`)
+              }
+            } catch (err: any) {
+              console.log(`[import][gpt] CDP error: ${err.message}`)
+              errors.push(`${item.title}: CDP failed`)
+              try { const dbg = view.webContents.debugger; if (dbg.isAttached()) dbg.detach() } catch { /* ignore */ }
+              continue
+            }
           } else {
             // Non-DeepSeek: use loadURL + preload-based IPC interception
             try {
@@ -2487,15 +2692,19 @@ export function registerIpcHandlers(): void {
               errors.push(`${item.title}: navigation failed`)
               continue
             }
-            await new Promise(r => setTimeout(r, 4000))
             
-            // Retrieve intercepted messages from preload
+            // For non-GPT vendors, wait for page load
+            if (vendorName !== 'gpt') {
+              await new Promise(r => setTimeout(r, 4000))
+            }
+            
+            // Retrieve messages from preload via IPC
             try {
               const intercepted = await new Promise<any>((resolve) => {
                 const timeout = setTimeout(() => {
                   ipcMain.removeListener('capture:intercepted-messages-result', handler)
                   resolve(null)
-                }, 5000)
+                }, 15000)
                 
                 const handler = (_e: any, data: any) => {
                   if (data.sessionId === item.id) {

@@ -1,0 +1,344 @@
+import { ipcRenderer } from 'electron'
+
+/**
+ * ChatGPT BrowserView preload script.
+ *
+ * Platform: chatgpt.com
+ * Strategy: API interception for messages (DOM scraping fails due to virtual list)
+ */
+
+// ── API Interception ────────────────────────────────
+
+// Store intercepted message data per conversation
+const interceptedMessages = new Map<string, { role: string; content: string }[]>()
+
+// Override fetch to intercept conversation API
+const originalFetch = window.fetch
+window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Response> {
+  const response = await originalFetch.apply(this, args)
+  const url = typeof args[0] === 'string' ? args[0] : (args[0] as Request).url
+  console.log(`[gpt-capture] fetch: ${url}`)
+
+  try {
+    // Intercept conversation API calls
+    if (url.includes('/backend-api/conversation/')) {
+      const cloned = response.clone()
+      const data = await cloned.json()
+      console.log(`[gpt-capture] conversation response keys:`, Object.keys(data || {}))
+      
+      // Extract conversation ID from URL
+      const urlMatch = url.match(/\/backend-api\/conversation\/([a-f0-9-]+)/i)
+      const conversationId = urlMatch ? urlMatch[1] : ''
+      
+      if (data?.mapping && conversationId) {
+        const mapping = data.mapping
+        const messages: { role: string; content: string }[] = []
+        
+        for (const [key, node] of Object.entries(mapping)) {
+          const anyNode = node as any
+          if (anyNode.message && anyNode.message.content) {
+            const role = anyNode.message.author?.role
+            if (role === 'user' || role === 'assistant') {
+              const content = anyNode.message.content
+              let text = ''
+              if (Array.isArray(content)) {
+                text = content.map((c: any) => c.text || '').join('\n')
+              } else if (typeof content === 'string') {
+                text = content
+              }
+              
+              if (text.length > 0) {
+                messages.push({ role, content: text })
+              }
+            }
+          }
+        }
+        
+        // Sort by creation time
+        messages.sort((a, b) => {
+          const nodeA = Object.values(mapping).find((n: any) => n.message?.content && 
+            (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === a.content)
+          const nodeB = Object.values(mapping).find((n: any) => n.message?.content && 
+            (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === b.content)
+          return ((nodeA as any)?.message?.create_time || 0) - ((nodeB as any)?.message?.create_time || 0)
+        })
+        
+        interceptedMessages.set(conversationId, messages)
+        console.log(`[gpt-capture] Intercepted ${messages.length} messages for conversation ${conversationId}`)
+      }
+    }
+  } catch (e) {
+    console.log(`[gpt-capture] fetch intercept error: ${e}`)
+  }
+
+  return response
+}
+
+// Also intercept XMLHttpRequest (ChatGPT might use XHR instead of fetch)
+;(function() {
+  const origXHROpen = XMLHttpRequest.prototype.open
+  const origXHRSend = XMLHttpRequest.prototype.send
+
+  ;(XMLHttpRequest.prototype as any).open = function(this: any, method: string, url: string | URL) {
+    this.__gpt_url = String(url)
+    this.__gpt_method = method
+    return origXHROpen.apply(this, arguments as any)
+  }
+
+  ;(XMLHttpRequest.prototype as any).send = function(this: any, body?: any) {
+    const url = this.__gpt_url || ''
+    
+    if (url.includes('/backend-api/conversation/')) {
+      console.log(`[gpt-capture] XHR: ${url}`)
+      this.addEventListener('load', () => {
+        try {
+          const data = JSON.parse(this.responseText)
+          console.log(`[gpt-capture] XHR conversation response keys:`, Object.keys(data || {}))
+          
+          const urlMatch = url.match(/\/backend-api\/conversation\/([a-f0-9-]+)/i)
+          const conversationId = urlMatch ? urlMatch[1] : ''
+          
+          if (data?.mapping && conversationId) {
+            const mapping = data.mapping
+            const messages: { role: string; content: string }[] = []
+            
+            for (const [key, node] of Object.entries(mapping)) {
+              const anyNode = node as any
+              if (anyNode.message && anyNode.message.content) {
+                const role = anyNode.message.author?.role
+                if (role === 'user' || role === 'assistant') {
+                  const content = anyNode.message.content
+                  let text = ''
+                  if (Array.isArray(content)) {
+                    text = content.map((c: any) => c.text || '').join('\n')
+                  } else if (typeof content === 'string') {
+                    text = content
+                  }
+                  
+                  if (text.length > 0) {
+                    messages.push({ role, content: text })
+                  }
+                }
+              }
+            }
+            
+            messages.sort((a, b) => {
+              const nodeA = Object.values(mapping).find((n: any) => n.message?.content && 
+                (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === a.content)
+              const nodeB = Object.values(mapping).find((n: any) => n.message?.content && 
+                (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === b.content)
+              return ((nodeA as any)?.message?.create_time || 0) - ((nodeB as any)?.message?.create_time || 0)
+            })
+            
+            interceptedMessages.set(conversationId, messages)
+            console.log(`[gpt-capture] XHR Intercepted ${messages.length} messages for conversation ${conversationId}`)
+          }
+        } catch (e) {
+          console.log(`[gpt-capture] XHR intercept error: ${e}`)
+        }
+      })
+    }
+    
+    return origXHRSend.apply(this, arguments as any)
+  }
+})()
+
+// ── DOM Scraping ───────────────────────────────────
+
+function scrapeSidebarConversations(): { id: string; title: string }[] {
+  const items: { id: string; title: string }[] = []
+  const seen = new Set<string>()
+
+  // Look for links with /c/ pattern
+  const links = document.querySelectorAll('a[href*="/c/"]')
+  console.log('[gpt-capture] Found', links.length, 'links with /c/')
+  for (const link of links) {
+    const href = link.getAttribute('href') || ''
+    const m = href.match(/\/c\/([a-f0-9-]+)/i)
+    if (m) {
+      const id = m[1]
+      const title = link.textContent?.trim() || ''
+      if (id && title && title.length < 200 && !seen.has(id)) {
+        seen.add(id)
+        items.push({ id, title })
+        console.log('[gpt-capture]   Found:', title, '->', id)
+      }
+    }
+  }
+
+  console.log('[gpt-capture] Sidebar scrape found:', items.length, 'conversations')
+  return items
+}
+
+function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string }[] } | null {
+  const url = window.location.href
+  const m = url.match(/\/c\/([a-f0-9-]+)/i)
+  const id = m ? m[1] : ''
+  if (!id) return null
+
+  const title = document.title || 'Untitled'
+  const messages: { role: string; content: string }[] = []
+
+  // Use the correct selector for ChatGPT messages
+  const messageEls = document.querySelectorAll('[data-message-author-role]')
+  console.log('[gpt-capture] Found', messageEls.length, 'messages with [data-message-author-role]')
+  
+  for (const el of messageEls) {
+    const role = el.getAttribute('data-message-author-role') || 'assistant'
+    const msgId = el.getAttribute('data-message-id') || ''
+    
+    // Get text content, excluding "ChatGPT said:" prefix
+    let text = el.textContent?.trim() || ''
+    if (text.startsWith('ChatGPT said:')) {
+      text = text.slice('ChatGPT said:'.length).trim()
+    }
+    
+    if (text.length < 2) continue
+    
+    // Filter out system/greeting messages (first assistant message with generic greeting)
+    const isGreeting = role === 'assistant' && (
+      text.startsWith('Hello!') ||
+      text.startsWith('Hi!') ||
+      text.startsWith('Hey!') ||
+      text.startsWith('How can I help') ||
+      text.startsWith('What can I help') ||
+      text.startsWith('I\'m running on') ||
+      text.startsWith('If you\'re using ChatGPT')
+    )
+    if (isGreeting) {
+      console.log('[gpt-capture]   Skipping greeting:', text.slice(0, 50))
+      continue
+    }
+    
+    // Normalize role
+    const normalizedRole = role === 'user' ? 'user' : 'assistant'
+    messages.push({ role: normalizedRole, content: text.slice(0, 30000) })
+    console.log('[gpt-capture]   Message:', normalizedRole, msgId, text.slice(0, 50))
+  }
+
+  console.log('[gpt-capture] Scraped', messages.length, 'messages from conversation', id)
+  return { id, title, url, messages }
+}
+
+// ── IPC Handlers ────────────────────────────────────
+
+ipcRenderer.on('capture:do-scrape', () => {
+  console.log('[gpt-capture] capture:do-scrape received')
+  const result = scrapeCurrentConversation()
+  console.log('[gpt-capture] scrape result:', result ? `${result.messages.length} msgs` : 'null')
+  ipcRenderer.send('capture:scrape-result', result)
+})
+
+ipcRenderer.on('capture:list-sidebar', async () => {
+  console.log('[gpt-capture] capture:list-sidebar received')
+  const items = scrapeSidebarConversations()
+  ipcRenderer.send('capture:sidebar-result', items)
+})
+
+ipcRenderer.on('capture:set-auto', (_e, _enabled: boolean) => {
+  console.log('[gpt-capture] capture:set-auto received')
+})
+
+// Handle request for intercepted/scraped messages
+ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string) => {
+  console.log('[gpt-capture] capture:get-intercepted-messages received for session:', sessionId)
+  
+  // Check if we have intercepted messages from preload's fetch/XHR override
+  const preloadMessages = interceptedMessages.get(sessionId)
+  
+  if (preloadMessages && preloadMessages.length > 0) {
+    console.log('[gpt-capture] Using intercepted messages from preload:', preloadMessages.length)
+    
+    // Filter out greetings
+    const filteredMessages = preloadMessages.filter((m) => {
+      if (m.role === 'assistant') {
+        const isGreeting = m.content.startsWith('Hello!') ||
+          m.content.startsWith('Hi!') ||
+          m.content.startsWith('Hey!') ||
+          m.content.startsWith('How can I help') ||
+          m.content.startsWith('What can I help') ||
+          m.content.startsWith('I\'m running on') ||
+          m.content.startsWith('If you\'re using ChatGPT')
+        if (isGreeting) {
+          console.log('[gpt-capture]   Skipping greeting:', m.content.slice(0, 50))
+          return false
+        }
+      }
+      return true
+    })
+    
+    console.log('[gpt-capture] Returning', filteredMessages.length, 'messages (after filtering)')
+    ipcRenderer.send('capture:intercepted-messages-result', {
+      sessionId,
+      messages: filteredMessages,
+      updated_at: new Date().toISOString()
+    })
+    return
+  }
+  
+  console.log('[gpt-capture] No intercepted messages, falling back to DOM scraping...')
+  
+  // Diagnostic: find scrollable containers
+  const allElements = document.querySelectorAll('*')
+  const scrollableElements: Element[] = []
+  for (const el of allElements) {
+    const style = window.getComputedStyle(el)
+    if (style.overflow === 'auto' || style.overflow === 'scroll' || 
+        style.overflowY === 'auto' || style.overflowY === 'scroll') {
+      if (el.scrollHeight > el.clientHeight) {
+        scrollableElements.push(el)
+        console.log('[gpt-capture] Scrollable:', el.tagName, el.className?.slice?.(0, 50), 'scrollHeight:', el.scrollHeight, 'clientHeight:', el.clientHeight)
+      }
+    }
+  }
+  
+  // Find the correct scroll container
+  const scrollContainer = scrollableElements[0] || 
+                          document.querySelector('[class*="thread"]') || 
+                          document.querySelector('main') || 
+                          document.documentElement
+  
+  console.log('[gpt-capture] Using scroll container:', scrollContainer.tagName, scrollContainer.className?.slice?.(0, 50))
+  
+  // First scroll to top to start from beginning
+  scrollContainer.scrollTop = 0
+  window.scrollTo(0, 0)
+  await new Promise(r => setTimeout(r, 1000))
+  
+  // Then scroll down slowly to load all messages
+  let prevCount = 0
+  let stableCount = 0
+  const maxAttempts = 20
+  
+  for (let i = 0; i < maxAttempts; i++) {
+    // Scroll down
+    scrollContainer.scrollTop += 500
+    window.scrollBy(0, 500)
+    await new Promise(r => setTimeout(r, 500))
+    
+    const currentCount = document.querySelectorAll('[data-message-author-role]').length
+    console.log('[gpt-capture] Scroll', i + 1, ':', currentCount, 'messages')
+    
+    if (currentCount === prevCount) {
+      stableCount++
+      if (stableCount >= 3) {
+        console.log('[gpt-capture] Message count stable at', currentCount)
+        break
+      }
+    } else {
+      stableCount = 0
+    }
+    prevCount = currentCount
+  }
+  
+  const result = scrapeCurrentConversation()
+  const domMessages = result ? result.messages : []
+  console.log('[gpt-capture] Returning', domMessages.length, 'messages for session:', sessionId)
+  ipcRenderer.send('capture:intercepted-messages-result', {
+    sessionId,
+    messages: domMessages,
+    updated_at: new Date().toISOString()
+  })
+})
+
+console.log('[gpt-capture] Preload script loaded')

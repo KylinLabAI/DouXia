@@ -85,7 +85,7 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
 
   view.webContents.on('console-message', (_e, _level, message) => {
     // Log preload and page console messages for debugging
-    if (message.includes('[yuanbao-capture]') || message.includes('[doubao-capture]') || message.includes('[deepseek-capture]') || message.includes('[ds-intercept]') || message.includes('[ds-api]') || message.includes('[import]')) {
+    if (message.includes('[yuanbao-capture]') || message.includes('[doubao-capture]') || message.includes('[deepseek-capture]') || message.includes('[gpt-capture]') || message.includes('[gpt-intercept]') || message.includes('[gpt-api]') || message.includes('[ds-intercept]') || message.includes('[ds-api]') || message.includes('[import]')) {
       console.log(`[main] ${message}`)
     }
   })

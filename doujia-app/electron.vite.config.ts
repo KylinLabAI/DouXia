@@ -19,7 +19,8 @@ export default defineConfig({
           index: resolve(__dirname, 'src/preload/index.ts'),
           'doubao-capture': resolve(__dirname, 'src/preload/doubao-capture.ts'),
           'yuanbao-capture': resolve(__dirname, 'src/preload/yuanbao-capture.ts'),
-          'deepseek-capture': resolve(__dirname, 'src/preload/deepseek-capture.ts')
+          'deepseek-capture': resolve(__dirname, 'src/preload/deepseek-capture.ts'),
+          'gpt-capture': resolve(__dirname, 'src/preload/gpt-capture.ts')
         }
       }
     }

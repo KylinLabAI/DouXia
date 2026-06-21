@@ -2,6 +2,7 @@ import type { VendorEngine, VendorInfo } from './types'
 import { DoubaoEngine } from './doubao'
 import { YuanbaoEngine } from './yuanbao'
 import { DeepseekEngine } from './deepseek'
+import { GptEngine } from './gpt'
 import { getSetting } from '../database'
 
 const engines = new Map<string, VendorEngine>()
@@ -10,6 +11,7 @@ const engines = new Map<string, VendorEngine>()
 engines.set('doubao', new DoubaoEngine())
 engines.set('yuanbao', new YuanbaoEngine())
 engines.set('deepseek', new DeepseekEngine())
+engines.set('gpt', new GptEngine())
 
 export function getEngine(name: string): VendorEngine | undefined {
   return engines.get(name)
