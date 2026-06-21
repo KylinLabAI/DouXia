@@ -2308,10 +2308,28 @@ export function registerIpcHandlers(): void {
       }
 
       console.log(`[import][${vendorName}] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
-
+      
       const imported: string[] = []
       const skipped: string[] = []
       const errors: string[] = []
+      
+      // For DeepSeek: extract userToken from page's localStorage for API calls
+      let dsAuthToken: string | undefined
+      if (vendorName === 'deepseek') {
+        try {
+          dsAuthToken = await view.webContents.executeJavaScript(`
+            (function() {
+              try {
+                const ut = JSON.parse(localStorage.getItem('userToken') || '{}');
+                return ut.value || '';
+              } catch(e) { return ''; }
+            })()
+          `)
+          console.log(`[import][deepseek] Auth token extracted: ${dsAuthToken ? 'yes (' + dsAuthToken.length + ' chars)' : 'NO'}`)
+        } catch (err: any) {
+          console.log(`[import][deepseek] Failed to extract auth token: ${err.message}`)
+        }
+      }
 
       // Step 2: For each conversation, check if unchanged, then navigate and scrape
       for (let i = 0; i < sidebarItems.length; i++) {
@@ -2373,78 +2391,132 @@ export function registerIpcHandlers(): void {
           }
 
           const convUrl = engine.getChatPageUrl(item.id)
-          try {
-            await view.webContents.executeJavaScript(`window.location.href = '${convUrl}';`)
-          } catch {
-            errors.push(`${item.title}: navigation failed`)
-            continue
-          }
-
-          // Wait for page to load + SPA to render
-          await new Promise(r => setTimeout(r, 6000))
-
-          // Scrape messages using executeJavaScript (runs in page context, bypasses sandbox isolation)
-          // Retry up to 3 times if no messages found (page may still be rendering)
-          let messages: { role: string; content: string }[] = []
-          for (let scrapeAttempt = 0; scrapeAttempt < 3; scrapeAttempt++) {
+          
+          // DeepSeek: use direct API call from page's main world (has auth access)
+          // Other vendors: navigate via sidebar click and scrape DOM
+          let messages: { role: 'user' | 'assistant'; content: string }[] = []
+          
+          if (vendorName === 'deepseek' && dsAuthToken) {
+            // Direct API call from page context
+            // Use two-step approach: set global vars first, then run IIFE
+            // (avoids template literal interpolation issues with special chars in token)
             try {
-              const scraped = await view.webContents.executeJavaScript(`
-                (() => {
-                  const messages = [];
-                  // Try .agent-chat__list first
-                  const chatList = document.querySelector('.agent-chat__list');
-                  if (chatList) {
-                    const items = chatList.querySelectorAll('.agent-chat__list__item');
-                    if (items.length > 0) {
-                      for (const item of items) {
-                        const bubble = item.querySelector('.agent-chat__bubble');
-                        if (!bubble) continue;
-                        const contentEl = bubble.querySelector('.agent-chat__bubble__content');
-                        const text = (contentEl?.textContent || '').trim();
-                        if (text.length < 2) continue;
-                        const role = bubble.classList.contains('agent-chat__bubble--human') ? 'user' : 'assistant';
-                        messages.push({ role, content: text.slice(0, 30000) });
+              // Step 1: Set token and session ID as page globals (JSON.stringify handles all special chars)
+              await view.webContents.executeJavaScript(
+                `window.__dsToken = ${JSON.stringify(dsAuthToken)}; window.__dsSid = ${JSON.stringify(item.id)};`
+              )
+              // Step 2: Run the API call using the globals
+              const apiResult = await view.webContents.executeJavaScript(`
+                (async function() {
+                  try {
+                    var token = window.__dsToken;
+                    var sid = window.__dsSid;
+                    var resp = await fetch('/api/v0/chat/history_messages?chat_session_id=' + sid, {
+                      headers: {
+                        'Authorization': 'Bearer ' + token,
+                        'Content-Type': 'application/json',
+                        'x-client-bundle-id': 'com.deepseek.chat',
+                        'x-client-platform': 'web',
+                        'x-client-version': '2.0.0'
                       }
-                    }
-                    if (messages.length === 0) {
-                      const bubbles = chatList.querySelectorAll('.agent-chat__bubble');
-                      for (const bubble of bubbles) {
-                        const contentEl = bubble.querySelector('.agent-chat__bubble__content');
-                        const text = (contentEl?.textContent || '').trim();
-                        if (text.length < 2) continue;
-                        const role = bubble.classList.contains('agent-chat__bubble--human') ? 'user' : 'assistant';
-                        messages.push({ role, content: text.slice(0, 30000) });
+                    });
+                    var data = await resp.json();
+                    if (data.code !== 0) return { error: 'API error: ' + data.code };
+                    var chatMessages = (data.data && data.data.biz_data && data.data.biz_data.chat_messages) || [];
+                    var mapped = chatMessages.map(function(m) {
+                      var role = (m.role === 'USER' || m.role === 'user') ? 'user' : 'assistant';
+                      var content = '';
+                      if (typeof m.content === 'string' && m.content.length > 0) {
+                        content = m.content;
+                      } else if (Array.isArray(m.fragments)) {
+                        var parts = [];
+                        for (var i = 0; i < m.fragments.length; i++) {
+                          var f = m.fragments[i];
+                          if (f.type === 'RESPONSE' || f.type === 'REQUEST') {
+                            if (typeof f.content === 'string') parts.push(f.content);
+                          } else if (f.type === 'THINK' && typeof f.content === 'string') {
+                            parts.push('[think]' + f.content + '[/think]');
+                          }
+                        }
+                        content = parts.join('\\n\\n');
                       }
-                    }
+                      return { role: role, content: content };
+                    });
+                    return {
+                      messages: mapped,
+                      updated_at: (data.data && data.data.biz_data && data.data.biz_data.chat_session) ? data.data.biz_data.chat_session.updated_at : '',
+                      _debug: {
+                        total: chatMessages.length,
+                        firstRole: chatMessages[0] ? chatMessages[0].role : '',
+                        firstContentLen: mapped[0] ? (mapped[0].content ? mapped[0].content.length : 0) : 0,
+                        firstContentPreview: mapped[0] ? (mapped[0].content ? mapped[0].content.substring(0, 50) : '') : ''
+                      }
+                    };
+                  } catch(e) {
+                    return { error: 'JS error: ' + e.message };
                   }
-                  // Fallback: broader search
-                  if (messages.length === 0) {
-                    const contentArea = document.querySelector('.agent-dialogue__content--common__content');
-                    if (contentArea && !contentArea.querySelector('[class*="homepage"]')) {
-                      const allBubbles = contentArea.querySelectorAll('.agent-chat__bubble');
-                      for (const bubble of allBubbles) {
-                        const contentEl = bubble.querySelector('.agent-chat__bubble__content');
-                        const text = (contentEl?.textContent || '').trim();
-                        if (text.length < 2) continue;
-                        const role = bubble.classList.contains('agent-chat__bubble--human') ? 'user' : 'assistant';
-                        messages.push({ role, content: text.slice(0, 30000) });
-                      }
-                    }
-                  }
-                  return messages;
                 })()
               `)
-              if (scraped && scraped.length > 0) {
-                messages = scraped
-                console.log(`[import][${vendorName}] Scraped ${messages.length} msgs via executeJavaScript`)
-                break
+              if (apiResult?.error) {
+                console.log(`[import][deepseek] API error for "${item.title}": ${apiResult.error}`)
+                errors.push(`${item.title}: ${apiResult.error}`)
+                continue
+              }
+              if (apiResult?.messages?.length > 0) {
+                messages = apiResult.messages
+                // Diagnostic: log first message content length
+                const firstContentLen = messages[0]?.content?.length || 0
+                const debug = apiResult._debug
+                console.log(`[import][deepseek] API returned ${messages.length} msgs for "${item.title}", first msg content len: ${firstContentLen}`)
+                if (debug) {
+                  console.log(`[import][deepseek]   debug: total=${debug.total}, firstRole=${debug.firstRole}, firstContentLen=${debug.firstContentLen}, preview="${debug.firstContentPreview}"`)
+                }
+              } else {
+                console.log(`[import][deepseek] API returned 0 msgs for "${item.title}"`)
               }
             } catch (err: any) {
-              console.log(`[import][${vendorName}] Scrape error: ${err.message}`)
+              console.log(`[import][deepseek] API call error: ${err.message}`)
+              errors.push(`${item.title}: API call failed`)
+              continue
             }
-            if (scrapeAttempt < 2) {
-              console.log(`[import][${vendorName}] Scrape attempt ${scrapeAttempt + 1} returned 0 msgs, retrying...`)
-              await new Promise(r => setTimeout(r, 3000))
+          } else {
+            // Non-DeepSeek: use loadURL + preload-based IPC interception
+            try {
+              await view.webContents.loadURL(convUrl)
+            } catch {
+              errors.push(`${item.title}: navigation failed`)
+              continue
+            }
+            await new Promise(r => setTimeout(r, 4000))
+            
+            // Retrieve intercepted messages from preload
+            try {
+              const intercepted = await new Promise<any>((resolve) => {
+                const timeout = setTimeout(() => {
+                  ipcMain.removeListener('capture:intercepted-messages-result', handler)
+                  resolve(null)
+                }, 5000)
+                
+                const handler = (_e: any, data: any) => {
+                  if (data.sessionId === item.id) {
+                    clearTimeout(timeout)
+                    ipcMain.removeListener('capture:intercepted-messages-result', handler)
+                    resolve(data)
+                  }
+                }
+                
+                ipcMain.on('capture:intercepted-messages-result', handler)
+                view.webContents.send('capture:get-intercepted-messages', item.id)
+              })
+              
+              if (intercepted && intercepted.messages && intercepted.messages.length > 0) {
+                messages = intercepted.messages
+                console.log(`[import][${vendorName}] Intercepted ${messages.length} msgs for "${item.title}"`)
+              } else {
+                console.log(`[import][${vendorName}] No intercepted messages for "${item.title}"`)
+              }
+            } catch (err: any) {
+              console.log(`[import][${vendorName}] Interception error: ${err.message}`)
             }
           }
 

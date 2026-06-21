@@ -44,7 +44,7 @@
         :key="msg.id"
         :class="['message', msg.role]"
       >
-        <div class="message-role">{{ msg.role === 'user' ? $t('conversation.user') : $t('conversation.assistant') }}</div>
+        <div class="message-role">{{ msg.role === 'user' ? $t('conversation.user') : getAssistantName(conversation?.vendor) }}</div>
         <div class="message-content" v-html="renderMarkdown(msg.content)"></div>
       </div>
     </div>
@@ -69,6 +69,19 @@ const conversationTags = ref<any[]>([])
 const loading = ref(false)
 const summarizing = ref(false)
 const extractingCard = ref(false)
+
+// Map vendor ID to display name for assistant role
+const vendorDisplayNames: Record<string, string> = {
+  doubao: '🤖 豆包',
+  deepseek: '🤖 DeepSeek',
+  yuanbao: '🤖 元宝',
+  gpt: '🤖 GPT'
+}
+
+function getAssistantName(vendor?: string): string {
+  if (!vendor) return t('conversation.assistant')
+  return vendorDisplayNames[vendor] || `🤖 ${vendor}`
+}
 
 async function loadDetail() {
   loading.value = true

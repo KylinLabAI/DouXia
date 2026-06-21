@@ -18,7 +18,8 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/preload/index.ts'),
           'doubao-capture': resolve(__dirname, 'src/preload/doubao-capture.ts'),
-          'yuanbao-capture': resolve(__dirname, 'src/preload/yuanbao-capture.ts')
+          'yuanbao-capture': resolve(__dirname, 'src/preload/yuanbao-capture.ts'),
+          'deepseek-capture': resolve(__dirname, 'src/preload/deepseek-capture.ts')
         }
       }
     }

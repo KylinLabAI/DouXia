@@ -1,6 +1,7 @@
 import type { VendorEngine, VendorInfo } from './types'
 import { DoubaoEngine } from './doubao'
 import { YuanbaoEngine } from './yuanbao'
+import { DeepseekEngine } from './deepseek'
 import { getSetting } from '../database'
 
 const engines = new Map<string, VendorEngine>()
@@ -8,6 +9,7 @@ const engines = new Map<string, VendorEngine>()
 // Register built-in engines
 engines.set('doubao', new DoubaoEngine())
 engines.set('yuanbao', new YuanbaoEngine())
+engines.set('deepseek', new DeepseekEngine())
 
 export function getEngine(name: string): VendorEngine | undefined {
   return engines.get(name)
@@ -22,10 +24,17 @@ export function getEngineNames(): string[] {
 }
 
 export function getAllVendorInfo(): VendorInfo[] {
-  return getAllEngines().map((e) => ({
-    name: e.name,
-    displayName: e.displayName,
-    homeUrl: e.homeUrl,
-    enabled: getSetting(`vendor_enabled_${e.name}`) !== 'false'
-  }))
+  const vendors = getAllEngines().map((e) => {
+    const settingKey = `vendor_enabled_${e.name}`
+    const settingValue = getSetting(settingKey)
+    // Default to enabled if setting doesn't exist or is not explicitly 'false'
+    const enabled = settingValue === undefined || settingValue !== 'false'
+    return {
+      name: e.name,
+      displayName: e.displayName,
+      homeUrl: e.homeUrl,
+      enabled
+    }
+  })
+  return vendors
 }
