@@ -449,13 +449,45 @@ export function registerIpcHandlers(): void {
         const req = engine.buildDeleteRequest([vid], queryStr, '')
         console.log(`[vendor:sync-delete][${vendorName}] Calling delete API for: ${vid}`)
 
+        // For ChatGPT, we need to fetch the access token first (in main world where cookies work)
+        let authToken = ''
+        if (vendorName === 'gpt') {
+          try {
+            const tokenResult = await view.webContents.executeJavaScript(`
+              new Promise(async (resolve) => {
+                try {
+                  const resp = await fetch('https://chatgpt.com/api/auth/session', { credentials: 'include' });
+                  if (resp.ok) {
+                    const data = await resp.json();
+                    resolve(data.accessToken || '');
+                  } else {
+                    resolve('');
+                  }
+                } catch(e) {
+                  resolve('');
+                }
+              })
+            `)
+            authToken = tokenResult || ''
+            console.log(`[vendor:sync-delete][gpt] Auth token fetched, length: ${authToken.length}`)
+          } catch (e) {
+            console.log(`[vendor:sync-delete][gpt] Failed to fetch auth token:`, e)
+          }
+        }
+
+        // Build headers with auth token if available
+        const headers = { ...req.headers }
+        if (authToken) {
+          headers['Authorization'] = `Bearer ${authToken}`
+        }
+
         // Execute the fetch inside the BrowserView context (to use the platform's cookies/session)
         const result = await view.webContents.executeJavaScript(`
           new Promise(async (resolve) => {
             try {
               const resp = await fetch(${JSON.stringify(req.url)}, {
                 method: ${JSON.stringify(req.method)},
-                headers: ${JSON.stringify(req.headers)},
+                headers: ${JSON.stringify(headers)},
                 body: ${JSON.stringify(req.body)}
               });
               const text = await resp.text();
@@ -472,9 +504,11 @@ export function registerIpcHandlers(): void {
         `)
 
         const parsed = engine.parseDeleteResponse(result.data || result)
-        if (parsed.success) {
+        // Also treat 2xx HTTP status as success (some APIs return empty body on success)
+        const isSuccess = parsed.success || (result.status >= 200 && result.status < 300)
+        if (isSuccess) {
           successCount++
-          console.log(`[vendor:sync-delete][${vendorName}] Successfully deleted ${vid}`)
+          console.log(`[vendor:sync-delete][${vendorName}] Successfully deleted ${vid}, response:`, JSON.stringify(result).substring(0, 200))
         } else {
           console.log(`[vendor:sync-delete][${vendorName}] API failed for ${vid}:`, JSON.stringify(result))
           failedIds.push(vid)
@@ -482,6 +516,17 @@ export function registerIpcHandlers(): void {
       } catch (err: any) {
         console.error(`[vendor:sync-delete][${vendorName}] Error deleting ${vid}:`, err.message)
         failedIds.push(vid)
+      }
+    }
+
+    // After successful sync-delete, refresh the vendor's sidebar by navigating to home page
+    // This ensures the UI reflects the actual server state
+    if (successCount > 0 && vendorName === 'gpt') {
+      try {
+        console.log(`[vendor:sync-delete][${vendorName}] Refreshing sidebar by navigating to home page`)
+        view.webContents.loadURL(engine.homeUrl)
+      } catch (e) {
+        console.log(`[vendor:sync-delete][${vendorName}] Failed to refresh sidebar:`, e)
       }
     }
 

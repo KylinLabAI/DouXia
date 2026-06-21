@@ -12,14 +12,51 @@ import { ipcRenderer } from 'electron'
 // Store intercepted message data per conversation
 const interceptedMessages = new Map<string, { role: string; content: string }[]>()
 
+// Store the captured Authorization Bearer token for sync-delete
+;(window as any).__gptCapturedToken = ''
+
 // Override fetch to intercept conversation API
 const originalFetch = window.fetch
 window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Response> {
-  const response = await originalFetch.apply(this, args)
   const url = typeof args[0] === 'string' ? args[0] : (args[0] as Request).url
+  const options = args[1] as RequestInit | undefined
+  
+  // Capture Authorization header from backend-api calls
+  if (url.includes('/backend-api/') && !(window as any).__gptCapturedToken) {
+    let auth: string | undefined
+    // Check options.headers (fetch(url, { headers: {...} }))
+    if (options?.headers) {
+      if (options.headers instanceof Headers) {
+        auth = options.headers.get('Authorization') || undefined
+      } else if (typeof options.headers === 'object') {
+        const h = options.headers as Record<string, string>
+        auth = h['Authorization'] || h['authorization']
+      }
+    }
+    // Check Request object headers (fetch(new Request(...)))
+    if (!auth && args[0] instanceof Request) {
+      auth = args[0].headers.get('Authorization') || undefined
+    }
+    if (auth && auth.startsWith('Bearer ')) {
+      ;(window as any).__gptCapturedToken = auth.substring(7)
+      console.log('[gpt-capture] Captured Bearer token from fetch, length:', auth.length)
+    }
+  }
+
+  const response = await originalFetch.apply(this, args)
   console.log(`[gpt-capture] fetch: ${url}`)
 
   try {
+    // Capture accessToken from /api/auth/session response
+    if (url.includes('/backend-api/api/auth/session') || url.includes('/api/auth/session')) {
+      const cloned = response.clone()
+      const data = await cloned.json()
+      if (data?.accessToken && !(window as any).__gptCapturedToken) {
+        ;(window as any).__gptCapturedToken = data.accessToken
+        console.log('[gpt-capture] Captured accessToken from session endpoint, length:', data.accessToken.length)
+      }
+    }
+
     // Intercept conversation API calls
     if (url.includes('/backend-api/conversation/')) {
       const cloned = response.clone()
@@ -78,15 +115,33 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
 ;(function() {
   const origXHROpen = XMLHttpRequest.prototype.open
   const origXHRSend = XMLHttpRequest.prototype.send
+  const origXHRSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader
 
   ;(XMLHttpRequest.prototype as any).open = function(this: any, method: string, url: string | URL) {
     this.__gpt_url = String(url)
     this.__gpt_method = method
+    this.__gpt_headers = {}
     return origXHROpen.apply(this, arguments as any)
+  }
+
+  ;(XMLHttpRequest.prototype as any).setRequestHeader = function(this: any, name: string, value: string) {
+    if (this.__gpt_headers) {
+      this.__gpt_headers[name.toLowerCase()] = value
+    }
+    return origXHRSetRequestHeader.apply(this, arguments as any)
   }
 
   ;(XMLHttpRequest.prototype as any).send = function(this: any, body?: any) {
     const url = this.__gpt_url || ''
+    
+    // Capture Authorization header from backend-api calls
+    if (url.includes('/backend-api/') && this.__gpt_headers) {
+      const auth = this.__gpt_headers['authorization']
+      if (auth && auth.startsWith('Bearer ') && !(window as any).__gptCapturedToken) {
+        ;(window as any).__gptCapturedToken = auth.substring(7)
+        console.log('[gpt-capture] Captured Bearer token from XHR')
+      }
+    }
     
     if (url.includes('/backend-api/conversation/')) {
       console.log(`[gpt-capture] XHR: ${url}`)
@@ -340,5 +395,62 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
     updated_at: new Date().toISOString()
   })
 })
+
+// Proactively fetch the session to capture the accessToken
+;(async () => {
+  try {
+    console.log('[gpt-capture] Waiting 2s before proactive token fetch...')
+    await new Promise(r => setTimeout(r, 2000)) // Wait for page to be ready
+    console.log('[gpt-capture] Current token:', (window as any).__gptCapturedToken ? 'captured' : 'not captured')
+    if (!(window as any).__gptCapturedToken) {
+      // Try multiple session endpoints
+      const endpoints = [
+        'https://chatgpt.com/api/auth/session',
+        'https://chatgpt.com/backend-api/me'
+      ]
+      for (const endpoint of endpoints) {
+        if ((window as any).__gptCapturedToken) break
+        console.log('[gpt-capture] Fetching endpoint:', endpoint)
+        try {
+          const resp = await originalFetch(endpoint, { credentials: 'include' })
+          console.log('[gpt-capture] Response status:', resp.status, 'for', endpoint)
+          if (resp.ok) {
+            const data = await resp.json()
+            console.log('[gpt-capture] Response keys:', Object.keys(data || {}))
+            if (data?.accessToken) {
+              ;(window as any).__gptCapturedToken = data.accessToken
+              console.log('[gpt-capture] Captured accessToken, length:', data.accessToken.length)
+            } else if (data?.access_token) {
+              ;(window as any).__gptCapturedToken = data.access_token
+              console.log('[gpt-capture] Captured access_token, length:', data.access_token.length)
+            }
+          }
+        } catch (e) {
+          console.log('[gpt-capture] Error fetching', endpoint, ':', e)
+        }
+      }
+      // Also check localStorage
+      if (!(window as any).__gptCapturedToken) {
+        console.log('[gpt-capture] Checking localStorage...')
+        for (const key of Object.keys(localStorage)) {
+          if (key.includes('token') || key.includes('auth') || key.includes('session')) {
+            const val = localStorage.getItem(key)
+            if (val && val.length > 50 && val.length < 5000) {
+              console.log('[gpt-capture] Found potential token in localStorage:', key, 'length:', val.length)
+              if (val.startsWith('eyJ')) { // JWT tokens start with eyJ
+                ;(window as any).__gptCapturedToken = val
+                console.log('[gpt-capture] Captured JWT token from localStorage:', key)
+                break
+              }
+            }
+          }
+        }
+      }
+    }
+    console.log('[gpt-capture] Final token status:', (window as any).__gptCapturedToken ? 'captured' : 'not captured')
+  } catch (e) {
+    console.log('[gpt-capture] Proactive token fetch error:', e)
+  }
+})()
 
 console.log('[gpt-capture] Preload script loaded')

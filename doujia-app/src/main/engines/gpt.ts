@@ -1,10 +1,11 @@
 import type { VendorEngine, DeleteRequest, DeleteResult } from './types'
 
 /**
- * ChatGPT engine (stub implementation).
+ * ChatGPT engine.
  *
  * Platform: chatgpt.com
- * Full capture/scraping logic will be added after DOM analysis.
+ * Delete strategy: PATCH /backend-api/conversation/{id} with {is_archived: true}
+ * Authentication: Bearer token extracted from __Secure-next-auth.session-token cookie
  */
 export class GptEngine implements VendorEngine {
   readonly name = 'gpt'
@@ -24,24 +25,38 @@ export class GptEngine implements VendorEngine {
   }
 
   buildDeleteRequest(
-    _vendorIds: string[],
-    _queryStr: string,
+    vendorIds: string[],
+    queryStr: string,
     _cookies: string
   ): DeleteRequest {
-    // TODO: Implement after analyzing ChatGPT delete API
+    const vid = vendorIds[0]
+    // queryStr contains the session token extracted from __Secure-next-auth.session-token cookie
+    const sessionToken = queryStr || ''
     return {
-      url: '',
-      method: 'POST',
-      headers: {},
-      body: ''
+      url: `https://chatgpt.com/backend-api/conversation/${vid}`,
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`
+      },
+      body: JSON.stringify({ is_archived: true })
     }
   }
 
-  parseDeleteResponse(_data: unknown): DeleteResult {
-    return { success: false, results: {} }
+  parseDeleteResponse(data: unknown): DeleteResult {
+    // ChatGPT PATCH returns 200 with empty body on success (JSON parse fails)
+    // Or 200 with success JSON. Check HTTP status from the result object.
+    const d = data as any
+    const success = d?.status >= 200 && d?.status < 300
+    return { success, results: {} }
   }
 
   getExtractQueryParamsScript(): string {
-    return `''`
+    // Get the Bearer token captured from API calls by the preload script
+    return `
+      (() => {
+        return window.__gptCapturedToken || '';
+      })()
+    `
   }
 }

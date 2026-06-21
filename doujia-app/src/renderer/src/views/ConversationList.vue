@@ -547,6 +547,18 @@ watch(
   { immediate: true }
 )
 
+// Handle route query for vendor filter (default to active vendor from App.vue)
+watch(
+  () => route.query.vendor,
+  (val) => {
+    if (val) {
+      store.filterVendor = val as string
+      store.fetchList()
+    }
+  },
+  { immediate: true }
+)
+
 // Handle route param for tag filtering (sidebar tag tree)
 watch(
   () => route.params.tagId,

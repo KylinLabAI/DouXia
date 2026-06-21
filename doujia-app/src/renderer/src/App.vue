@@ -174,7 +174,12 @@ function goTo(path: string) {
   if (activeVendor.value && isVendorTabActive.value) {
     window.api.vendor.showView(activeVendor.value, false)
   }
-  router.push(path)
+  // Pass active vendor to /manage page so the platform filter defaults correctly
+  if (path === '/manage' && activeVendor.value) {
+    router.push({ path: '/manage', query: { vendor: activeVendor.value } })
+  } else {
+    router.push(path)
+  }
 }
 
 async function handleMenuSelect(index: string) {
@@ -206,7 +211,12 @@ async function handleMenuSelect(index: string) {
     if (activeVendor.value && isVendorTabActive.value) {
       window.api.vendor.showView(activeVendor.value, false)
     }
-    router.push(index)
+    // Pass active vendor to /manage page so the platform filter defaults correctly
+    if (index === '/manage' && activeVendor.value) {
+      router.push({ path: '/manage', query: { vendor: activeVendor.value } })
+    } else {
+      router.push(index)
+    }
   }
 }
 
