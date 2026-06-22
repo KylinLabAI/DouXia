@@ -450,6 +450,7 @@ export function registerIpcHandlers(): void {
         console.log(`[vendor:sync-delete][${vendorName}] Calling delete API for: ${vid}`)
 
         // For ChatGPT, we need to fetch the access token first (in main world where cookies work)
+        // For DeepSeek, we need to get the token from localStorage (in main world)
         let authToken = ''
         if (vendorName === 'gpt') {
           try {
@@ -472,6 +473,39 @@ export function registerIpcHandlers(): void {
             console.log(`[vendor:sync-delete][gpt] Auth token fetched, length: ${authToken.length}`)
           } catch (e) {
             console.log(`[vendor:sync-delete][gpt] Failed to fetch auth token:`, e)
+          }
+        } else if (vendorName === 'deepseek') {
+          try {
+            const tokenResult = await view.webContents.executeJavaScript(`
+              (() => {
+                // DeepSeek stores token as JSON: {"value": "...", "__version": "0"}
+                const raw = localStorage.getItem('userToken');
+                if (raw) {
+                  try {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.value) return parsed.value;
+                  } catch(e) {}
+                }
+                // Fallback: check other keys
+                const keys = ['ds_session_token', 'token', 'access_token', 'auth_token', 'settingsJwt'];
+                for (const key of keys) {
+                  const val = localStorage.getItem(key);
+                  if (val && val.length > 20) {
+                    return val.startsWith('Bearer ') ? val.substring(7) : val;
+                  }
+                }
+                // Check all keys for JWT tokens
+                for (const key of Object.keys(localStorage)) {
+                  const val = localStorage.getItem(key);
+                  if (val && val.startsWith('eyJ') && val.length > 50) return val;
+                }
+                return '';
+              })()
+            `)
+            authToken = tokenResult || ''
+            console.log(`[vendor:sync-delete][deepseek] Auth token fetched, length: ${authToken.length}`)
+          } catch (e) {
+            console.log(`[vendor:sync-delete][deepseek] Failed to fetch auth token:`, e)
           }
         }
 
@@ -521,7 +555,7 @@ export function registerIpcHandlers(): void {
 
     // After successful sync-delete, refresh the vendor's sidebar by navigating to home page
     // This ensures the UI reflects the actual server state
-    if (successCount > 0 && vendorName === 'gpt') {
+    if (successCount > 0 && (vendorName === 'gpt' || vendorName === 'deepseek')) {
       try {
         console.log(`[vendor:sync-delete][${vendorName}] Refreshing sidebar by navigating to home page`)
         view.webContents.loadURL(engine.homeUrl)

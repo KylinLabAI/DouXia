@@ -1,10 +1,11 @@
 import type { VendorEngine, DeleteRequest, DeleteResult } from './types'
 
 /**
- * DeepSeek Chat engine (stub implementation).
+ * DeepSeek Chat engine.
  *
  * Platform: chat.deepseek.com
- * Full capture/scraping logic will be added after DOM analysis.
+ * Delete strategy: POST /api/v0/chat/delete_session with chat_session_id
+ * Authentication: Bearer token from localStorage (ds_session_token)
  */
 export class DeepseekEngine implements VendorEngine {
   readonly name = 'deepseek'
@@ -24,24 +25,37 @@ export class DeepseekEngine implements VendorEngine {
   }
 
   buildDeleteRequest(
-    _vendorIds: string[],
-    _queryStr: string,
+    vendorIds: string[],
+    queryStr: string,
     _cookies: string
   ): DeleteRequest {
-    // TODO: Implement after analyzing DeepSeek delete API
+    const vid = vendorIds[0]
+    // queryStr contains the Bearer token extracted from localStorage (JSON parsed .value)
+    const authToken = queryStr || ''
     return {
-      url: '',
+      url: 'https://chat.deepseek.com/api/v0/chat_session/delete',
       method: 'POST',
-      headers: {},
-      body: ''
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ chat_session_id: vid })
     }
   }
 
-  parseDeleteResponse(_data: unknown): DeleteResult {
-    return { success: false, results: {} }
+  parseDeleteResponse(data: unknown): DeleteResult {
+    // DeepSeek returns {"code":0,"data":{},"msg":"success"} on success
+    const d = data as any
+    const success = d?.code === 0 || d?.msg === 'success'
+    return { success, results: {} }
   }
 
   getExtractQueryParamsScript(): string {
-    return `''`
+    // Get the Bearer token captured from localStorage by the preload script
+    return `
+      (() => {
+        return window.__deepseekCapturedToken || '';
+      })()
+    `
   }
 }

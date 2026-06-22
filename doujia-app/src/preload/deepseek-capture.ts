@@ -12,11 +12,36 @@ import { ipcRenderer } from 'electron'
 // Store intercepted message data per conversation
 const interceptedMessages = new Map<string, { role: string; content: string }[]>()
 
+// Store the captured Bearer token for sync-delete
+;(window as any).__deepseekCapturedToken = ''
+
 // Override fetch to intercept history_messages API
 const originalFetch = window.fetch
 window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Response> {
-  const response = await originalFetch.apply(this, args)
   const url = typeof args[0] === 'string' ? args[0] : (args[0] as Request).url
+  const options = args[1] as RequestInit | undefined
+
+  // Capture Authorization header from API calls
+  if (url.includes('/api/') && !(window as any).__deepseekCapturedToken) {
+    let auth: string | undefined
+    if (options?.headers) {
+      if (options.headers instanceof Headers) {
+        auth = options.headers.get('Authorization') || undefined
+      } else if (typeof options.headers === 'object') {
+        const h = options.headers as Record<string, string>
+        auth = h['Authorization'] || h['authorization']
+      }
+    }
+    if (!auth && args[0] instanceof Request) {
+      auth = args[0].headers.get('Authorization') || undefined
+    }
+    if (auth && auth.startsWith('Bearer ')) {
+      ;(window as any).__deepseekCapturedToken = auth.substring(7)
+      console.log('[deepseek-capture] Captured Bearer token from fetch, length:', auth.length)
+    }
+  }
+
+  const response = await originalFetch.apply(this, args)
   console.log(`[deepseek-capture] fetch: ${url}`)
 
   try {
@@ -199,5 +224,46 @@ ipcRenderer.on('capture:list-sidebar', async () => {
 ipcRenderer.on('capture:set-auto', (_e, _enabled: boolean) => {
   console.log('[deepseek-capture] capture:set-auto received')
 })
+
+// Proactively capture token from localStorage
+;(async () => {
+  try {
+    await new Promise(r => setTimeout(r, 1000))
+    if (!(window as any).__deepseekCapturedToken) {
+      // DeepSeek stores token in localStorage as JSON: {"value": "...", "__version": "0"}
+      const raw = localStorage.getItem('userToken')
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw)
+          if (parsed && parsed.value) {
+            ;(window as any).__deepseekCapturedToken = parsed.value
+            console.log('[deepseek-capture] Captured token from localStorage: userToken.value, length:', parsed.value.length)
+          }
+        } catch (e) {
+          // If not JSON, use raw value
+          if (raw.length > 20) {
+            ;(window as any).__deepseekCapturedToken = raw.startsWith('Bearer ') ? raw.substring(7) : raw
+            console.log('[deepseek-capture] Captured raw token from userToken, length:', raw.length)
+          }
+        }
+      }
+      // Fallback: check other keys
+      if (!(window as any).__deepseekCapturedToken) {
+        const tokenKeys = ['ds_session_token', 'token', 'access_token', 'auth_token', 'deepseek_session', 'settingsJwt']
+        for (const key of tokenKeys) {
+          const val = localStorage.getItem(key)
+          if (val && val.length > 20) {
+            ;(window as any).__deepseekCapturedToken = val.startsWith('Bearer ') ? val.substring(7) : val
+            console.log('[deepseek-capture] Captured token from localStorage:', key, 'length:', val.length)
+            break
+          }
+        }
+      }
+    }
+    console.log('[deepseek-capture] Token status:', (window as any).__deepseekCapturedToken ? 'captured' : 'not captured')
+  } catch (e) {
+    console.log('[deepseek-capture] Token capture error:', e)
+  }
+})()
 
 console.log('[deepseek-capture] Preload script loaded')
