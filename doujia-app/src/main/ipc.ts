@@ -447,7 +447,7 @@ export function registerIpcHandlers(): void {
         })
 
         const req = engine.buildDeleteRequest([vid], queryStr, '')
-        console.log(`[vendor:sync-delete][${vendorName}] Calling delete API for: ${vid}`)
+        console.log(`[vendor:sync-delete][${vendorName}] Calling delete API for: ${vid}, url=${req.url}, method=${req.method}`)
 
         // For ChatGPT, we need to fetch the access token first (in main world where cookies work)
         // For DeepSeek, we need to get the token from localStorage (in main world)
@@ -516,15 +516,22 @@ export function registerIpcHandlers(): void {
         }
 
         // Execute the fetch inside the BrowserView context (to use the platform's cookies/session)
+        const fetchOpts = {
+          method: req.method,
+          headers: headers,
+          credentials: 'include'
+        }
+        // Only include body for non-GET/DELETE requests or when body is non-empty
+        const hasBody = req.body && req.body.length > 0
+        if (hasBody) {
+          (fetchOpts as any).body = req.body
+        }
         const result = await view.webContents.executeJavaScript(`
           new Promise(async (resolve) => {
             try {
-              const resp = await fetch(${JSON.stringify(req.url)}, {
-                method: ${JSON.stringify(req.method)},
-                headers: ${JSON.stringify(headers)},
-                body: ${JSON.stringify(req.body)}
-              });
+              const resp = await fetch(${JSON.stringify(req.url)}, ${JSON.stringify(fetchOpts)});
               const text = await resp.text();
+              console.log('[vendor:sync-delete] Response for ${vid}: status=' + resp.status + ' body=' + text.substring(0, 200));
               try {
                 const data = JSON.parse(text);
                 resolve({ success: true, status: resp.status, data });
@@ -555,10 +562,39 @@ export function registerIpcHandlers(): void {
 
     // After successful sync-delete, refresh the vendor's sidebar by navigating to home page
     // This ensures the UI reflects the actual server state
-    if (successCount > 0 && (vendorName === 'gpt' || vendorName === 'deepseek')) {
+    if (successCount > 0 && (vendorName === 'gpt' || vendorName === 'deepseek' || vendorName === 'yuanbao')) {
       try {
-        console.log(`[vendor:sync-delete][${vendorName}] Refreshing sidebar by navigating to home page`)
-        view.webContents.loadURL(engine.homeUrl)
+        console.log(`[vendor:sync-delete][${vendorName}] Refreshing sidebar after delete`)
+        if (vendorName === 'yuanbao') {
+          // Yuanbao's Next.js SPA caches sidebar data, so loadURL with cache-busting
+          // doesn't reliably refresh it. Instead, directly remove deleted items from DOM
+          // for immediate visual feedback, then reload for full state consistency.
+          for (const vid of vendorIds) {
+            if (vid.startsWith('page_') || vid.startsWith('local_')) continue
+            try {
+              await view.webContents.executeJavaScript(`
+                (() => {
+                  // Remove the deleted conversation from sidebar DOM
+                  const els = document.querySelectorAll('[data-item-id="' + ${JSON.stringify(vid)} + '"]');
+                  els.forEach(el => { const li = el.closest('.yb-recent-conv-list__item') || el.parentElement; if (li) li.remove(); else el.remove(); });
+                  // Also remove by matching href containing the conversation ID
+                  const links = document.querySelectorAll('a[href*="/' + ${JSON.stringify(vid)} + '"]');
+                  links.forEach(a => { const li = a.closest('.yb-recent-conv-list__item') || a.parentElement; if (li) li.remove(); else a.remove(); });
+                  return els.length + links.length;
+                })()
+              `)
+            } catch (e) {
+              console.log(`[vendor:sync-delete][yuanbao] Failed to remove DOM for ${vid}:`, e)
+            }
+          }
+          // Reload the page for full state consistency
+          const refreshUrl = `${engine.homeUrl}?_t=${Date.now()}`
+          view.webContents.loadURL(refreshUrl)
+        } else {
+          // For other vendors, use the standard cache-busting approach
+          const refreshUrl = `${engine.homeUrl}${engine.homeUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`
+          view.webContents.loadURL(refreshUrl)
+        }
       } catch (e) {
         console.log(`[vendor:sync-delete][${vendorName}] Failed to refresh sidebar:`, e)
       }

@@ -8,7 +8,8 @@ import type { VendorEngine, DeleteRequest, DeleteResult } from './types'
  * - URL: /chat/{agentId}/{conversationId}
  * - Sidebar: .yb-recent-conv-list with data-item-id attributes
  * - Messages: .agent-chat__bubble--human / .agent-chat__bubble--ai
- * - Delete API: POST /api/conv/delete
+ * - Delete API: POST /api/user/agent/conversation/v1/clear
+ *   Body: { conversationIds: [id], uiOptions: { noToast: true } }
  */
 export class YuanbaoEngine implements VendorEngine {
   readonly name = 'yuanbao'
@@ -37,37 +38,21 @@ export class YuanbaoEngine implements VendorEngine {
     _queryStr: string,
     _cookies: string
   ): DeleteRequest {
+    // Yuanbao delete API: POST /api/user/agent/conversation/v1/clear
+    // Body: { conversationIds: [id], uiOptions: { noToast: true } }
     return {
-      url: '/api/conv/delete',
+      url: 'https://yuanbao.tencent.com/api/user/agent/conversation/v1/clear',
       method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        conversation_ids: vendorIds
-      })
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationIds: vendorIds, uiOptions: { noToast: true } })
     }
   }
 
   parseDeleteResponse(data: unknown): DeleteResult {
     const d = data as Record<string, unknown>
-    // Yuanbao typically returns { code: 0, message: 'success', data: ... }
-    const success = d?.code === 0 || d?.ret === 0 || d?.status_code === 0
-    const results: Record<string, boolean> = {}
-    // If the API returns per-id results, map them
-    if (d?.data && typeof d.data === 'object') {
-      const dataObj = d.data as Record<string, unknown>
-      if (Array.isArray(dataObj.failed_ids)) {
-        const failedIds = new Set<string>(
-          (dataObj.failed_ids as string[]).map(String)
-        )
-        // All IDs succeed unless listed in failed_ids
-        // We don't know which IDs were requested here, so leave results empty
-        void failedIds
-      }
-    }
-    return { success, results }
+    // Yuanbao returns { code: 0, data: ... } on success
+    const success = d?.code === 0 || d?.ret === 0
+    return { success, results: {} }
   }
 
   getExtractQueryParamsScript(): string {
