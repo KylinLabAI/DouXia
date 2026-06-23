@@ -158,6 +158,15 @@ ipcRenderer.on('capture:do-scrape', () => {
   ipcRenderer.send('capture:scrape-result', result)
 })
 
+// Handle request for intercepted/scraped messages (used by import flow)
+ipcRenderer.on('capture:get-intercepted-messages', (_e, sessionId: string) => {
+  console.log('[yuanbao-capture] capture:get-intercepted-messages received for session:', sessionId)
+  const result = scrapeCurrentConversation()
+  const messages = result?.messages || []
+  console.log('[yuanbao-capture] Returning', messages.length, 'messages for', sessionId)
+  ipcRenderer.send('capture:intercepted-messages-result', { sessionId, messages })
+})
+
 // ─── Auto Capture ───────────────────────────────────
 
 let lastUrl = ''
