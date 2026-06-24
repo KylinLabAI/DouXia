@@ -2597,8 +2597,12 @@ export function registerIpcHandlers(): void {
               // We'll detect changes AFTER navigation by comparing intercepted message count with DB.
               // Fall through to navigate + retrieve messages.
               console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — navigating to detect changes`)
+            } else if (vendorName === 'deepseek') {
+              // DeepSeek: sidebar doesn't provide timestamps, use message count comparison after API call.
+              // Fall through to API call, then compare message count with DB.
+              console.log(`[import][deepseek] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — calling API to detect changes`)
             } else {
-              // Check if timestamps match (for non-Yuanbao or when maxIndex not available)
+              // Check if timestamps match (for non-Yuanbao/DeepSeek or when maxIndex not available)
               if (item.updated_at && existingConv.updated_at === item.updated_at) {
                 const remaining = sidebarItems.length - i
                 console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: MATCH "${item.title}" — timestamps identical, skipping remaining ${remaining} conversations`)
@@ -2984,6 +2988,22 @@ export function registerIpcHandlers(): void {
                 skipped.push(item.title)
                 continue
               }
+            }
+          }
+
+          // DeepSeek: per-conversation BREAK after API call
+          // DeepSeek has only one group (like Doubao), conversations ordered newest-first.
+          // If message count matches DB, skip all remaining conversations.
+          if (vendorName === 'deepseek') {
+            const existingForDsCheck = getConversationByVendorId(vendorName, item.id)
+            if (existingForDsCheck && existingForDsCheck.message_count > 0 && messages.length === existingForDsCheck.message_count) {
+              const remaining = sidebarItems.length - i
+              console.log(`[import][deepseek] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
+              for (let j = i + 1; j < sidebarItems.length; j++) {
+                skipped.push(sidebarItems[j].title)
+              }
+              skipped.push(item.title)
+              break
             }
           }
 
