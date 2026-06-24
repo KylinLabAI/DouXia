@@ -130,6 +130,34 @@ Before making changes, review the relevant doc:
 - No lint errors: `npm run lint`
 - E2E tests pass: `npm run test:e2e`
 
+## Troubleshooting
+
+### ELECTRON_RUN_AS_NODE — Electron window never appears
+
+**Symptom**: `npm run dev` builds successfully and says "start electron app...", but no Electron window appears. The error is:
+
+```
+TypeError: Cannot read properties of undefined (reading 'isPackaged')
+```
+
+or `process.type` is `undefined` instead of `'browser'`.
+
+**Root cause**: The `ELECTRON_RUN_AS_NODE=1` environment variable is set (commonly inherited from VS Code's extension host or other Electron-based editors). This forces the Electron binary to run in plain Node.js mode, where the Electron API (`app`, `BrowserWindow`, etc.) is unavailable. `require('electron')` resolves to the npm package's path string instead of the built-in Electron module.
+
+**Fix**: The `dev` script in `package.json` already unsets this variable. If running Electron directly, use:
+
+```bash
+ELECTRON_RUN_AS_NODE= npx electron .   # preferred
+# or:
+unset ELECTRON_RUN_AS_NODE && npm run dev
+```
+
+**Verification**: Check if the variable is set in your current shell:
+
+```bash
+echo $ELECTRON_RUN_AS_NODE   # should be empty
+```
+
 ## Common Commands
 
 | Task | Command |
