@@ -1189,11 +1189,16 @@ export function registerIpcHandlers(): void {
   })
 
   // Receive sidebar conversation list
-  ipcMain.on('capture:sidebar-result', (_e, items) => {
+  ipcMain.on('capture:sidebar-result', (_e, result) => {
     const resolver = (global as any).__sidebarResolver
     if (resolver) {
       ;(global as any).__sidebarResolver = null
-      resolver(items)
+      // Yuanbao preload returns { items, projectGroups }; others return plain array
+      if (Array.isArray(result)) {
+        resolver({ items: result, projectGroups: [] })
+      } else {
+        resolver(result || { items: [], projectGroups: [] })
+      }
     }
   })
 
@@ -2293,19 +2298,26 @@ export function registerIpcHandlers(): void {
       console.log(`[import][${vendorName}] Local DB has ${localTimestamps.size} conversations with timestamps`)
 
       // Delegate to preload's scrollAndScrapeSidebar (handles vendor-specific DOM)
-      const domItems: { id: string; title: string }[] = await new Promise((resolve) => {
+      // Yuanbao preload returns { items, projectGroups }; others return { items: [...] }
+      const sidebarResult: { items: { id: string; title: string }[]; projectGroups?: { name: string; start: number; count: number }[] } = await new Promise((resolve) => {
         const timeout = setTimeout(() => {
           ;(global as any).__sidebarResolver = null
           console.log(`[import][${vendorName}] Sidebar scrape timed out after 90s`)
-          resolve([])
+          resolve({ items: [], projectGroups: [] })
         }, 90000)
 
-        ;(global as any).__sidebarResolver = (items: { id: string; title: string }[]) => {
+        ;(global as any).__sidebarResolver = (result: any) => {
           clearTimeout(timeout)
-          resolve(items || [])
+          if (Array.isArray(result)) {
+            resolve({ items: result, projectGroups: [] })
+          } else {
+            resolve(result || { items: [], projectGroups: [] })
+          }
         }
         view.webContents.send('capture:list-sidebar')
       })
+      const domItems = sidebarResult.items
+      const projectGroups = sidebarResult.projectGroups || []
 
       console.log(`[import][${vendorName}] Preload sidebar scraper found ${domItems.length} conversations`)
 
@@ -2423,7 +2435,90 @@ export function registerIpcHandlers(): void {
       }
 
       console.log(`[import][${vendorName}] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
-      
+
+      // ═══ PHASE 3: For Yuanbao, call list API to get maxIndex for skip optimization ═══
+      const yuanbaoMaxIndexMap = new Map<string, number>()
+      if (vendorName === 'yuanbao') {
+        try {
+          const listResult = await view.webContents.executeJavaScript(`
+            (async () => {
+              try {
+                const resp = await fetch('https://yuanbao.tencent.com/api/user/agent/conversation/list', {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ agentId: 'naQivTmsDa', offset: 0, limit: 200, filterGoodQuestion: true })
+                });
+                const data = await resp.json();
+                const convs = data.conversations || [];
+                return convs.map(c => ({ id: c.id, maxIndex: c.maxIndex || 0, title: c.title || '' }));
+              } catch(e) {
+                return [];
+              }
+            })()
+          `)
+          for (const c of listResult) {
+            yuanbaoMaxIndexMap.set(c.id, c.maxIndex)
+          }
+          console.log(`[import][yuanbao] List API returned ${listResult.length} conversations with maxIndex`)
+        } catch (err: any) {
+          console.log(`[import][yuanbao] List API call failed: ${err.message}`)
+        }
+      }
+
+      // ═══ For Yuanbao: reorder items — chat group (API-covered) first, then project groups ═══
+      // This ensures per-group BREAK works correctly within each group
+      let yuanbaoChatCount = 0
+      // Track per-group boundaries for project groups (for per-group BREAK)
+      const yuanbaoProjectGroupRanges: { name: string; start: number; end: number }[] = []
+      if (vendorName === 'yuanbao' && yuanbaoMaxIndexMap.size > 0) {
+        const chatItems: typeof sidebarItems = []
+        const projectItems: typeof sidebarItems = []
+        for (const item of sidebarItems) {
+          if (yuanbaoMaxIndexMap.has(item.id)) {
+            chatItems.push(item)
+          } else {
+            projectItems.push(item)
+          }
+        }
+        sidebarItems.length = 0
+        sidebarItems.push(...chatItems, ...projectItems)
+        yuanbaoChatCount = chatItems.length
+
+        // Recompute per-group boundaries after reorder using preload's group info.
+        // projectGroups[].start/count refer to positions in the original domItems array.
+        // Build id→group mapping from original domItems, then apply to reordered sidebarItems.
+        const idToGroup = new Map<string, string>()
+        console.log(`[import][yuanbao] projectGroups from preload:`, projectGroups.map(pg => `${pg.name}[${pg.start}+${pg.count}]`).join(', '))
+        for (const pg of projectGroups) {
+          for (let k = pg.start; k < pg.start + pg.count; k++) {
+            if (k < domItems.length) {
+              idToGroup.set(domItems[k].id, pg.name)
+              console.log(`[import][yuanbao]   idToGroup: ${domItems[k].id} -> "${pg.name}"`)
+            }
+          }
+        }
+        // Scan project items in sidebarItems and group consecutive items by group name
+        let groupStart = -1
+        let currentGroup = ''
+        for (let j = yuanbaoChatCount; j < sidebarItems.length; j++) {
+          const grp = idToGroup.get(sidebarItems[j].id) || ''
+          console.log(`[import][yuanbao]   sidebarItems[${j}]: "${sidebarItems[j].title}" id=${sidebarItems[j].id} group="${grp}"`)
+          if (grp !== currentGroup) {
+            if (currentGroup && groupStart >= 0) {
+              yuanbaoProjectGroupRanges.push({ name: currentGroup, start: groupStart, end: j })
+            }
+            currentGroup = grp
+            groupStart = j
+          }
+        }
+        if (currentGroup && groupStart >= 0) {
+          yuanbaoProjectGroupRanges.push({ name: currentGroup, start: groupStart, end: sidebarItems.length })
+        }
+
+        console.log(`[import][yuanbao] Reordered: ${chatItems.length} chat-group items first, then ${projectItems.length} project-group items in ${yuanbaoProjectGroupRanges.length} groups:`, yuanbaoProjectGroupRanges.map(g => `${g.name}[${g.start}-${g.end}]`).join(', '))
+      }
+
       const imported: string[] = []
       const skipped: string[] = []
       const errors: string[] = []
@@ -2479,33 +2574,53 @@ export function registerIpcHandlers(): void {
               console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
             }
 
-            // Check if timestamps match
-            if (item.updated_at && existingConv.updated_at === item.updated_at) {
-              const remaining = sidebarItems.length - i
-              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: MATCH "${item.title}" — timestamps identical, skipping remaining ${remaining} conversations`)
-              // Fix titles for remaining skipped conversations
-              for (let j = i; j < sidebarItems.length; j++) {
-                skipped.push(sidebarItems[j].title)
-                const skippedConv = getConversationByVendorId(vendorName, sidebarItems[j].id)
-                if (skippedConv && sidebarItems[j].title && sidebarItems[j].title !== '未命名对话' && skippedConv.title !== sidebarItems[j].title) {
-                  updateConversationTimestampsByVendor(vendorName, sidebarItems[j].id, { title: sidebarItems[j].title })
-                }
-              }
-              break
-            }
+            // ═══ Yuanbao: use maxIndex from list API for skip/break (chat group) ═══
+            if (vendorName === 'yuanbao' && yuanbaoMaxIndexMap.has(item.id)) {
+              const apiMaxIndex = yuanbaoMaxIndexMap.get(item.id)!
+              const dbMaxIndex = existingConv.max_msg_index || 0
 
-            // Timestamps differ — update them
-            if (item.updated_at) {
-              updateConversationTimestampsByVendor(vendorName, item.id, {
-                updated_at: item.updated_at,
-                created_at: item.created_at || item.updated_at
-              })
-              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+              if (apiMaxIndex <= dbMaxIndex && dbMaxIndex > 0) {
+                const remaining = yuanbaoChatCount - i
+                console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — maxIndex ${apiMaxIndex} <= DB ${dbMaxIndex}, skipping remaining ${remaining} in chat group`)
+                for (let j = i + 1; j < yuanbaoChatCount; j++) {
+                  skipped.push(sidebarItems[j].title)
+                }
+                skipped.push(item.title)
+                // Advance past remaining chat items; continue will move to project group
+                i = yuanbaoChatCount - 1
+                continue
+              }
+              // apiMaxIndex > dbMaxIndex — has new messages, fall through to import
+              console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: UPDATE "${item.title}" — maxIndex ${apiMaxIndex} > DB ${dbMaxIndex}, re-importing`)
+            } else if (vendorName === 'yuanbao' && !yuanbaoMaxIndexMap.has(item.id)) {
+              // Project group: chain API (/im/chain/single) doesn't work for project conversations.
+              // We'll detect changes AFTER navigation by comparing intercepted message count with DB.
+              // Fall through to navigate + retrieve messages.
+              console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — navigating to detect changes`)
             } else {
-              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+              // Check if timestamps match (for non-Yuanbao or when maxIndex not available)
+              if (item.updated_at && existingConv.updated_at === item.updated_at) {
+                const remaining = sidebarItems.length - i
+                console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: MATCH "${item.title}" — timestamps identical, skipping remaining ${remaining} conversations`)
+                for (let j = i; j < sidebarItems.length; j++) {
+                  skipped.push(sidebarItems[j].title)
+                }
+                break
+              }
+
+              // Timestamps differ — update them
+              if (item.updated_at) {
+                updateConversationTimestampsByVendor(vendorName, item.id, {
+                  updated_at: item.updated_at,
+                  created_at: item.created_at || item.updated_at
+                })
+                console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+              } else {
+                console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+              }
+              skipped.push(item.title)
+              continue
             }
-            skipped.push(item.title)
-            continue
           }
 
           const convUrl = engine.getChatPageUrl(item.id)
@@ -2848,6 +2963,30 @@ export function registerIpcHandlers(): void {
           let createdAt: string | undefined = item.created_at
           let updatedAt: string | undefined = item.updated_at
 
+          // Yuanbao project group: per-group BREAK after message retrieval
+          // If this is a project group conversation and message count matches DB, skip remaining in group
+          if (vendorName === 'yuanbao' && !yuanbaoMaxIndexMap.has(item.id)) {
+            const existingForGroupCheck = getConversationByVendorId(vendorName, item.id)
+            if (existingForGroupCheck && existingForGroupCheck.message_count > 0 && messages.length === existingForGroupCheck.message_count) {
+              const groupRange = yuanbaoProjectGroupRanges.find(g => i >= g.start && i < g.end)
+              if (groupRange) {
+                const groupRemaining = groupRange.end - i
+                console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${groupRemaining} in group "${groupRange.name}"`)
+                for (let j = i + 1; j < groupRange.end; j++) {
+                  skipped.push(sidebarItems[j].title)
+                }
+                skipped.push(item.title)
+                i = groupRange.end - 1
+                continue
+              } else {
+                // No group range found, just skip this one
+                console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" — msg count ${messages.length} matches DB`)
+                skipped.push(item.title)
+                continue
+              }
+            }
+          }
+
           // Never overwrite existing messages with empty results
           const existingForMerge = getConversationByVendorId(vendorName, item.id)
           if (messages.length === 0 && existingForMerge && existingForMerge.message_count > 0) {
@@ -2875,6 +3014,7 @@ export function registerIpcHandlers(): void {
             source_url: convUrl,
             created_at: createdAt,
             updated_at: updatedAt,
+            max_msg_index: vendorName === 'yuanbao' ? (yuanbaoMaxIndexMap.get(item.id) || messages.length) : undefined,
             messages
           })
           imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))

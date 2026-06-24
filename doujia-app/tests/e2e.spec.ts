@@ -1,7 +1,7 @@
 /**
  * E2E Tests for 豆荚 (DouJia)
  *
- * 11 Key Scenarios:
+ * 12 Key Scenarios:
  * 1. App launches and shows main window
  * 2. Sidebar navigation works (manage pages)
  * 3. Settings page loads and displays sections
@@ -13,6 +13,7 @@
  * 9. Recycle bin permanent delete works
  * 10. Import progress state survives tab navigation
  * 11. Smart cleanup apply deletes conversations via IPC
+ * 12. Late import-progress event does not re-show alert after completion
  *
  * Run: npx electron-vite build && npx playwright test tests/e2e.spec.ts
  * Requires built app in ./out/
@@ -345,5 +346,65 @@ test.describe('DouJia E2E Tests', () => {
     await page.evaluate(async (convId: string) => {
       return await window.api.conversations.restore([convId])
     }, targetId)
+  })
+
+  test('12. Late import-progress event does not re-show alert after completion', async () => {
+    // Bug: capture:import-progress events are sent via webContents.send while the
+    // capture:import-* result comes back via the invoke reply. Electron does not
+    // guarantee send is delivered before the reply, so a progress event arriving
+    // after the import completed re-set importProgress and left the "正在导入"
+    // alert stuck. The fix ignores progress events unless an import is running.
+    //
+    // This reproduces the race deterministically: emit a progress event from the
+    // main process while no import is running (idle = post-completion state) and
+    // assert the importing alert does not appear.
+
+    // Navigate to the conversation list (registers the onImportProgress listener)
+    const manageTab = page.locator('.tab').filter({ hasText: '知识管理' })
+    await manageTab.click()
+    await page.waitForTimeout(300)
+    const allConvItem = page.locator('.el-menu-item').filter({ hasText: '全部对话' })
+    await allConvItem.click()
+    await page.waitForTimeout(500)
+
+    // Force idle state: importing=false, importProgress=null (the post-completion
+    // state left by handleImportAll's finally block). Mirrors test #10's setupState
+    // access; harmless no-op if these bindings are not exposed.
+    await page.evaluate(() => {
+      const el = document.querySelector('.conversation-list') as any
+      if (el && el.__vueParentComponent) {
+        const ctx = el.__vueParentComponent.setupState
+        if (ctx) {
+          if (ctx.importing !== undefined) ctx.importing = false
+          if (ctx.importProgress !== undefined) ctx.importProgress = null
+        }
+      }
+    })
+
+    // Baseline: no importing alert present
+    const progressAlert = page.locator('.el-alert', { hasText: 'LateProgressEvent' })
+    await expect(progressAlert).toHaveCount(0)
+
+    // Emit a capture:import-progress event from the main process, simulating a
+    // late event delivered after the invoke reply resolved.
+    await electronApp.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { BrowserWindow } = require('electron')
+      const win = BrowserWindow.getAllWindows()[0]
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('capture:import-progress', {
+          current: 4,
+          total: 7,
+          title: 'LateProgressEvent'
+        })
+      }
+    })
+
+    // Allow the IPC event to be delivered and the renderer to react
+    await page.waitForTimeout(500)
+
+    // Without the fix: the late event sets importProgress -> alert appears (count 1).
+    // With the fix: importing is false -> event ignored -> no alert (count 0).
+    expect(await progressAlert.count()).toBe(0)
   })
 })

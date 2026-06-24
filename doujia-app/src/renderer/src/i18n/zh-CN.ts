@@ -82,7 +82,12 @@ export default {
     purged: '已彻底删除',
     purgeFailed: '彻底删除失败',
     batchTagTitle: '批量打标签',
-    applyBtn: '应用'
+    applyBtn: '应用',
+    importDone: '导入完成，新增 {count} 条对话',
+    importDoneWithSkipped: '导入完成，新增 {imported} 条，跳过 {skipped} 条',
+    importErrors: '{count} 条导入失败',
+    importFailed: '导入失败',
+    importError: '导入出错'
   },
   status: {
     active: '有效',

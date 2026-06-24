@@ -82,7 +82,12 @@ export default {
     purged: 'Permanently deleted',
     purgeFailed: 'Permanent delete failed',
     batchTagTitle: 'Assign Tags',
-    applyBtn: 'Apply'
+    applyBtn: 'Apply',
+    importDone: 'Import complete, {count} conversations added',
+    importDoneWithSkipped: 'Import complete, {imported} added, {skipped} skipped',
+    importErrors: '{count} imports failed',
+    importFailed: 'Import failed',
+    importError: 'Import error'
   },
   status: {
     active: 'Active',

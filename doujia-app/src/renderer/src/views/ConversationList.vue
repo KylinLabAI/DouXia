@@ -492,9 +492,16 @@ async function handleImportAll() {
       ? await window.api.capture.importAll()
       : await window.api.capture.importAllVendor(vendorName)
     if (result.success) {
-      ElMessage.success(t('conversationList.importDone', { count: result.data.imported }))
-      if (result.data.errors > 0) {
-        ElMessage.warning(t('conversationList.importErrors', { count: result.data.errors }))
+      const { imported, skipped, errors } = result.data
+      if (skipped > 0 && imported === 0) {
+        ElMessage.info(t('conversationList.importDoneWithSkipped', { imported, skipped }))
+      } else if (skipped > 0) {
+        ElMessage.success(t('conversationList.importDoneWithSkipped', { imported, skipped }))
+      } else {
+        ElMessage.success(t('conversationList.importDone', { count: imported }))
+      }
+      if (errors > 0) {
+        ElMessage.warning(t('conversationList.importErrors', { count: errors }))
       }
       store.fetchList()
     } else {
@@ -579,7 +586,13 @@ let cleanupProgressListener: (() => void) | null = null
 onMounted(async () => {
   tagStore.fetchTags()
   cleanupProgressListener = window.api.capture.onImportProgress((data: any) => {
-    importProgress.value = data
+    // Electron does not guarantee capture:import-progress (webContents.send)
+    // is delivered before the capture:import-* invoke reply. A progress event
+    // arriving after the import completed would re-show the "正在导入" alert, so
+    // only apply progress while an import is actually running.
+    if (importing.value) {
+      importProgress.value = data
+    }
   })
   // Load vendor list for platform filter
   try {

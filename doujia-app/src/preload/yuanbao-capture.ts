@@ -395,9 +395,10 @@ async function expandAllSidebarSections(): Promise<void> {
  * Groups are in .yb-project-list__item elements. Clicking a group expands it
  * to reveal its conversations.
  */
-async function scrapeGroupConversations(): Promise<{ id: string; title: string }[]> {
+async function scrapeGroupConversations(): Promise<{ items: { id: string; title: string }[]; projectGroups: { name: string; start: number; count: number }[] }> {
   const items: { id: string; title: string }[] = []
   const seen = new Set<string>()
+  const projectGroups: { name: string; start: number; count: number }[] = []
 
   const projectItems = document.querySelectorAll('.yb-project-list__item')
   console.log('[yuanbao-capture] Found', projectItems.length, 'project items')
@@ -421,6 +422,9 @@ async function scrapeGroupConversations(): Promise<{ id: string; title: string }
     const chatItems = document.querySelectorAll('.yb-project-chat-item')
     console.log('[yuanbao-capture] Found', chatItems.length, 'yb-project-chat-item elements')
 
+    const groupStart = items.length
+    let groupCount = 0
+
     for (const chatItem of chatItems) {
       const titleEl = chatItem.querySelector('.yb-project-chat-item-title')
       const title = titleEl?.textContent?.trim() || ''
@@ -437,13 +441,18 @@ async function scrapeGroupConversations(): Promise<{ id: string; title: string }
       if (id && title && !seen.has(id)) {
         seen.add(id)
         items.push({ id, title: title.substring(0, 200) })
+        groupCount++
         console.log('[yuanbao-capture]   Found group conv:', title, '->', id)
       }
     }
+
+    if (groupCount > 0) {
+      projectGroups.push({ name: projectName, start: groupStart, count: groupCount })
+    }
   }
 
-  console.log('[yuanbao-capture] Group scraping found', items.length, 'conversations')
-  return items
+  console.log('[yuanbao-capture] Group scraping found', items.length, 'conversations in', projectGroups.length, 'groups')
+  return { items, projectGroups }
 }
 
 /**
@@ -459,8 +468,9 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
   console.log('[yuanbao-capture] Chat section:', currentItems.length, 'conversations')
 
   // Also scrape group/project conversations
-  const groupItems = await scrapeGroupConversations()
-  console.log('[yuanbao-capture] Group sections:', groupItems.length, 'conversations')
+  const groupResult = await scrapeGroupConversations()
+  const groupItems = groupResult.items
+  console.log('[yuanbao-capture] Group sections:', groupItems.length, 'conversations in', groupResult.projectGroups.length, 'groups')
 
   // Merge: group items first (they have their own IDs), then chat items
   const allItems = [...groupItems]
@@ -474,7 +484,7 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
   const scrollContainers = findSidebarScrollContainers()
   console.log('[yuanbao-capture] Found', scrollContainers.length, 'scrollable containers')
 
-  if (scrollContainers.length === 0) return allItems
+  if (scrollContainers.length === 0) return { items: allItems, projectGroups: groupResult.projectGroups } as any
 
   for (const container of scrollContainers) {
     let previousCount = allItems.length
@@ -516,16 +526,16 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
   }
 
   console.log('[yuanbao-capture] Sidebar scrape done:', allItems.length)
-  return allItems
+  return { items: allItems, projectGroups: groupResult.projectGroups } as any
 }
 
 ipcRenderer.on('capture:list-sidebar', async () => {
   try {
-    const items = await scrollAndScrapeSidebar()
-    ipcRenderer.send('capture:sidebar-result', items)
+    const result = await scrollAndScrapeSidebar()
+    ipcRenderer.send('capture:sidebar-result', result)
   } catch (err) {
     console.error('[yuanbao-capture] sidebar error:', err)
-    ipcRenderer.send('capture:sidebar-result', [])
+    ipcRenderer.send('capture:sidebar-result', { items: [], projectGroups: [] })
   }
 })
 
