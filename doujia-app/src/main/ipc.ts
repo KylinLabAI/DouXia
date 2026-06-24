@@ -2601,6 +2601,10 @@ export function registerIpcHandlers(): void {
               // DeepSeek: sidebar doesn't provide timestamps, use message count comparison after API call.
               // Fall through to API call, then compare message count with DB.
               console.log(`[import][deepseek] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — calling API to detect changes`)
+            } else if (vendorName === 'gpt') {
+              // GPT: sidebar doesn't provide timestamps, use message count comparison after CDP capture.
+              // Fall through to CDP capture, then compare message count with DB.
+              console.log(`[import][gpt] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — capturing via CDP to detect changes`)
             } else {
               // Check if timestamps match (for non-Yuanbao/DeepSeek or when maxIndex not available)
               if (item.updated_at && existingConv.updated_at === item.updated_at) {
@@ -2999,6 +3003,22 @@ export function registerIpcHandlers(): void {
             if (existingForDsCheck && existingForDsCheck.message_count > 0 && messages.length === existingForDsCheck.message_count) {
               const remaining = sidebarItems.length - i
               console.log(`[import][deepseek] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
+              for (let j = i + 1; j < sidebarItems.length; j++) {
+                skipped.push(sidebarItems[j].title)
+              }
+              skipped.push(item.title)
+              break
+            }
+          }
+
+          // GPT: per-conversation BREAK after CDP capture
+          // GPT has only one group (like Doubao), conversations ordered newest-first.
+          // If message count matches DB, skip all remaining conversations.
+          if (vendorName === 'gpt') {
+            const existingForGptCheck = getConversationByVendorId(vendorName, item.id)
+            if (existingForGptCheck && existingForGptCheck.message_count > 0 && messages.length === existingForGptCheck.message_count) {
+              const remaining = sidebarItems.length - i
+              console.log(`[import][gpt] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
               for (let j = i + 1; j < sidebarItems.length; j++) {
                 skipped.push(sidebarItems[j].title)
               }
