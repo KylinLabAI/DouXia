@@ -6,14 +6,13 @@ on:
       - 'v*'
   workflow_dispatch:
 
-defaults:
-  run:
-    working-directory: doujia-app
-
 jobs:
   # ─── Windows ────────────────────────────────────────
   build-win:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: doujia-app
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
@@ -58,6 +57,9 @@ jobs:
   # ─── macOS ──────────────────────────────────────────
   build-mac:
     runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: doujia-app
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
