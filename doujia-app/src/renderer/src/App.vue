@@ -27,6 +27,10 @@
         </div>
       </div>
       <div class="spacer" />
+      <div class="feedback-btn" @click="openFeedback">
+        <el-icon :size="16"><ChatLineSquare /></el-icon>
+        <span>{{ $t('statusBar.feedback') }}</span>
+      </div>
     </div>
 
     <!-- Main Content -->
@@ -121,7 +125,7 @@ import { useI18n } from 'vue-i18n'
 import {
   FolderOpened, PriceTag, Notebook, MagicStick, Box, Delete,
   ChatDotRound, Management, Setting, Check, ArrowDown, ArrowRight,
-  Connection, Share
+  Connection, Share, ChatLineSquare
 } from '@element-plus/icons-vue'
 import { useTagStore } from '@/stores/tags'
 import appIcon from './assets/icon.png'
@@ -179,6 +183,14 @@ function goTo(path: string) {
     router.push({ path: '/manage', query: { vendor: activeVendor.value } })
   } else {
     router.push(path)
+  }
+}
+
+async function openFeedback() {
+  try {
+    await window.api.feedback.open()
+  } catch {
+    // ignore — shell.openExternal handles errors internally
   }
 }
 
@@ -432,5 +444,24 @@ html, body, #app {
   padding: 0 16px;
   font-size: 12px;
   color: #909399;
+}
+
+.feedback-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #606266;
+  transition: all 0.2s;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+
+.feedback-btn:hover {
+  background: #ecf5ff;
+  color: #409eff;
 }
 </style>

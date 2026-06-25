@@ -25,7 +25,8 @@ export default {
   statusBar: {
     autoCapture: 'Auto-capture',
     enabled: 'On',
-    disabled: 'Off'
+    disabled: 'Off',
+    feedback: 'Feedback'
   },
   conversation: {
     untitled: 'Untitled Conversation',

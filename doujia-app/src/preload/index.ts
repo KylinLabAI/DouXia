@@ -131,6 +131,11 @@ contextBridge.exposeInMainWorld('api', {
     cluster: () => ipcRenderer.invoke('ai:cluster')
   },
 
+  // Feedback
+  feedback: {
+    open: () => ipcRenderer.invoke('feedback:open')
+  },
+
   // LAN Sharing
   share: {
     start: () => ipcRenderer.invoke('share:start'),

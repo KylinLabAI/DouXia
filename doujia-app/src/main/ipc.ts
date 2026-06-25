@@ -1,6 +1,9 @@
 import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import * as os from 'os'
+import { createHash } from 'crypto'
+import { v4 as uuidv4 } from 'uuid'
 import {
   listConversations,
   getConversation,
@@ -3527,6 +3530,92 @@ export function registerIpcHandlers(): void {
         return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
       }
       return fail('AI_ERROR', err.message)
+    }
+  })
+
+  // ─── Feedback ────────────────────────────────────────
+
+  ipcMain.handle('feedback:open', async () => {
+    try {
+      // Get or create persistent device ID
+      let deviceId = getSetting('feedback_device_id')
+      if (!deviceId) {
+        const hostname = os.hostname()
+        const networkInterfaces = os.networkInterfaces()
+        let macAddr = ''
+        for (const iface of Object.values(networkInterfaces)) {
+          if (iface) {
+            for (const addr of iface) {
+              if (addr.mac && addr.mac !== '00:00:00:00:00:00') {
+                macAddr = addr.mac.replace(/:/g, '')
+                break
+              }
+            }
+          }
+          if (macAddr) break
+        }
+        // Hash hostname + MAC to avoid collecting PII — deterministic fingerprint only
+        const raw = `${hostname}-${macAddr}`
+        deviceId = createHash('sha256').update(raw).digest('hex').slice(0, 16)
+        setSetting('feedback_device_id', deviceId)
+      }
+
+      // Determine OS type
+      const platformMap: Record<string, string> = {
+        win32: 'Windows',
+        darwin: 'macOS',
+        linux: 'Linux',
+        android: 'Android',
+        ios: 'iOS'
+      }
+      const osType = platformMap[process.platform] || 'Unknown'
+
+      // Generate feedback ID
+      const feedbackId = uuidv4()
+
+      // Build tally.so URL
+      const baseUrl = 'https://tally.so/r/6846Xk'
+      const params = new URLSearchParams({
+        device_id: deviceId,
+        os_type: osType,
+        app_type: 'desktop',
+        feedback_id: feedbackId
+      })
+      const url = `${baseUrl}?${params.toString()}`
+
+      // Open in an in-app window (not external browser)
+      const feedbackWindow = new BrowserWindow({
+        width: 620,
+        height: 720,
+        title: 'Feedback',
+        show: false,
+        center: true,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true
+        }
+      })
+
+      // Force-close on user request, even if tally.so form has beforeunload handlers
+      feedbackWindow.on('close', (e) => {
+        feedbackWindow.destroy()
+      })
+
+      feedbackWindow.loadURL(url)
+      feedbackWindow.once('ready-to-show', () => feedbackWindow.show())
+
+      // Auto-close when user finishes submitting (tally.so redirects to a confirmation page)
+      const handleNavigation = (_e: any, navUrl: string) => {
+        if (navUrl !== url && navUrl.includes('tally.so') && !feedbackWindow.isDestroyed()) {
+          feedbackWindow.destroy()
+        }
+      }
+      feedbackWindow.webContents.on('will-navigate', handleNavigation)
+      feedbackWindow.webContents.on('did-navigate', handleNavigation)
+
+      return ok({ url })
+    } catch (err: any) {
+      return fail('FEEDBACK_ERROR', err.message)
     }
   })
 }

@@ -25,7 +25,8 @@ export default {
   statusBar: {
     autoCapture: '自动采集',
     enabled: '已开启',
-    disabled: '已关闭'
+    disabled: '已关闭',
+    feedback: '反馈'
   },
   conversation: {
     untitled: '未命名对话',

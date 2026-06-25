@@ -231,9 +231,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   closeDatabase()
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
+  app.quit()
 })
 
 export { mainWindow, doubaoView, vendorViews }
