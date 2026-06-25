@@ -74,17 +74,9 @@ PLATFORM=$(node -e "console.log(process.platform)")
 FILES_TO_UPLOAD=()
 
 if [ "$PLATFORM" = "darwin" ]; then
-  # macOS can cross-build both macOS and Windows
-  echo "  → Building macOS (x64 + arm64)..."
-  npx electron-builder --mac --config --publish=never ${VERSION:+-c.extraMetadata.version=$VERSION}
-
-  for dmg in dist/doujia-*-x64.dmg dist/doujia-*-arm64.dmg; do
-    if [ -f "$dmg" ]; then
-      FILES_TO_UPLOAD+=("$dmg")
-      echo "  ✓ $(basename "$dmg")"
-    fi
-  done
-
+  # Build Windows FIRST (cross-compile), then macOS LAST.
+  # This order matters: each platform rebuilds better-sqlite3 for its arch,
+  # and macOS must be last so the DMG contains the correct Mach-O binary.
   echo "  → Building Windows (x64, cross-compile)..."
   npx electron-builder --win --config --publish=never ${VERSION:+-c.extraMetadata.version=$VERSION}
 
@@ -92,6 +84,16 @@ if [ "$PLATFORM" = "darwin" ]; then
     if [ -f "$exe" ]; then
       FILES_TO_UPLOAD+=("$exe")
       echo "  ✓ $(basename "$exe")"
+    fi
+  done
+
+  echo "  → Building macOS (x64 + arm64)..."
+  npx electron-builder --mac --config --publish=never ${VERSION:+-c.extraMetadata.version=$VERSION}
+
+  for dmg in dist/doujia-*-x64.dmg dist/doujia-*-arm64.dmg; do
+    if [ -f "$dmg" ]; then
+      FILES_TO_UPLOAD+=("$dmg")
+      echo "  ✓ $(basename "$dmg")"
     fi
   done
 elif [ "$PLATFORM" = "win32" ]; then
@@ -109,6 +111,15 @@ else
   npx electron-builder --linux --config --publish=never ${VERSION:+-c.extraMetadata.version=$VERSION}
   echo "  WARNING: Linux builds not yet added to release upload list."
 fi
+
+# Clean up temp build files (keep only .exe + .dmg)
+echo ""
+echo "  → Cleaning up temp build files..."
+rm -f dist/*.blockmap dist/*.zip dist/*.yml dist/builder-debug.yml dist/builder-effective-config.yaml
+
+# Restore native module for dev mode (cross-build replaces it)
+echo "  → Restoring native module for dev environment..."
+npx electron-rebuild --arch x64 2>&1 | tail -1
 
 if [ ${#FILES_TO_UPLOAD[@]} -eq 0 ]; then
   echo "ERROR: No build artifacts found in dist/"
