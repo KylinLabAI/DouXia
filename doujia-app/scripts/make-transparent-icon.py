@@ -7,10 +7,10 @@ a subtle outline for visibility on any background.
 from PIL import Image, ImageFilter
 import numpy as np
 
-INPUT = r'c:\Users\vagouz\dev\MyProject\MyNote\demos\DouJia\doujia-app\resources\icon.png'
-BACKUP = r'c:\Users\vagouz\dev\MyProject\MyNote\demos\DouJia\doujia-app\resources\icon-original.png'
-OUTPUT = r'c:\Users\vagouz\dev\MyProject\MyNote\demos\DouJia\doujia-app\resources\icon-transparent.png'
-OUTPUT_ICO = r'c:\Users\vagouz\dev\MyProject\MyNote\demos\DouJia\doujia-app\resources\icon-transparent.ico'
+INPUT = r'../resources/icon.png'
+BACKUP = r'../resources/icon-original.png'
+OUTPUT = r'../resources/icon-transparent.png'
+OUTPUT_ICO = r'../resources/icon-transparent.ico'
 
 img = Image.open(INPUT).convert('RGBA')
 

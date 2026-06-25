@@ -140,29 +140,6 @@
       </el-descriptions>
     </el-card>
 
-    <el-card shadow="never" class="settings-section" style="border: 2px dashed #409EFF">
-      <template #header>
-        <span style="font-weight: bold; color: #409EFF">🔧 Debug Tools</span>
-      </template>
-      <el-form label-width="120px">
-        <el-form-item label="DevTools">
-          <el-button type="primary" @click="openDevTools">Open Main DevTools</el-button>
-          <el-button type="success" @click="openYuanbaoDevTools">Open Yuanbao DevTools</el-button>
-          <span class="tip" style="margin-left: 12px">Yuanbao DevTools 可看到 preload 的 console.log 日志</span>
-        </el-form-item>
-        <el-form-item label="Yuanbao DOM">
-          <el-button type="warning" @click="inspectYuanbao" :loading="inspectingYuanbao">Inspect Yuanbao DOM</el-button>
-          <span class="tip" style="margin-left: 12px">Dump 元宝页面 DOM 结构</span>
-        </el-form-item>
-        <el-form-item label="Deep Probe">
-          <el-button type="danger" @click="deepProbeYuanbao" :loading="deepProbingYuanbao">Deep Probe Yuanbao</el-button>
-          <span class="tip" style="margin-left: 12px">深度探测：对话列表结构 + React Fiber + 消息 DOM — 先点开一个已有对话再跑</span>
-        </el-form-item>
-        <el-form-item label="Dump Path" v-if="lastDumpPath">
-          <el-input :model-value="lastDumpPath" readonly style="max-width: 500px" size="small" />
-        </el-form-item>
-      </el-form>
-    </el-card>
   </div>
 </template>
 
@@ -184,68 +161,6 @@ const shareRunning = ref(false)
 const shareUrl = ref('')
 const exportDefaultDir = ref('')
 const currentLocale = ref(getLocale())
-const inspectingYuanbao = ref(false)
-const deepProbingYuanbao = ref(false)
-const lastDumpPath = ref('')
-
-async function openYuanbaoDevTools() {
-  try {
-    const r = await window.api.debug.openVendorDevTools('yuanbao')
-    if (r.success) ElMessage.success('Yuanbao DevTools opened')
-    else ElMessage.warning(r.error?.message || 'Failed')
-  } catch (err: any) { ElMessage.error('Error: ' + err.message) }
-}
-
-async function openDevTools() {
-  try {
-    const result = await window.api.debug.openDevTools()
-    if (result.success) {
-      ElMessage.success('DevTools opened — check the new window')
-    } else {
-      ElMessage.warning(result.error?.message || 'Failed to open DevTools')
-    }
-  } catch (err: any) {
-    ElMessage.error('Error: ' + err.message)
-  }
-}
-
-async function inspectYuanbao() {
-  inspectingYuanbao.value = true
-  try {
-    const result = await window.api.debug.inspectVendorDom('yuanbao')
-    if (result.success) {
-      lastDumpPath.value = result.data.savedTo
-      ElMessage.success(`DOM dumped! File: ${result.data.savedTo}`)
-      // Also log to console for easy inspection
-      console.log('=== Yuanbao DOM Dump ===')
-      console.log('Summary:', result.data.summary)
-      console.log('Full data:', result.data.domInfo)
-      console.log('Saved to:', result.data.savedTo)
-      console.log('=== End DOM Dump ===')
-    } else {
-      ElMessage.warning(result.error?.message || 'Failed to inspect DOM')
-    }
-  } catch (err: any) {
-    ElMessage.error('Error: ' + err.message)
-  } finally {
-    inspectingYuanbao.value = false
-  }
-}
-
-async function deepProbeYuanbao() {
-  deepProbingYuanbao.value = true
-  try {
-    const r = await window.api.debug.deepProbeVendor('yuanbao')
-    if (r.success) {
-      lastDumpPath.value = r.data.savedTo
-      ElMessage.success(`Deep probe: ${r.data.savedTo}`)
-      console.log('=== Yuanbao Deep Probe ===')
-      console.log(JSON.stringify(r.data.probeResult, null, 2))
-    } else { ElMessage.warning(r.error?.message || 'Failed') }
-  } catch (err: any) { ElMessage.error('Error: ' + err.message) }
-  finally { deepProbingYuanbao.value = false }
-}
-
 function changeLanguage(locale: string) {
   setLocale(locale)
   currentLocale.value = locale

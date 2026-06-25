@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "豆荚 — 豆包对话管理桌面应用",
   "main": "./out/main/index.js",
-  "author": "vagou",
+  "author": "kylinlab.tech",
   "license": "MIT",
   "scripts": {
     "dev": "ELECTRON_RUN_AS_NODE= electron-vite dev",

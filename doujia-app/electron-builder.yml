@@ -46,5 +46,5 @@ extraResources:
     to: resources/
 publish:
   provider: github
-  owner: vagouzhou
+  owner: kylinlab.tech
   repo: DouJia
