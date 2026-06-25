@@ -74,14 +74,24 @@ PLATFORM=$(node -e "console.log(process.platform)")
 FILES_TO_UPLOAD=()
 
 if [ "$PLATFORM" = "darwin" ]; then
+  # macOS can cross-build both macOS and Windows
   echo "  → Building macOS (x64 + arm64)..."
   npx electron-builder --mac --config --publish=never ${VERSION:+-c.extraMetadata.version=$VERSION}
 
-  # Collect DMG files
   for dmg in dist/doujia-*-x64.dmg dist/doujia-*-arm64.dmg; do
     if [ -f "$dmg" ]; then
       FILES_TO_UPLOAD+=("$dmg")
       echo "  ✓ $(basename "$dmg")"
+    fi
+  done
+
+  echo "  → Building Windows (x64, cross-compile)..."
+  npx electron-builder --win --config --publish=never ${VERSION:+-c.extraMetadata.version=$VERSION}
+
+  for exe in dist/*-setup.exe; do
+    if [ -f "$exe" ]; then
+      FILES_TO_UPLOAD+=("$exe")
+      echo "  ✓ $(basename "$exe")"
     fi
   done
 elif [ "$PLATFORM" = "win32" ]; then
