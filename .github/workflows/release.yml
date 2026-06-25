@@ -48,11 +48,13 @@ jobs:
       #       /td sha256 /fd sha256 `
       #       "dist\*.exe"
 
-      - name: Upload Windows artifact
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-build
-          path: doujia-app/dist/*.exe
+          path: |
+            doujia-app/dist/*.exe
+            doujia-app/dist/*.blockmap
 
   # ─── macOS ──────────────────────────────────────────
   build-mac:
@@ -102,11 +104,14 @@ jobs:
       #     app-specific-password: ${{ secrets.APPLE_APP_PASS }}
       #     team-id: ${{ secrets.APPLE_TEAM_ID }}
 
-      - name: Upload macOS artifact
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
           name: mac-build
-          path: doujia-app/dist/*.dmg
+          path: |
+            doujia-app/dist/*.dmg
+            doujia-app/dist/*.zip
+            doujia-app/dist/*.blockmap
 
   # ─── Cross-Repo Release ─────────────────────────────
   publish-release:
@@ -130,7 +135,8 @@ jobs:
             *.exe
             *.dmg
             *.zip
-          generate_release_notes: true
+            *.blockmap
+          generate_release_notes: false
           draft: false
           prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
         env:
