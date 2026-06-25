@@ -1,0 +1,149 @@
+name: Electron Build & Cross-Repo Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: doujia-app
+
+jobs:
+  # ─── Windows ────────────────────────────────────────
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: doujia-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Rebuild native modules
+        run: npx electron-rebuild
+
+      - name: Build Electron app
+        run: npm run build
+
+      - name: Package Windows installer
+        run: npx electron-builder --win --config
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # --- Code signing (requires Secrets: WIN_CERT_B64, WIN_CERT_PASS) ---
+      # Uncomment and configure when you have a code signing certificate:
+      #
+      # - name: Code sign Windows installer
+      #   shell: powershell
+      #   run: |
+      #     $certData = [Convert]::FromBase64String('${{ secrets.WIN_CERT_B64 }}')
+      #     $tempFile = "$env:TEMP\sign-cert.pfx"
+      #     [System.IO.File]::WriteAllBytes($tempFile, $certData)
+      #     $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe"
+      #     & $signtool sign `
+      #       /f $tempFile `
+      #       /p "${{ secrets.WIN_CERT_PASS }}" `
+      #       /tr "http://timestamp.digicert.com" `
+      #       /td sha256 /fd sha256 `
+      #       "dist\*.exe"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: doujia-app/dist/*.exe
+
+  # ─── macOS ──────────────────────────────────────────
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: doujia-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Rebuild native modules
+        run: npx electron-rebuild
+
+      - name: Build Electron app
+        run: npm run build
+
+      # --- Signing & Notarization (requires Secrets: MAC_CERT_B64, MAC_CERT_PASS,
+      #     APPLE_APPLE_ID, APPLE_APP_PASS, APPLE_TEAM_ID) ---
+      # Uncomment and configure when you have Apple Developer credentials:
+      #
+      # - name: Import Apple Developer ID certificate
+      #   run: |
+      #     echo "${{ secrets.MAC_CERT_B64 }}" | base64 --decode > devid.p12
+      #     security create-keychain -p buildpass ci-build.keychain
+      #     security default-keychain -s ci-build.keychain
+      #     security import devid.p12 -k ci-build.keychain -P "${{ secrets.MAC_CERT_PASS }}" -A
+      #     security set-key-partition-list -S apple-tool:,apple: -s -k buildpass ci-build.keychain
+      #     security unlock-keychain -p buildpass ci-build.keychain
+      #   env:
+      #     CSC_LINK: ./devid.p12
+      #     CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASS }}
+
+      - name: Package macOS DMG
+        run: npx electron-builder --mac --config
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # - name: Notarize macOS DMG
+      #   uses: devbots/xcode-notarize@v1
+      #   with:
+      #     product-path: doujia-app/dist/*.dmg
+      #     apple-id: ${{ secrets.APPLE_APPLE_ID }}
+      #     app-specific-password: ${{ secrets.APPLE_APP_PASS }}
+      #     team-id: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-build
+          path: doujia-app/dist/*.dmg
+
+  # ─── Cross-Repo Release ─────────────────────────────
+  publish-release:
+    needs: [build-win, build-mac]
+    if: always() && (needs.build-win.result == 'success' || needs.build-mac.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Display artifacts
+        run: ls -la
+
+      - name: Create Release on DouJia-App
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: KylinLabAI/DouJia-App
+          files: |
+            *.exe
+            *.dmg
+            *.zip
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}

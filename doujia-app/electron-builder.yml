@@ -46,5 +46,5 @@ extraResources:
     to: resources/
 publish:
   provider: github
-  owner: kylinlab.tech
-  repo: DouJia
+  owner: KylinLabAI
+  repo: DouJia-App
