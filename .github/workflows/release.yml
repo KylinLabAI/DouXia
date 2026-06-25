@@ -21,23 +21,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: doujia-app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Rebuild native modules
-        run: npx electron-rebuild
-
-      - name: Build Electron app
-        run: npm run build
-
-      - name: Package Windows installer
-        run: npx electron-builder --win --config
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build & Package Windows installer
+        # --publish=never: packaging only; cross-repo publish is handled by publish-release job
+        run: npm run build && npx electron-builder --win --config --publish=never
 
       # --- Code signing (requires Secrets: WIN_CERT_B64, WIN_CERT_PASS) ---
       # Uncomment and configure when you have a code signing certificate:
@@ -72,18 +65,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: doujia-app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Rebuild native modules
-        run: npx electron-rebuild
-
-      - name: Build Electron app
-        run: npm run build
+      - name: Build & Package macOS DMG
+        # --publish=never: packaging only; cross-repo publish is handled by publish-release job
+        run: npm run build && npx electron-builder --mac --config --publish=never
 
       # --- Signing & Notarization (requires Secrets: MAC_CERT_B64, MAC_CERT_PASS,
       #     APPLE_APPLE_ID, APPLE_APP_PASS, APPLE_TEAM_ID) ---
@@ -100,11 +91,6 @@ jobs:
       #   env:
       #     CSC_LINK: ./devid.p12
       #     CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASS }}
-
-      - name: Package macOS DMG
-        run: npx electron-builder --mac --config
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # - name: Notarize macOS DMG
       #   uses: devbots/xcode-notarize@v1
