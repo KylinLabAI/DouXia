@@ -122,6 +122,7 @@ Before making changes, review the relevant doc:
 - Use IPC (contextBridge + ipcMain/ipcRenderer) for main–renderer communication.
 - Do not edit `doujia-app/dist/` or `doujia-app/out/` — they are generated.
 - Keep UI text in Chinese.
+- **Never `git commit` or `git push` without explicit user confirmation.** Stage changes (`git add`) freely, but always ask before committing or pushing.
 
 ## Quality Bar
 
