@@ -97,9 +97,7 @@ Turn fragmented Q&A sessions into structured knowledge:
 | Doubao (豆包) | DOM scraping + scroll loading | ✅ Permanent delete | ✅ Available |
 | Yuanbao (元宝) | DOM scraping + React Fiber fallback | ✅ Permanent delete | ✅ Available |
 | DeepSeek | API injection with Bearer token | ✅ Permanent delete | ✅ Available |
-| ChatGPT | CDP network-layer interception | ⚠️ Archive only | ✅ Available |
-
-> ChatGPT conversations are archived rather than permanently deleted due to API limitations.
+| ChatGPT | CDP network-layer interception | ✅ Permanent delete | ✅ Available |
 
 ---
 

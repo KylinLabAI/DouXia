@@ -97,9 +97,7 @@ demo_link: "#"
 | 豆包 | DOM 抓取 + 滚动加载 | ✅ 永久删除 | ✅ 已支持 |
 | 元宝 | DOM 抓取 + React Fiber 回退 | ✅ 永久删除 | ✅ 已支持 |
 | DeepSeek | API 注入 + Bearer Token | ✅ 永久删除 | ✅ 已支持 |
-| ChatGPT | CDP 网络层拦截 | ⚠️ 仅归档 | ✅ 已支持 |
-
-> ChatGPT 受限于 API，删除操作仅支持归档，不支持永久删除。
+| ChatGPT | CDP 网络层拦截 | ✅ 永久删除 | ✅ 已支持 |
 
 ---
 
@@ -146,7 +144,7 @@ demo_link: "#"
 - 一键采集和自动采集对话
 - FTS5 全文搜索和标签筛选
 - 批量管理（删除、归档、打标签、导出）
-- 平台端同步删除（豆包、元宝、DeepSeek）
+- 平台端同步删除（豆包、元宝、DeepSeek、ChatGPT）
 - Markdown、HTML、PDF 导出
 - AI 自动打标、摘要生成、知识卡片提炼
 - 主题聚类和知识图谱可视化

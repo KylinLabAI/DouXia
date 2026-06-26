@@ -4,7 +4,7 @@ import type { VendorEngine, DeleteRequest, DeleteResult } from './types'
  * ChatGPT engine.
  *
  * Platform: chatgpt.com
- * Delete strategy: PATCH /backend-api/conversation/{id} with {is_archived: true}
+ * Delete strategy: PATCH /backend-api/conversation/{id} with {is_visible: false}
  * Authentication: Bearer token extracted from __Secure-next-auth.session-token cookie
  */
 export class GptEngine implements VendorEngine {
@@ -39,7 +39,7 @@ export class GptEngine implements VendorEngine {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${sessionToken}`
       },
-      body: JSON.stringify({ is_archived: true })
+      body: JSON.stringify({ is_visible: false })
     }
   }
 
