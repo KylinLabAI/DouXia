@@ -1,7 +1,6 @@
 export default {
   app: {
     name: 'DouXia',
-    version: '0.1.0',
     framework: 'Electron + Vue 3'
   },
   nav: {

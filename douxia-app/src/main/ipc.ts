@@ -74,6 +74,10 @@ export function registerIpcHandlers(): void {
     console.warn('[startup] fixBadTitles failed:', err)
   }
 
+  // ─── App ───────────────────────────────────────────
+
+  ipcMain.handle('app:getVersion', () => app.getVersion())
+
   // ─── Conversations ────────────────────────────────
 
   ipcMain.handle('conversations:list', async (_e, params) => {

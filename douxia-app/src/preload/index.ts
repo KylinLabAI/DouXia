@@ -131,6 +131,11 @@ contextBridge.exposeInMainWorld('api', {
     cluster: () => ipcRenderer.invoke('ai:cluster')
   },
 
+  // App info
+  app: {
+    getVersion: () => ipcRenderer.invoke('app:getVersion')
+  },
+
   // Feedback
   feedback: {
     open: () => ipcRenderer.invoke('feedback:open')
