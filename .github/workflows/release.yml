@@ -12,7 +12,7 @@ jobs:
     runs-on: windows-latest
     defaults:
       run:
-        working-directory: doujia-app
+        working-directory: douxia-app
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
-          cache-dependency-path: doujia-app/package-lock.json
+          cache-dependency-path: douxia-app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -52,14 +52,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-build
-          path: doujia-app/dist/*.exe
+          path: douxia-app/dist/*.exe
 
   # ─── macOS ──────────────────────────────────────────
   build-mac:
     runs-on: macos-latest
     defaults:
       run:
-        working-directory: doujia-app
+        working-directory: douxia-app
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
-          cache-dependency-path: doujia-app/package-lock.json
+          cache-dependency-path: douxia-app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -105,7 +105,7 @@ jobs:
       # - name: Notarize macOS DMG
       #   uses: devbots/xcode-notarize@v1
       #   with:
-      #     product-path: doujia-app/dist/*.dmg
+      #     product-path: douxia-app/dist/*.dmg
       #     apple-id: ${{ secrets.APPLE_APPLE_ID }}
       #     app-specific-password: ${{ secrets.APPLE_APP_PASS }}
       #     team-id: ${{ secrets.APPLE_TEAM_ID }}
@@ -114,7 +114,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mac-build
-          path: doujia-app/dist/*.dmg
+          path: douxia-app/dist/*.dmg
 
   # ─── Cross-Repo Release ─────────────────────────────
   publish-release:

@@ -65,7 +65,7 @@
 ## 4. 目录结构
 
 ```
-doujia-app/
+douxia-app/
 ├── src/
 │   ├── main/                      # Electron 主进程
 │   │   ├── index.ts               # 窗口创建、BrowserView 管理、生命周期
@@ -486,7 +486,7 @@ setInterval(() => runCleanup(), 60 * 60 * 1000)
 ### 10.1 开发
 
 ```bash
-cd doujia-app
+cd douxia-app
 npm install
 npm run dev          # 开发模式（热重载）
 ```

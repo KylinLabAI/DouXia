@@ -68,7 +68,7 @@ DouXia is an Electron desktop app for managing Doubao (豆包) conversations. It
 ## Project Structure
 
 - `doc/` — Project documentation (requirements, solution, UI design, tech design, plan, user manual)
-- `doujia-app/` — Electron application source code
+- `douxia-app/` — Electron application source code
   - `src/main/` — Electron main process (Node.js)
   - `src/preload/` — Preload scripts (context bridge)
   - `src/renderer/` — Vue 3 renderer process (UI)
@@ -93,7 +93,7 @@ DouXia is an Electron desktop app for managing Doubao (豆包) conversations. It
 ## Build & Run
 
 ```bash
-cd doujia-app
+cd douxia-app
 npm install
 npm run dev      # development
 npm run build    # production build
@@ -120,7 +120,7 @@ Before making changes, review the relevant doc:
 - Always run tests after changes.
 - Database operations go in `src/main/` — never access better-sqlite3 from the renderer.
 - Use IPC (contextBridge + ipcMain/ipcRenderer) for main–renderer communication.
-- Do not edit `doujia-app/dist/` or `doujia-app/out/` — they are generated.
+- Do not edit `douxia-app/dist/` or `douxia-app/out/` — they are generated.
 - Keep UI text in Chinese.
 - **Never `git commit` or `git push` without explicit user confirmation.** Stage changes (`git add`) freely, but always ask before committing or pushing.
 
@@ -163,7 +163,7 @@ echo $ELECTRON_RUN_AS_NODE   # should be empty
 
 | Task | Command |
 |------|---------|
-| Install | `cd doujia-app && npm install` |
+| Install | `cd douxia-app && npm install` |
 | Dev | `npm run dev` |
 | Build | `npm run build` |
 | Test all | `npm run test` |

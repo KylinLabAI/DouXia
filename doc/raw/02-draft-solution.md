@@ -133,7 +133,7 @@ window.fetch = async (...args) => {
 demos/DouXia/
 ├── doc/                         # 文档
 │   └── raw/                     # 原始草稿
-├── doujia-app/                  # 应用代码
+├── douxia-app/                  # 应用代码
 │   ├── package.json
 │   ├── electron.vite.config.ts
 │   ├── electron-builder.yml

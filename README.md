@@ -39,7 +39,7 @@ DouXia documents/
 │   ├── 15-ta_solution.md   # TA 方案
 │   ├── 20-plan.md          # 开发计划
 │   └── 30-user_manual.md   # 用户手册
-└── doujia-app/             # Electron 应用
+└── douxia-app/             # Electron 应用
     ├── src/
     │   ├── main/           # Electron 主进程
     │   ├── preload/        # 预加载脚本
@@ -52,7 +52,7 @@ DouXia documents/
 ## 快速开始
 
 ```bash
-cd doujia-app
+cd douxia-app
 
 # 安装依赖
 npm install
