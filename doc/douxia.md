@@ -13,7 +13,7 @@ demo_link: "#"
 
 <div align="center">
 
-# 🫛 DouXia — Own Your AI Conversations
+# DouXia — Own Your AI Conversations
 
 **The desktop app that turns your scattered AI chats into organized, searchable, exportable knowledge.**
 
