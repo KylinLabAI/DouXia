@@ -4,8 +4,8 @@ title: "豆匣 — 让你真正拥有 AI 对话"
 date: 2026-06-09
 category: development
 lang: zh
-slug: doujia
-permalink: /zh/demos/doujia.html
+slug: douxia
+permalink: /zh/demos/douxia.html
 tags: ["Electron", "Vue", "AI", "桌面应用"]
 description: "一款桌面应用，把你和 AI 的每一次对话变成可搜索、可整理、可导出的知识资产。支持豆包、元宝、DeepSeek、ChatGPT。数据完全本地化，隐私无忧。"
 demo_link: "#"
@@ -17,7 +17,7 @@ demo_link: "#"
 
 **把你和 AI 的每一次对话，变成可搜索、可整理、可导出的知识资产。**
 
-[Windows 下载](#下载) · [macOS 下载](#下载) · [English](doujia.md)
+[Windows 下载](#下载) · [macOS 下载](#下载) · [English](douxia.md)
 
 </div>
 

@@ -4,8 +4,8 @@ title: "DouXia — Own Your AI Conversations"
 date: 2026-06-09
 category: development
 lang: en
-slug: doujia
-permalink: /en/demos/doujia.html
+slug: douxia
+permalink: /en/demos/douxia.html
 tags: ["Electron", "Vue", "AI", "Desktop App"]
 description: "Turn your AI chat history into searchable, organized, exportable knowledge. Auto-capture conversations from Doubao, Yuanbao, DeepSeek & ChatGPT. Local-first, privacy-respecting."
 demo_link: "#"
@@ -17,7 +17,7 @@ demo_link: "#"
 
 **The desktop app that turns your scattered AI chats into organized, searchable, exportable knowledge.**
 
-[Download for Windows](#download) · [Download for macOS](#download) · [中文介绍](doujia.zh.md)
+[Download for Windows](#download) · [Download for macOS](#download) · [中文介绍](douxia.zh.md)
 
 </div>
 
