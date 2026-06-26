@@ -135,6 +135,7 @@ jobs:
         with:
           repository: KylinLabAI/DouXia-App
           token: ${{ secrets.RELEASE_PAT }}
+          tag_name: ${{ github.ref_name }}
           files: |
             *.exe
             *.dmg
