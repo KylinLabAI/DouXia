@@ -46,7 +46,7 @@ function renderConversationHtml(id: string): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(conv.title)} - 豆荚分享</title>
+  <title>${escapeHtml(conv.title)} - 豆匣分享</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; background: #f5f7fa; color: #333; }
@@ -64,7 +64,7 @@ function renderConversationHtml(id: string): string {
   <h1>${escapeHtml(conv.title)}</h1>
   <div class="meta">${conv.created_at} · ${conv.messages.length} 条消息</div>
   ${messages}
-  <div class="footer">由 豆荚(DouJia) 分享</div>
+  <div class="footer">由 豆匣(DouXia) 分享</div>
 </body>
 </html>`
 }
@@ -84,7 +84,7 @@ function renderIndexHtml(): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>豆荚 - 对话分享</title>
+  <title>豆匣 - 对话分享</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; }
@@ -97,7 +97,7 @@ function renderIndexHtml(): string {
   </style>
 </head>
 <body>
-  <h1>豆荚 对话分享</h1>
+  <h1>豆匣 对话分享</h1>
   <ul>${items}</ul>
 </body>
 </html>`

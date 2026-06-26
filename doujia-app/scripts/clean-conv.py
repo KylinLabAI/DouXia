@@ -1,7 +1,7 @@
 import sqlite3
 import os
 
-db_path = os.path.join(os.environ['APPDATA'], 'doujia', 'doujia.db')
+db_path = os.path.join(os.environ['APPDATA'], 'douxia', 'douxia.db')
 db = sqlite3.connect(db_path)
 
 # Delete the 0-message conversation so it can be re-imported

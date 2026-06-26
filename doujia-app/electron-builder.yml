@@ -1,5 +1,5 @@
-appId: com.doujia.app
-productName: DouJia
+appId: com.douxia.app
+productName: DouXia
 directories:
   buildResources: build
 files:
@@ -14,7 +14,7 @@ asar: true
 asarUnpack:
   - 'node_modules/better-sqlite3/**'
 win:
-  executableName: doujia
+  executableName: douxia
   icon: resources/icon.ico
   target:
     - target: nsis
@@ -22,8 +22,8 @@ win:
         - x64
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
-  shortcutName: DouJia
-  uninstallDisplayName: DouJia ${version}
+  shortcutName: DouXia
+  uninstallDisplayName: DouXia ${version}
   createDesktopShortcut: always
   oneClick: false
   allowToChangeInstallationDirectory: true

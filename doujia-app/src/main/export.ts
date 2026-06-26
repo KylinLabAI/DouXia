@@ -157,7 +157,7 @@ export function generateSnippet(conversationId: string): string {
 
   return `> **${conv.title}** (${conv.created_at})
 > ${summary}
-> 来源: 豆荚本地对话 #${conv.id.slice(0, 8)}`
+> 来源: 豆匣本地对话 #${conv.id.slice(0, 8)}`
 }
 
 export async function exportCardMarkdown(cardId: number, defaultDir?: string): Promise<string | null> {

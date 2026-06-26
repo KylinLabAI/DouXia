@@ -976,7 +976,7 @@ export function registerIpcHandlers(): void {
       `)
 
       // Save to file for analysis
-      const outFile = join(app.getPath('temp'), `doujia-dom-${vendorName}-${Date.now()}.json`)
+      const outFile = join(app.getPath('temp'), `douxia-dom-${vendorName}-${Date.now()}.json`)
       writeFileSync(outFile, JSON.stringify(domInfo, null, 2), 'utf-8')
       console.log(`[debug:dom] Saved DOM dump to ${outFile}`)
 
@@ -1143,7 +1143,7 @@ export function registerIpcHandlers(): void {
       `)
 
       // Save to file
-      const outFile = join(app.getPath('temp'), `doujia-deep-probe-${vendorName}-${Date.now()}.json`)
+      const outFile = join(app.getPath('temp'), `douxia-deep-probe-${vendorName}-${Date.now()}.json`)
       writeFileSync(outFile, JSON.stringify(probeResult, null, 2), 'utf-8')
       console.log(`[debug:deep-probe] Saved to ${outFile}`)
 
@@ -1451,7 +1451,7 @@ export function registerIpcHandlers(): void {
       console.log(`[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
 
       // Initialize accumulation store on the page
-      await doubaoView.webContents.executeJavaScript(`window.__doujia_collected = {};`)
+      await doubaoView.webContents.executeJavaScript(`window.__douxia_collected = {};`)
 
       // Find scrollable sidebar container
       const containerInfo = await doubaoView.webContents.executeJavaScript(`
@@ -1469,7 +1469,7 @@ export function registerIpcHandlers(): void {
                   p.clientHeight > 100) {
                 var chatLinks = p.querySelectorAll('a[href*="/chat/"]');
                 if (chatLinks.length >= 2) {
-                  p.setAttribute('data-doujia-sidebar', 'true');
+                  p.setAttribute('data-douxia-sidebar', 'true');
                   return { found: true, strategy: 'parent-walk', scrollHeight: p.scrollHeight, clientHeight: p.clientHeight, chatLinks: chatLinks.length, overflowY: oy, tag: p.tagName, className: (p.className || '').substring(0, 80) };
                 }
               }
@@ -1489,7 +1489,7 @@ export function registerIpcHandlers(): void {
             ) {
               var chatLinks = el.querySelectorAll('a[href*="/chat/"]');
               if (chatLinks.length >= 2) {
-                el.setAttribute('data-doujia-sidebar', 'true');
+                el.setAttribute('data-douxia-sidebar', 'true');
                 return { found: true, strategy: 'brute-force', scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, chatLinks: chatLinks.length };
               }
             }
@@ -1509,15 +1509,15 @@ export function registerIpcHandlers(): void {
             var match = href.match(/\\/chat\\/(\\d+)/);
             if (match) {
               var id = match[1];
-              if (!window.__doujia_collected[id]) {
+              if (!window.__douxia_collected[id]) {
                 var title = (link.textContent || '').trim();
                 if (title && title.length < 200) {
-                  window.__doujia_collected[id] = { title: title };
+                  window.__douxia_collected[id] = { title: title };
                 }
               }
             }
           });
-          var container = document.querySelector('[data-doujia-sidebar="true"]');
+          var container = document.querySelector('[data-douxia-sidebar="true"]');
           if (container) {
             // Use WheelEvent to trigger virtual scroll loading
             container.dispatchEvent(new WheelEvent('wheel', {
@@ -1528,7 +1528,7 @@ export function registerIpcHandlers(): void {
             // Dispatch scroll event (React virtualizers often listen on this)
             container.dispatchEvent(new Event('scroll', { bubbles: true }));
           }
-          return Object.keys(window.__doujia_collected).length;
+          return Object.keys(window.__douxia_collected).length;
         })()
       `
 
@@ -1536,7 +1536,7 @@ export function registerIpcHandlers(): void {
       if (containerInfo.found) {
         await doubaoView.webContents.executeJavaScript(`
           void (() => {
-            var c = document.querySelector('[data-doujia-sidebar="true"]');
+            var c = document.querySelector('[data-douxia-sidebar="true"]');
             if (c) {
               c.scrollTop = 0;
               c.dispatchEvent(new WheelEvent('wheel', { deltaY: -9999, deltaMode: 0, bubbles: true }));
@@ -1634,7 +1634,7 @@ export function registerIpcHandlers(): void {
             if (noChangeRounds === 1) {
               const scrollInfo = await doubaoView.webContents.executeJavaScript(`
                 (() => {
-                  var c = document.querySelector('[data-doujia-sidebar="true"]');
+                  var c = document.querySelector('[data-douxia-sidebar="true"]');
                   if (!c) return 'no container';
                   return 'scrollTop=' + c.scrollTop + ' scrollHeight=' + c.scrollHeight + ' clientHeight=' + c.clientHeight + ' links=' + document.querySelectorAll('a[href*="/chat/"]').length;
                 })()
@@ -1644,7 +1644,7 @@ export function registerIpcHandlers(): void {
               // Try rapid wheel events to aggressively trigger virtual scroll
               await doubaoView.webContents.executeJavaScript(`
                 void (() => {
-                  var c = document.querySelector('[data-doujia-sidebar="true"]');
+                  var c = document.querySelector('[data-douxia-sidebar="true"]');
                   if (!c) return;
                   for (var i = 0; i < 5; i++) {
                     c.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, deltaMode: 0, bubbles: true, cancelable: true }));
@@ -1668,7 +1668,7 @@ export function registerIpcHandlers(): void {
               const countBefore = totalCollected
               await doubaoView.webContents.executeJavaScript(`
                 (() => {
-                  var container = document.querySelector('[data-doujia-sidebar="true"]') || document.body;
+                  var container = document.querySelector('[data-douxia-sidebar="true"]') || document.body;
                   // Only click actual "load more" buttons, NOT aria-expanded items
                   var btns = container.querySelectorAll('button, [role="button"]');
                   for (var btn of btns) {
@@ -1688,7 +1688,7 @@ export function registerIpcHandlers(): void {
               // Scroll to bottom with wheel event to trigger lazy load
               await doubaoView.webContents.executeJavaScript(`
                 void (() => {
-                  var c = document.querySelector('[data-doujia-sidebar="true"]');
+                  var c = document.querySelector('[data-douxia-sidebar="true"]');
                   if (c) {
                     c.scrollTop = c.scrollHeight;
                     c.dispatchEvent(new WheelEvent('wheel', { deltaY: 9999, deltaMode: 0, bubbles: true }));
@@ -1733,12 +1733,12 @@ export function registerIpcHandlers(): void {
       // Get final accumulated results
       const domItems: { id: string; title: string }[] = await doubaoView.webContents.executeJavaScript(`
         (() => {
-          var result = Object.entries(window.__doujia_collected).map(function(e) {
+          var result = Object.entries(window.__douxia_collected).map(function(e) {
             var val = e[1];
             if (typeof val === 'string') return { id: e[0], title: val };
             return { id: e[0], title: val.title || '' };
           });
-          delete window.__doujia_collected;
+          delete window.__douxia_collected;
           return result;
         })()
       `)
@@ -3307,12 +3307,12 @@ export function registerIpcHandlers(): void {
       const window = BrowserWindow.getFocusedWindow()
       const result = await dialog.showSaveDialog(window!, {
         title: '备份数据库',
-        defaultPath: `doujia-backup-${new Date().toISOString().slice(0, 10)}.db`,
+        defaultPath: `douxia-backup-${new Date().toISOString().slice(0, 10)}.db`,
         filters: [{ name: 'SQLite Database', extensions: ['db'] }]
       })
       if (result.canceled || !result.filePath) return ok({ filePath: null })
 
-      const srcPath = join(app.getPath('userData'), 'doujia.db')
+      const srcPath = join(app.getPath('userData'), 'douxia.db')
       copyFileSync(srcPath, result.filePath)
       return ok({ filePath: result.filePath })
     } catch (err: any) {
@@ -3335,7 +3335,7 @@ export function registerIpcHandlers(): void {
         }
         srcPath = result.filePaths[0]
       }
-      const destPath = join(app.getPath('userData'), 'doujia.db')
+      const destPath = join(app.getPath('userData'), 'douxia.db')
       copyFileSync(srcPath, destPath)
       return ok({ restored: true, path: srcPath })
     } catch (err: any) {
@@ -3354,7 +3354,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('db:get-path', async () => {
     try {
       const customPath = getSetting('db_path')
-      const defaultPath = join(app.getPath('userData'), 'doujia.db')
+      const defaultPath = join(app.getPath('userData'), 'douxia.db')
       return ok({ path: customPath || defaultPath, isCustom: !!customPath })
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
@@ -3372,9 +3372,9 @@ export function registerIpcHandlers(): void {
         return ok({ changed: false })
       }
       const newDir = result.filePaths[0]
-      const newPath = join(newDir, 'doujia.db')
+      const newPath = join(newDir, 'douxia.db')
       // Copy current db to new location
-      const currentPath = getSetting('db_path') || join(app.getPath('userData'), 'doujia.db')
+      const currentPath = getSetting('db_path') || join(app.getPath('userData'), 'douxia.db')
       if (existsSync(currentPath) && currentPath !== newPath) {
         copyFileSync(currentPath, newPath)
       }

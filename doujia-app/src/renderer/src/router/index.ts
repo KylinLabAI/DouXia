@@ -64,6 +64,11 @@ const router = createRouter({
       component: () => import('@/views/Settings.vue')
     },
     {
+      path: '/about',
+      name: 'about',
+      component: () => import('@/views/About.vue')
+    },
+    {
       path: '/error',
       name: 'error',
       component: () => import('@/views/ErrorPage.vue')

@@ -4,12 +4,12 @@ app.on('ready', () => {
   const path = require('path')
   const os = require('os')
   const Database = require('better-sqlite3')
-  const dbPath = path.join(os.homedir(), 'AppData', 'Roaming', 'doujia', 'doujia.db')
+  const dbPath = path.join(os.homedir(), 'AppData', 'Roaming', 'douxia', 'douxia.db')
   console.log('DB path:', dbPath)
   const fs = require('fs')
   if (!fs.existsSync(dbPath)) {
     console.log('DB file NOT FOUND! Trying Electron default path...')
-    const altPath = path.join(app.getPath('userData'), 'doujia.db')
+    const altPath = path.join(app.getPath('userData'), 'douxia.db')
     console.log('Alt path:', altPath)
   }
   const db = new Database(dbPath, { readonly: true })

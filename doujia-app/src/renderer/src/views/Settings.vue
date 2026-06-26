@@ -131,15 +131,6 @@
       </el-form>
     </el-card>
 
-    <el-card shadow="never" class="settings-section">
-      <template #header>{{ $t('settings.about') }}</template>
-      <el-descriptions :column="1" border size="small">
-        <el-descriptions-item :label="$t('settings.appName')">{{ $t('app.name') }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('settings.version')">0.1.0</el-descriptions-item>
-        <el-descriptions-item :label="$t('settings.framework')">Electron + Vue 3</el-descriptions-item>
-      </el-descriptions>
-    </el-card>
-
   </div>
 </template>
 

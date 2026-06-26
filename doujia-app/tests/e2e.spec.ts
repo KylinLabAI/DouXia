@@ -1,5 +1,5 @@
 /**
- * E2E Tests for 豆荚 (DouJia)
+ * E2E Tests for 豆匣 (DouXia)
  *
  * 12 Key Scenarios:
  * 1. App launches and shows main window
@@ -49,10 +49,10 @@ test.afterAll(async () => {
   }
 })
 
-test.describe('DouJia E2E Tests', () => {
+test.describe('DouXia E2E Tests', () => {
   test('1. App launches and shows main window', async () => {
     const title = await page.title()
-    expect(title).toContain('豆荚')
+    expect(title).toContain('豆匣')
 
     // Tab bar should be visible
     const tabBar = page.locator('.tab-bar')
@@ -60,7 +60,7 @@ test.describe('DouJia E2E Tests', () => {
 
     // App title should show
     const appTitle = page.locator('.app-title')
-    await expect(appTitle).toContainText('豆荚')
+    await expect(appTitle).toContainText('豆匣')
   })
 
   test('2. Sidebar navigation works', async () => {

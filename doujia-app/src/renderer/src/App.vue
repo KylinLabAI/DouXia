@@ -25,6 +25,13 @@
           <el-icon :size="16"><Setting /></el-icon>
           <span>{{ $t('nav.settings') }}</span>
         </div>
+        <div
+          :class="['tab', { active: route.path === '/about' }]"
+          @click="goTo('/about')"
+        >
+          <el-icon :size="16"><InfoFilled /></el-icon>
+          <span>{{ $t('nav.about') }}</span>
+        </div>
       </div>
       <div class="spacer" />
       <div class="feedback-btn" @click="openFeedback">
@@ -125,7 +132,7 @@ import { useI18n } from 'vue-i18n'
 import {
   FolderOpened, PriceTag, Notebook, MagicStick, Box, Delete,
   ChatDotRound, Management, Setting, Check, ArrowDown, ArrowRight,
-  Connection, Share, ChatLineSquare
+  Connection, Share, ChatLineSquare, InfoFilled
 } from '@element-plus/icons-vue'
 import { useTagStore } from '@/stores/tags'
 import appIcon from './assets/icon.png'

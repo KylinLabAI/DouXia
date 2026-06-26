@@ -1,12 +1,13 @@
 export default {
   app: {
-    name: '豆荚',
+    name: '豆匣',
     version: '0.1.0',
     framework: 'Electron + Vue 3'
   },
   nav: {
     knowledgeManagement: '知识管理',
     settings: '设置',
+    about: '关于',
     selectPlatform: '选择平台'
   },
   sidebar: {

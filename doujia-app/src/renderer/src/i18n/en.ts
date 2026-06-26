@@ -1,12 +1,13 @@
 export default {
   app: {
-    name: 'DouJia',
+    name: 'DouXia',
     version: '0.1.0',
     framework: 'Electron + Vue 3'
   },
   nav: {
     knowledgeManagement: 'Knowledge',
     settings: 'Settings',
+    about: 'About',
     selectPlatform: 'Select Platform'
   },
   sidebar: {

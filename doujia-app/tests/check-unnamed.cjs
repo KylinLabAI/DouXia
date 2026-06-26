@@ -1,6 +1,6 @@
 const path = require('path')
 const Database = require('better-sqlite3')
-const dbPath = path.join(process.env.APPDATA, 'Electron', 'doujia.db')
+const dbPath = path.join(process.env.APPDATA, 'Electron', 'douxia.db')
 const db = new Database(dbPath, { readonly: true })
 
 console.log('=== 未命名对话 entries ===')

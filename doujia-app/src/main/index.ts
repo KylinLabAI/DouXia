@@ -155,7 +155,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 600,
     show: false,
-    title: '豆荚',
+    title: '豆匣',
     icon: appIcon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -208,12 +208,12 @@ function createWindow(): void {
   }, 60 * 60 * 1000)
 }
 
-// Ensure userData is always %APPDATA%/doujia/ regardless of how we launch
+// Ensure userData is always %APPDATA%/douxia/ regardless of how we launch
 // (running `electron out/main/index.js` defaults to "Electron" app name)
-app.setPath('userData', join(app.getPath('appData'), 'doujia'))
+app.setPath('userData', join(app.getPath('appData'), 'douxia'))
 
 app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.doujia.app')
+  electronApp.setAppUserModelId('com.douxia.app')
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -223,6 +223,14 @@ app.whenReady().then(() => {
   registerIpcHandlers()
   Menu.setApplicationMenu(null)
   createWindow()
+
+  // Set macOS dock icon (in dev mode the app bundle doesn't have one)
+  if (process.platform === 'darwin' && app.dock) {
+    const dockIconPath = is.dev
+      ? join(__dirname, '../../resources/icon.png')
+      : join(process.resourcesPath, 'resources/icon.png')
+    app.dock.setIcon(nativeImage.createFromPath(dockIconPath))
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

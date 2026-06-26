@@ -1,4 +1,4 @@
-# 豆荚 (DouJia) — 详细技术设计
+# 豆匣 (DouXia) — 详细技术设计
 
 ## 1. 需求与架构追溯
 
@@ -170,7 +170,7 @@ END;
 
 ## 3. API 设计
 
-豆荚是 Electron 桌面应用，"API" 采用 IPC 通道（`ipcMain.handle` / `ipcRenderer.invoke`），而非 HTTP REST。以下按模块定义 IPC 通道接口。
+豆匣是 Electron 桌面应用，"API" 采用 IPC 通道（`ipcMain.handle` / `ipcRenderer.invoke`），而非 HTTP REST。以下按模块定义 IPC 通道接口。
 
 ### 3.1 IPC 规范总则
 

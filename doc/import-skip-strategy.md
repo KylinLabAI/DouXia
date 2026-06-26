@@ -2,7 +2,7 @@
 
 ## 背景
 
-DouJia 支持从多个 AI 聊天平台导入对话（Doubao、Yuanbao、DeepSeek、ChatGPT 等）。用户可能有几百个对话，全量导入耗时太长，需要增量导入：只导入新增或有变化的对话，跳过未改变的。
+DouXia 支持从多个 AI 聊天平台导入对话（Doubao、Yuanbao、DeepSeek、ChatGPT 等）。用户可能有几百个对话，全量导入耗时太长，需要增量导入：只导入新增或有变化的对话，跳过未改变的。
 
 ## 核心问题：update_time 不可靠
 

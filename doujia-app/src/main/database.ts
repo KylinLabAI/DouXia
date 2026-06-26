@@ -3,7 +3,7 @@ import { join } from 'path'
 import { v4 as uuidv4 } from 'uuid'
 
 // db instance stored in globalThis to prevent Rollup module-variable splitting
-function db(): Database.Database { return (globalThis as any).__doujia_db }
+function db(): Database.Database { return (globalThis as any).__douxia_db }
 
 // ─── Initialization ───────────────────────────────────
 
@@ -18,12 +18,12 @@ export function initDatabase(dbPath?: string): void {
   } else {
     // Dynamic import to avoid breaking tests that don't have Electron
     const { app } = require('electron')
-    resolvedPath = join(app.getPath('userData'), 'doujia.db')
+    resolvedPath = join(app.getPath('userData'), 'douxia.db')
   }
   const _db = new Database(resolvedPath)
   _db.pragma('journal_mode = WAL')
   _db.pragma('foreign_keys = ON')
-  ;(globalThis as any).__doujia_db = _db
+  ;(globalThis as any).__douxia_db = _db
   runMigrations()
 }
 
@@ -740,7 +740,7 @@ export function getDbStats(): { size: number; conversationCount: number; message
   try {
     const fs = require('fs')
     const { app } = require('electron')
-    const dbPath = join(app.getPath('userData'), 'doujia.db')
+    const dbPath = join(app.getPath('userData'), 'douxia.db')
     size = fs.statSync(dbPath).size
   } catch {
     // ignore — may fail in tests or custom db path

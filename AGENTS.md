@@ -2,11 +2,11 @@
 
 > Behavioral guidelines adapted from [Karpathy's CLAUDE.md template](https://github.com/multica-ai/andrej-karpathy-skills/blob/main/CLAUDE.md).
 
-Project-specific guidance for agents working in the DouJia (豆荚) project.
+Project-specific guidance for agents working in the DouXia (豆匣) project.
 
 ## Project Overview
 
-DouJia is an Electron desktop app for managing Doubao (豆包) conversations. It uses Electron + Vue 3 + Element Plus + better-sqlite3.
+DouXia is an Electron desktop app for managing Doubao (豆包) conversations. It uses Electron + Vue 3 + Element Plus + better-sqlite3.
 
 ## Behavioral Guidelines
 

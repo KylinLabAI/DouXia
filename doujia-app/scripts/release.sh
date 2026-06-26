@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ─── DouJia Local Release Script ──────────────────────
+# ─── DouXia Local Release Script ──────────────────────
 # Builds the app and publishes a Release to KylinLabAI/DouJia-App via gh CLI.
 #
 # Prerequisites:
@@ -43,7 +43,7 @@ TAG="v${VERSION}"
 RELEASE_REPO="KylinLabAI/DouJia-App"
 
 echo "========================================="
-echo " DouJia Release v${VERSION}"
+echo " DouXia Release v${VERSION}"
 echo " Repo: ${RELEASE_REPO}"
 echo "========================================="
 
@@ -90,7 +90,7 @@ if [ "$PLATFORM" = "darwin" ]; then
   echo "  → Building macOS (x64 + arm64)..."
   npx electron-builder --mac --config --publish=never ${VERSION:+-c.extraMetadata.version=$VERSION}
 
-  for dmg in dist/doujia-*-x64.dmg dist/doujia-*-arm64.dmg; do
+  for dmg in dist/douxia-*-x64.dmg dist/douxia-*-arm64.dmg; do
     if [ -f "$dmg" ]; then
       FILES_TO_UPLOAD+=("$dmg")
       echo "  ✓ $(basename "$dmg")"
@@ -149,8 +149,8 @@ fi
 echo "  Creating Release ${TAG}..."
 gh release create "$TAG" \
   --repo "$RELEASE_REPO" \
-  --title "DouJia v${VERSION}" \
-  --notes "DouJia v${VERSION}" \
+  --title "DouXia v${VERSION}" \
+  --notes "DouXia v${VERSION}" \
   --draft=false \
   --prerelease=false \
   "${FILES_TO_UPLOAD[@]}"

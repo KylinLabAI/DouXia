@@ -1,6 +1,6 @@
 ---
 layout: demo-article
-title: "DouJia — Own Your AI Conversations"
+title: "DouXia — Own Your AI Conversations"
 date: 2026-06-09
 category: development
 lang: en
@@ -14,7 +14,7 @@ status: prototype
 
 <div align="center">
 
-# 🫛 DouJia — Own Your AI Conversations
+# 🫛 DouXia — Own Your AI Conversations
 
 **The desktop app that turns your scattered AI chats into organized, searchable, exportable knowledge.**
 
@@ -40,7 +40,7 @@ The more you use AI, the worse this gets. Your best insights are scattered acros
 
 ## The Solution
 
-**DouJia** embeds your AI platforms directly inside a native desktop app. You chat as usual — DouJia quietly captures, stores, and organizes every conversation on your own computer. Search across all platforms at once, tag and categorize with AI assistance, export to Markdown or PDF, and clean up hundreds of chats in seconds.
+**DouXia** embeds your AI platforms directly inside a native desktop app. You chat as usual — DouXia quietly captures, stores, and organizes every conversation on your own computer. Search across all platforms at once, tag and categorize with AI assistance, export to Markdown or PDF, and clean up hundreds of chats in seconds.
 
 Your conversations. Your computer. Your rules.
 
@@ -63,7 +63,7 @@ Your conversations. Your computer. Your rules.
 
 ### 1. Embedded AI Chat + Auto-Capture
 
-Use Doubao, Yuanbao, or ChatGPT directly inside DouJia — the experience is identical to using them in your browser. Every conversation is automatically captured and stored locally. No manual copying, no extra steps.
+Use Doubao, Yuanbao, or ChatGPT directly inside DouXia — the experience is identical to using them in your browser. Every conversation is automatically captured and stored locally. No manual copying, no extra steps.
 
 <!-- ![Chat view with auto-capture](screenshots/chat-view.png) -->
 
@@ -121,8 +121,8 @@ Turn fragmented Q&A sessions into structured knowledge:
 
 | Platform | Download | Requirements |
 |----------|----------|--------------|
-| Windows  | [DouJia-setup.exe](#) | Windows 10+ (x64) |
-| macOS    | [DouJia.dmg](#)       | macOS 11+ (Intel & Apple Silicon) |
+| Windows  | [DouXia-setup.exe](#) | Windows 10+ (x64) |
+| macOS    | [DouXia.dmg](#)       | macOS 11+ (Intel & Apple Silicon) |
 
 > Download links will be available after the first release build.
 
@@ -131,7 +131,7 @@ Turn fragmented Q&A sessions into structured knowledge:
 ## Privacy & Data
 
 - **Your data stays on your device** — All conversations are stored locally. Nothing is uploaded to any server, ever.
-- **No account required** — DouJia works out of the box. No sign-up, no cloud sync, no tracking.
+- **No account required** — DouXia works out of the box. No sign-up, no cloud sync, no tracking.
 - **You control the AI** — Smart features (tagging, summaries) use your own API key. You decide which AI service to use and when.
 - **Works offline** — Core features (search, browse, export, organize) work without internet. You only need a connection when chatting with AI platforms.
 
@@ -139,7 +139,7 @@ Turn fragmented Q&A sessions into structured knowledge:
 
 ## Roadmap
 
-DouJia is currently in **prototype** stage.
+DouXia is currently in **prototype** stage.
 
 **Available now:**
 - Embedded Doubao with full chat experience
@@ -170,6 +170,6 @@ DouJia is currently in **prototype** stage.
 
 **Ready to take control of your AI conversations?**
 
-[Download DouJia](#download)
+[Download DouXia](#download)
 
 </div>
