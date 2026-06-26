@@ -76,7 +76,7 @@ export function registerIpcHandlers(): void {
 
   // ─── App ───────────────────────────────────────────
 
-  ipcMain.handle('app:getVersion', () => app.getVersion())
+  ipcMain.handle('app:getVersion', () => ok(app.getVersion()))
 
   // ─── Conversations ────────────────────────────────
 
