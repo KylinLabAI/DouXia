@@ -119,11 +119,11 @@ demo_link: "#"
 
 | 平台 | 下载链接 | 大小 | 系统要求 |
 |------|---------|------|---------|
-| Windows (x64) | [DouXia-Setup-x.x.x.exe](https://github.com/KylinLabAI/DouJia-App/releases/latest) | ~113 MB | Windows 10+ |
-| macOS (Apple Silicon) | [DouXia-x.x.x-arm64.dmg](https://github.com/KylinLabAI/DouJia-App/releases/latest) | ~136 MB | macOS 11+ (M1/M2/M3/M4) |
-| macOS (Intel) | [DouXia-x.x.x-x64.dmg](https://github.com/KylinLabAI/DouJia-App/releases/latest) | ~141 MB | macOS 11+ (Intel) |
+| Windows (x64) | [DouXia-Setup-x.x.x.exe](https://github.com/KylinLabAI/DouXia-App/releases/latest) | ~113 MB | Windows 10+ |
+| macOS (Apple Silicon) | [DouXia-x.x.x-arm64.dmg](https://github.com/KylinLabAI/DouXia-App/releases/latest) | ~136 MB | macOS 11+ (M1/M2/M3/M4) |
+| macOS (Intel) | [DouXia-x.x.x-x64.dmg](https://github.com/KylinLabAI/DouXia-App/releases/latest) | ~141 MB | macOS 11+ (Intel) |
 
-> 所有版本：[GitHub Releases 页面](https://github.com/KylinLabAI/DouJia-App/releases)
+> 所有版本：[GitHub Releases 页面](https://github.com/KylinLabAI/DouXia-App/releases)
 
 ---
 
@@ -164,8 +164,8 @@ demo_link: "#"
 
 ## 社区与支持
 
-- [反馈问题](https://github.com/KylinLabAI/DouJia-App/issues)
-- [更新日志](https://github.com/KylinLabAI/DouJia-App/releases)
+- [反馈问题](https://github.com/KylinLabAI/DouXia-App/issues)
+- [更新日志](https://github.com/KylinLabAI/DouXia-App/releases)
 
 ---
 
@@ -173,6 +173,6 @@ demo_link: "#"
 
 **准备好掌控你的 AI 对话了吗？**
 
-[下载豆匣](https://github.com/KylinLabAI/DouJia-App/releases/latest)
+[下载豆匣](https://github.com/KylinLabAI/DouXia-App/releases/latest)
 
 </div>

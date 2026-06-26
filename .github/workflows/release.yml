@@ -130,10 +130,10 @@ jobs:
       - name: Display artifacts
         run: ls -la
 
-      - name: Create Release on DouJia-App
+      - name: Create Release on DouXia-App
         uses: softprops/action-gh-release@v2
         with:
-          repository: KylinLabAI/DouJia-App
+          repository: KylinLabAI/DouXia-App
           token: ${{ secrets.RELEASE_PAT }}
           files: |
             *.exe

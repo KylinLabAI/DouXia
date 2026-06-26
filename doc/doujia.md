@@ -119,11 +119,11 @@ Turn fragmented Q&A sessions into structured knowledge:
 
 | Platform | Download | Size | Requirements |
 |----------|----------|------|--------------|
-| Windows (x64) | [DouXia-Setup-x.x.x.exe](https://github.com/KylinLabAI/DouJia-App/releases/latest) | ~113 MB | Windows 10+ |
-| macOS (Apple Silicon) | [DouXia-x.x.x-arm64.dmg](https://github.com/KylinLabAI/DouJia-App/releases/latest) | ~136 MB | macOS 11+ (M1/M2/M3/M4) |
-| macOS (Intel) | [DouXia-x.x.x-x64.dmg](https://github.com/KylinLabAI/DouJia-App/releases/latest) | ~141 MB | macOS 11+ (Intel) |
+| Windows (x64) | [DouXia-Setup-x.x.x.exe](https://github.com/KylinLabAI/DouXia-App/releases/latest) | ~113 MB | Windows 10+ |
+| macOS (Apple Silicon) | [DouXia-x.x.x-arm64.dmg](https://github.com/KylinLabAI/DouXia-App/releases/latest) | ~136 MB | macOS 11+ (M1/M2/M3/M4) |
+| macOS (Intel) | [DouXia-x.x.x-x64.dmg](https://github.com/KylinLabAI/DouXia-App/releases/latest) | ~141 MB | macOS 11+ (Intel) |
 
-> All releases: [GitHub Releases page](https://github.com/KylinLabAI/DouJia-App/releases)
+> All releases: [GitHub Releases page](https://github.com/KylinLabAI/DouXia-App/releases)
 
 ---
 
@@ -164,8 +164,8 @@ DouXia v1.0.0 is **stable and released**.
 
 ## Community & Support
 
-- [Report an issue](https://github.com/KylinLabAI/DouJia-App/issues)
-- [Release notes](https://github.com/KylinLabAI/DouJia-App/releases)
+- [Report an issue](https://github.com/KylinLabAI/DouXia-App/issues)
+- [Release notes](https://github.com/KylinLabAI/DouXia-App/releases)
 
 ---
 
@@ -173,6 +173,6 @@ DouXia v1.0.0 is **stable and released**.
 
 **Ready to take control of your AI conversations?**
 
-[Download DouXia](https://github.com/KylinLabAI/DouJia-App/releases/latest)
+[Download DouXia](https://github.com/KylinLabAI/DouXia-App/releases/latest)
 
 </div>

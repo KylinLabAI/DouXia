@@ -130,7 +130,7 @@ window.fetch = async (...args) => {
 ## 项目结构
 
 ```
-demos/DouJia/
+demos/DouXia/
 ├── doc/                         # 文档
 │   └── raw/                     # 原始草稿
 ├── doujia-app/                  # 应用代码

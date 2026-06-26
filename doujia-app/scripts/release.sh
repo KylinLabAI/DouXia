@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ─── DouXia Local Release Script ──────────────────────
-# Builds the app and publishes a Release to KylinLabAI/DouJia-App via gh CLI.
+# Builds the app and publishes a Release to KylinLabAI/DouXia-App via gh CLI.
 #
 # Prerequisites:
 #   - gh CLI installed and authenticated (gh auth status)
@@ -40,7 +40,7 @@ if [ -z "$VERSION" ]; then
 fi
 
 TAG="v${VERSION}"
-RELEASE_REPO="KylinLabAI/DouJia-App"
+RELEASE_REPO="KylinLabAI/DouXia-App"
 
 echo "========================================="
 echo " DouXia Release v${VERSION}"
