@@ -130,11 +130,11 @@ jobs:
       - name: Display artifacts
         run: ls -la
 
-      - name: Clean up stale release for this tag
-        run: |
-          gh release delete "${{ github.ref_name }}" --repo KylinLabAI/DouXia-App --yes --cleanup-tag 2>/dev/null || true
+      - name: Clean up stale draft release from previous runs
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: |
+          gh release delete "${{ github.ref_name }}" --repo KylinLabAI/DouXia-App --yes --cleanup-tag 2>/dev/null || true
 
       - name: Create Release on DouXia-App
         uses: softprops/action-gh-release@v2
