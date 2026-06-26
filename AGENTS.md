@@ -123,6 +123,7 @@ Before making changes, review the relevant doc:
 - Do not edit `douxia-app/dist/` or `douxia-app/out/` — they are generated.
 - Keep UI text in Chinese.
 - **Never `git commit` or `git push` without explicit user confirmation.** Stage changes (`git add`) freely, but always ask before committing or pushing.
+- **Do NOT add `Co-Authored-By: Claude ...` to commit messages.** Commits are authored by the human committer only.
 
 ## Quality Bar
 
