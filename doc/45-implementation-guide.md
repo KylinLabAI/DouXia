@@ -251,7 +251,7 @@ Phase 2.5: React Fiber 元数据提取（可选）
 **SQLite 配置**：
 - WAL 模式（写前日志，支持并发读写）
 - 外键约束
-- 数据库文件路径：`%APPDATA%/doujia/doujia.db`
+- 数据库文件路径：`%APPDATA%/douxia/douxia.db`
 
 **数据库迁移**：使用 `PRAGMA user_version` 管理版本号，启动时执行增量迁移：
 
@@ -514,6 +514,6 @@ npm run lint         # ESLint
 
 ### 10.4 数据存储
 
-- 数据库：`%APPDATA%/doujia/doujia.db`
-- 应用数据：`app.getPath('userData')` → `%APPDATA%/doujia/`
+- 数据库：`%APPDATA%/douxia/douxia.db`
+- 应用数据：`app.getPath('userData')` → `%APPDATA%/douxia/`
 - 支持数据库备份/恢复到用户指定路径

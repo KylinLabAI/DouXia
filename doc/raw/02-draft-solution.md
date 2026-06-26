@@ -109,7 +109,7 @@ window.fetch = async (...args) => {
 
 | 功能 | 实现 |
 |------|------|
-| 本地链接 | `doujia://chat/{id}` 协议，注册为系统协议处理器 |
+| 本地链接 | `douxia://chat/{id}` 协议，注册为系统协议处理器 |
 | Markdown 导出 | 将对话渲染为 Markdown 格式文件 |
 | HTML/PDF 导出 | Electron 的 `webContents.printToPDF()` |
 | 引用片段 | 生成带摘要的引用块，可粘贴到其他笔记 |
