@@ -4,6 +4,7 @@ import { ref } from 'vue'
 export const useSettingsStore = defineStore('settings', () => {
   const aiProvider = ref<string>('doubao')
   const aiApiKey = ref<string>('')
+  const aiBaseUrl = ref<string>('')
   const autoCapture = ref<boolean>(false)
   const loading = ref(false)
 
@@ -15,6 +16,7 @@ export const useSettingsStore = defineStore('settings', () => {
         const s = result.data
         aiProvider.value = s.ai_provider || 'doubao'
         aiApiKey.value = s.ai_api_key || ''
+        aiBaseUrl.value = s.ai_base_url || ''
         autoCapture.value = s.auto_capture === 'true'
       }
     } finally {
@@ -25,16 +27,18 @@ export const useSettingsStore = defineStore('settings', () => {
   async function saveSettings() {
     await window.api.settings.set('ai_provider', aiProvider.value)
     await window.api.settings.set('ai_api_key', aiApiKey.value)
+    await window.api.settings.set('ai_base_url', aiBaseUrl.value)
     await window.api.settings.set('auto_capture', autoCapture.value.toString())
   }
 
   async function testAiConnection() {
-    return await window.api.settings.testAi(aiProvider.value, aiApiKey.value)
+    return await window.api.settings.testAi(aiProvider.value, aiApiKey.value, aiBaseUrl.value)
   }
 
   return {
     aiProvider,
     aiApiKey,
+    aiBaseUrl,
     autoCapture,
     loading,
     loadSettings,

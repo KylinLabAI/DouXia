@@ -1,30 +1,100 @@
 import { getSetting } from './database'
 
-export type AiProvider = 'doubao' | 'qwen'
+export type AiProvider = 'doubao' | 'qwen' | 'deepseek' | 'openai' | 'anthropic'
 
 interface AiResponse {
   content: string
 }
 
-function getProviderConfig(): { provider: AiProvider; apiKey: string; baseUrl: string } {
+interface ProviderConfig {
+  defaultBaseUrl: string
+  defaultModel: string
+  /** API format: 'openai' uses /chat/completions with Bearer auth; 'anthropic' uses /v1/messages with x-api-key */
+  apiFormat: 'openai' | 'anthropic'
+}
+
+const PROVIDER_CONFIGS: Record<AiProvider, ProviderConfig> = {
+  doubao: {
+    defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    defaultModel: 'doubao-seed-2.1-pro',
+    apiFormat: 'openai'
+  },
+  qwen: {
+    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen3.7-max',
+    apiFormat: 'openai'
+  },
+  deepseek: {
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-v4-pro',
+    apiFormat: 'openai'
+  },
+  openai: {
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-5.5',
+    apiFormat: 'openai'
+  },
+  anthropic: {
+    defaultBaseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-fable-5',
+    apiFormat: 'anthropic'
+  }
+}
+
+export function getProviderDefaultBaseUrl(provider: AiProvider): string {
+  return PROVIDER_CONFIGS[provider]?.defaultBaseUrl ?? ''
+}
+
+export function getProviderDefaultModel(provider: AiProvider): string {
+  return PROVIDER_CONFIGS[provider]?.defaultModel ?? ''
+}
+
+function getProviderConfig(): { provider: AiProvider; apiKey: string; baseUrl: string; model: string; apiFormat: 'openai' | 'anthropic' } {
   const provider = (getSetting('ai_provider') || 'doubao') as AiProvider
   const apiKey = getSetting('ai_api_key') || ''
+  const storedBaseUrl = getSetting('ai_base_url') || ''
+  const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
 
-  const baseUrl =
-    provider === 'doubao'
-      ? 'https://ark.cn-beijing.volces.com/api/v3'
-      : 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+  const baseUrl = storedBaseUrl || pConfig.defaultBaseUrl
+  const model = pConfig.defaultModel
+  const apiFormat = pConfig.apiFormat
 
-  return { provider, apiKey, baseUrl }
+  return { provider, apiKey, baseUrl, model, apiFormat }
 }
 
 async function callAi(systemPrompt: string, userPrompt: string): Promise<AiResponse> {
-  const { apiKey, baseUrl } = getProviderConfig()
+  const { apiKey, baseUrl, model, apiFormat } = getProviderConfig()
 
   if (!apiKey) {
     throw new Error('AI_NOT_CONFIGURED')
   }
 
+  if (apiFormat === 'anthropic') {
+    const response = await fetch(`${baseUrl}/v1/messages`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01'
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 4096,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }]
+      })
+    })
+
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`AI_API_ERROR: ${response.status} ${text}`)
+    }
+
+    const data = await response.json()
+    return { content: data.content?.[0]?.text || '' }
+  }
+
+  // OpenAI-compatible format
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -32,7 +102,7 @@ async function callAi(systemPrompt: string, userPrompt: string): Promise<AiRespo
       Authorization: `Bearer ${apiKey}`
     },
     body: JSON.stringify({
-      model: getProviderConfig().provider === 'doubao' ? 'doubao-1.5-pro-32k' : 'qwen-plus',
+      model,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt }
@@ -130,21 +200,48 @@ export async function extractKnowledge(
   return { title: title || '知识笔记', content: content || result.content }
 }
 
-export async function testConnection(provider: AiProvider, apiKey: string): Promise<{ success: boolean; message: string }> {
-  const baseUrl =
-    provider === 'doubao'
-      ? 'https://ark.cn-beijing.volces.com/api/v3'
-      : 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+export async function testConnection(
+  provider: AiProvider,
+  apiKey: string,
+  baseUrl?: string
+): Promise<{ success: boolean; message: string }> {
+  const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
+  const resolvedBaseUrl = baseUrl || pConfig.defaultBaseUrl
+  const model = pConfig.defaultModel
 
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
+    if (pConfig.apiFormat === 'anthropic') {
+      const response = await fetch(`${resolvedBaseUrl}/v1/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01'
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: 5,
+          messages: [{ role: 'user', content: 'Hi' }]
+        })
+      })
+
+      if (response.ok) {
+        return { success: true, message: '连接成功' }
+      } else {
+        const text = await response.text()
+        return { success: false, message: `连接失败: ${response.status} ${text.slice(0, 200)}` }
+      }
+    }
+
+    // OpenAI-compatible format
+    const response = await fetch(`${resolvedBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
       body: JSON.stringify({
-        model: provider === 'doubao' ? 'doubao-1.5-pro-32k' : 'qwen-plus',
+        model,
         messages: [{ role: 'user', content: 'Hi' }],
         max_tokens: 5
       })

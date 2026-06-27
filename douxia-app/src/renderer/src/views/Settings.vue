@@ -6,10 +6,25 @@
       <template #header>{{ $t('settings.aiEngine') }}</template>
       <el-form label-width="120px" :model="settingsStore">
         <el-form-item :label="$t('settings.aiProvider')">
-          <el-radio-group v-model="settingsStore.aiProvider">
-            <el-radio value="doubao">{{ $t('settings.doubao') }}</el-radio>
-            <el-radio value="qwen">{{ $t('settings.qwen') }}</el-radio>
-          </el-radio-group>
+          <el-select
+            v-model="settingsStore.aiProvider"
+            @change="onProviderChange"
+            style="max-width: 400px"
+          >
+            <el-option
+              v-for="p in providerOptions"
+              :key="p.value"
+              :label="p.label"
+              :value="p.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('settings.baseUrl')">
+          <el-input
+            v-model="settingsStore.aiBaseUrl"
+            :placeholder="$t('settings.baseUrlPlaceholder')"
+            style="max-width: 400px"
+          />
         </el-form-item>
         <el-form-item :label="$t('settings.apiKey')">
           <el-input
@@ -135,7 +150,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useSettingsStore } from '@/stores/settings'
 import { useI18n } from 'vue-i18n'
@@ -152,6 +167,23 @@ const shareRunning = ref(false)
 const shareUrl = ref('')
 const exportDefaultDir = ref('')
 const currentLocale = ref(getLocale())
+const providerDefaults = ref<Record<string, string>>({})
+
+const providerOptions = computed(() => [
+  { value: 'doubao', label: t('settings.doubao') },
+  { value: 'qwen', label: t('settings.qwen') },
+  { value: 'deepseek', label: t('settings.deepseek') },
+  { value: 'openai', label: t('settings.openai') },
+  { value: 'anthropic', label: t('settings.anthropic') }
+])
+
+function onProviderChange(provider: string) {
+  const defaultUrl = providerDefaults.value[provider]
+  if (defaultUrl !== undefined) {
+    settingsStore.aiBaseUrl = defaultUrl
+  }
+}
+
 function changeLanguage(locale: string) {
   setLocale(locale)
   currentLocale.value = locale
@@ -283,6 +315,17 @@ function copyShareUrl() {
   ElMessage.success(t('settings.copy'))
 }
 
+async function loadProviderDefaults() {
+  const result = await window.api.settings.getProviderDefaults()
+  if (result.success) {
+    const map: Record<string, string> = {}
+    for (const p of result.data) {
+      map[p.provider] = p.defaultBaseUrl
+    }
+    providerDefaults.value = map
+  }
+}
+
 onMounted(() => {
   settingsStore.loadSettings()
   loadDbStats()
@@ -290,6 +333,7 @@ onMounted(() => {
   loadVendors()
   loadShareStatus()
   loadExportDir()
+  loadProviderDefaults()
 })
 </script>
 

@@ -43,7 +43,10 @@ import {
   suggestCleanup,
   extractKnowledge,
   testConnection,
-  clusterTopics
+  clusterTopics,
+  getProviderDefaultBaseUrl,
+  getProviderDefaultModel,
+  AiProvider
 } from './ai-engine'
 import {
   exportMarkdown,
@@ -3295,13 +3298,23 @@ export function registerIpcHandlers(): void {
     return ok(getAllSettings())
   })
 
-  ipcMain.handle('settings:test-ai', async (_e, provider: string, apiKey: string) => {
+  ipcMain.handle('settings:test-ai', async (_e, provider: string, apiKey: string, baseUrl: string) => {
     try {
-      const result = await testConnection(provider as any, apiKey)
+      const result = await testConnection(provider as any, apiKey, baseUrl)
       return ok(result)
     } catch (err: any) {
       return fail('AI_ERROR', err.message)
     }
+  })
+
+  ipcMain.handle('settings:get-provider-defaults', async () => {
+    const providers: AiProvider[] = ['doubao', 'qwen', 'deepseek', 'openai', 'anthropic']
+    const result = providers.map((p) => ({
+      provider: p,
+      defaultBaseUrl: getProviderDefaultBaseUrl(p),
+      defaultModel: getProviderDefaultModel(p)
+    }))
+    return ok(result)
   })
 
   // ─── Database Management ──────────────────────────

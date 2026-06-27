@@ -81,7 +81,8 @@ contextBridge.exposeInMainWorld('api', {
     get: (key: string) => ipcRenderer.invoke('settings:get', key),
     set: (key: string, value: string) => ipcRenderer.invoke('settings:set', key, value),
     getAll: () => ipcRenderer.invoke('settings:get-all'),
-    testAi: (provider: string, apiKey: string) => ipcRenderer.invoke('settings:test-ai', provider, apiKey)
+    testAi: (provider: string, apiKey: string, baseUrl: string) => ipcRenderer.invoke('settings:test-ai', provider, apiKey, baseUrl),
+    getProviderDefaults: () => ipcRenderer.invoke('settings:get-provider-defaults')
   },
 
   // Database
