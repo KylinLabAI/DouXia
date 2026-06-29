@@ -20,9 +20,32 @@ git log v1.0.0..HEAD --oneline --no-merges
 
 ### 2. Summarize Changes / 汇总变更摘要
 
-Categorize user-facing changes from the commit list. Write the summary in **both English and Chinese**.
+Write the summary in **both English and Chinese**. The approach differs for initial release vs. later releases:
 
-根据 commit 列表，总结面向最终用户的功能变更，用**中英双语**编写摘要：
+用**中英双语**编写摘要。初始版本和后续版本的策略不同：
+
+#### Initial Release (e.g. v1.0.0) / 初始版本
+
+**Do NOT rely on commit messages alone** — the initial commit history often lacks context. Instead, synthesize from docs and source code to describe **what the app is and what it does**:
+
+**不要仅依赖 commit 信息** —— 初始版本的 commit 记录通常缺少上下文。应结合文档和源码，描述**这个应用是什么、能做什么**：
+
+- Read `doc/` for product positioning and feature overview / 阅读 `doc/` 了解产品定位和功能概览
+- Read `README.md` and any product pages / 阅读 README 和产品页面
+- Scan the vendor engines to identify supported platforms / 扫描厂商引擎确认支持的平台
+- **Do NOT include a "Bug Fixes" section** — no prior release exists, everything is new / **不要包含"问题修复"分类** —— 没有前一个版本，一切都是新的
+
+#### Later Releases (e.g. v1.0.1, v1.1.0) / 后续版本
+
+Commit messages between the previous tag and HEAD are sufficient:
+
+上一个 tag 到 HEAD 之间的 commit 信息即可覆盖：
+
+```bash
+git log <previous_tag>..HEAD --oneline --no-merges
+```
+
+Categorize the filtered commits using:
 
 | Emoji | Category / 分类 |
 |-------|-----------------|
@@ -47,6 +70,33 @@ Use the bilingual summary as the tag message. Write the English section first, t
 
 **Template / 模板**：
 
+*Initial release / 初始版本 (v1.0.0) — no Bug Fixes, describe the app itself:*
+
+```bash
+git tag -a v1.0.0 -m "v1.0.0
+
+## What's New
+
+### ✨ Features
+- Initial release of <app name> — <one-line description of what the app does>
+- <key capability 1>
+- <key capability 2>
+- ...
+
+---
+
+## 更新内容
+
+### ✨ 功能特性
+- <应用名称> 首个正式版本 —— <一句话描述应用功能>
+- <核心能力 1>
+- <核心能力 2>
+- ...
+"
+```
+
+*Later release / 后续版本 (v1.0.1+) — categorize from commits:*
+
 ```bash
 git tag -a v1.0.1 -m "v1.0.1
 
@@ -59,12 +109,6 @@ git tag -a v1.0.1 -m "v1.0.1
 ### 🐛 Bug Fixes
 - Fix issue X
 
-### ⚡ Performance
-- ...
-
-### 🎨 UI/UX
-- ...
-
 ---
 
 ## 更新内容
@@ -75,12 +119,6 @@ git tag -a v1.0.1 -m "v1.0.1
 
 ### 🐛 问题修复
 - 修复问题 X
-
-### ⚡ 性能优化
-- ...
-
-### 🎨 界面改进
-- ...
 "
 ```
 
@@ -104,46 +142,81 @@ After pushing, GitHub Actions will automatically trigger the [release workflow](
 
 ---
 
-## Example / 示例
+### Initial Release Example / 初始版本示例 (v1.0.0)
+
+```bash
+# 1. Synthesize from docs & source / 从文档和源码总结
+#    Read doc/, README, scan vendor engines, understand what the app does
+#    阅读 doc/、README，扫描厂商引擎，理解应用的功能定位
+
+# 2. Create annotated tag / 创建注释 tag
+git tag -a v1.0.0 -m "v1.0.0
+
+## What's New
+
+### ✨ Features
+- Initial release of DouXia (豆匣) — desktop app for managing AI chat conversations
+- Support Doubao (豆包) chat platform with full import, sync, and delete
+- Support ChatGPT with message import and permanent delete sync
+- Support DeepSeek with message import and API-based sync
+- Support Yuanbao (元宝) with message import and sync
+- Full-text search across all conversations (FTS5)
+- Settings panel for AI engine configuration (model, base URL, API key)
+- System tray — close window minimizes to tray instead of quitting
+- In-app feedback form
+
+---
+
+## 更新内容
+
+### ✨ 功能特性
+- 豆匣 (DouXia) 首个正式版本 — AI 对话管理桌面应用
+- 支持豆包平台，完整导入、同步与删除对话
+- 支持 ChatGPT，含消息导入与永久删除同步
+- 支持 DeepSeek，含消息导入与 API 同步
+- 支持元宝，含消息导入与同步
+- 全平台对话全文搜索 (FTS5)
+- AI 引擎设置面板（模型、Base URL、API Key）
+- 系统托盘驻留 — 关闭窗口最小化至托盘而非退出
+- 内置用户反馈入口
+"
+
+# 3. Push / 推送
+git push origin v1.0.0
+```
+
+### Later Release Example / 后续版本示例 (v1.0.1)
 
 ```bash
 # 1. Check changes / 查看变更
 git log v1.0.0..HEAD --oneline --no-merges
 
 # 2. Create bilingual annotated tag / 创建双语注释 tag
-git tag -a v1.1.0 -m "v1.1.0
+git tag -a v1.0.1 -m "v1.0.1
 
 ## What's New
 
 ### ✨ New Features
-- Add DeepSeek vendor engine support
-- Add configurable AI base URL in settings
+- Expand AI engine settings — add DeepSeek / OpenAI / Anthropic support
+- Support custom base URL configuration for latest models
 
 ### 🐛 Bug Fixes
-- Fix ChatGPT sync-delete now uses permanent delete
-- Fix conversation dedup edge case for empty notes
-
-### 🎨 UI/UX
-- Polish sidebar vendor icons
+- ChatGPT sync-delete now uses permanent delete instead of archive
 
 ---
 
 ## 更新内容
 
 ### ✨ 新增功能
-- 新增 DeepSeek 厂商引擎支持
-- 设置中支持自定义 AI 基础 URL
+- 扩展 AI 引擎设置，新增 DeepSeek / OpenAI / Anthropic 支持
+- 支持自定义 Base URL 配置，可使用各厂商最新模型
 
 ### 🐛 问题修复
-- 修复 ChatGPT 同步删除现使用永久删除
-- 修复空笔记场景下的去重边界情况
-
-### 🎨 界面改进
-- 优化侧边栏厂商图标
+- ChatGPT 同步删除改为永久删除，修复归档后仍可见的问题
 "
 
 # 3. Push / 推送
-git push origin v1.1.0
+git push origin v1.0.1
 ```
 
 ---
