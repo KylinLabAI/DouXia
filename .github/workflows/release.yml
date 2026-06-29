@@ -130,6 +130,15 @@ jobs:
       - name: Display artifacts
         run: ls -la
 
+      - name: Extract annotated tag message as release notes
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: |
+          TAG_SHA=$(gh api repos/${{ github.repository }}/git/ref/tags/${{ github.ref_name }} --jq '.object.sha')
+          gh api repos/${{ github.repository }}/git/tags/$TAG_SHA --jq '.message' > /tmp/release-notes.md
+          echo "--- release notes ---"
+          cat /tmp/release-notes.md
+
       - name: Clean up stale draft release from previous runs
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PAT }}
@@ -142,6 +151,7 @@ jobs:
           repository: KylinLabAI/DouXia-App
           token: ${{ secrets.RELEASE_PAT }}
           tag_name: ${{ github.ref_name }}
+          body_path: /tmp/release-notes.md
           files: |
             *.exe
             *.dmg
