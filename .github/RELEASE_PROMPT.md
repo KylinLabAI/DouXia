@@ -62,7 +62,27 @@ Categorize the filtered commits using:
 - Code refactoring (no functional change) / 代码重构（无功能变化）
 - Dev tooling configuration / 开发工具配置
 
-### 3. Create Annotated Tag / 创建带注释的 tag
+### 3. Update package.json Version / 更新 package.json 版本号
+
+Update the `version` field in `douxia-app/package.json` to match the release version (without the `v` prefix). This is required because `electron-builder` reads the version from `package.json` to generate the installer filename (e.g., `douxia-1.0.1-setup.exe`).
+
+将 `douxia-app/package.json` 中的 `version` 字段更新为目标版本号（去掉 `v` 前缀）。这是必须的，因为 `electron-builder` 从 `package.json` 读取版本号来生成安装包文件名（如 `douxia-1.0.1-setup.exe`）。
+
+```bash
+# Example / 示例 (v1.0.1):
+# Change "version": "1.0.0" → "version": "1.0.1" in douxia-app/package.json
+```
+
+Commit the version bump before creating the tag:
+
+提交版本号变更，然后再创建 tag：
+
+```bash
+git add douxia-app/package.json
+git commit -m "chore: bump version to 1.0.1"
+```
+
+### 4. Create Annotated Tag / 创建带注释的 tag
 
 Use the bilingual summary as the tag message. Write the English section first, then the Chinese section, separated by `---`.
 
