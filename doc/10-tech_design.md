@@ -39,7 +39,7 @@ flowchart LR
 ```sql
 CREATE TABLE conversations (
   id TEXT PRIMARY KEY,                          -- UUID（本地ID）
-  vendor TEXT NOT NULL DEFAULT 'doubao',        -- AI 平台标识（'doubao' | 'yuanbao' | 'chatgpt'）
+  vendor TEXT NOT NULL DEFAULT 'doubao',        -- AI 平台标识（'doubao' | 'yuanbao' | 'deepseek' | 'gpt'）
   vendor_id TEXT,                               -- 平台端原始对话ID（用于去重和同步删除）
   title TEXT NOT NULL DEFAULT '',
   source_url TEXT,                              -- 平台原始URL
@@ -358,8 +358,10 @@ export interface VendorEngine {
 
 | 引擎 | 文件 | 平台 | 采集方式 | 删除方式 |
 |------|------|------|----------|----------|
-| DoubaoEngine | `engines/doubao.ts` | 豆包 | XHR 拦截 + DOM 滚动 + React Fiber | 内部 API `POST /im/conversation/batch_del_user_conv` (cmd:4171) |
-| YuanbaoEngine | `engines/yuanbao.ts` | 腾讯元宝 | XHR 拦截 + DOM 采集 | 内部 API `POST /api/chat/conv_list/del` |
+| DoubaoEngine | `engines/doubao.ts` | 豆包 | DOM 抓取 + 滚动加载 | 内部 API 永久删除 |
+| YuanbaoEngine | `engines/yuanbao.ts` | 腾讯元宝 | DOM 抓取 + React Fiber 回退 | 内部 API 永久删除 |
+| DeepseekEngine | `engines/deepseek.ts` | DeepSeek | API 注入 + Bearer Token | API 永久删除 |
+| GptEngine | `engines/gpt.ts` | ChatGPT | CDP 网络层拦截 | 仅归档（受限于 API） |
 
 **引擎注册表**：
 
@@ -367,10 +369,14 @@ export interface VendorEngine {
 // src/main/engines/registry.ts
 import { DoubaoEngine } from './doubao'
 import { YuanbaoEngine } from './yuanbao'
+import { DeepseekEngine } from './deepseek'
+import { GptEngine } from './gpt'
 
 const engines = new Map<string, VendorEngine>()
 engines.set('doubao', new DoubaoEngine())
 engines.set('yuanbao', new YuanbaoEngine())
+engines.set('deepseek', new DeepseekEngine())
+engines.set('gpt', new GptEngine())
 
 export function getEngine(name: string): VendorEngine { ... }
 export function getAllEngines(): VendorEngine[] { ... }

@@ -38,7 +38,8 @@ flowchart LR
   main --> engine_layer["平台引擎层<br/>VendorEngine 抽象"]
   engine_layer --> doubao_engine["DoubaoEngine<br/>豆包适配"]
   engine_layer --> yuanbao_engine["YuanbaoEngine<br/>元宝适配"]
-  engine_layer --> chatgpt_engine["ChatGPTEngine<br/>ChatGPT 适配"]
+  engine_layer --> deepseek_engine["DeepseekEngine<br/>DeepSeek 适配"]
+  engine_layer --> chatgpt_engine["GptEngine<br/>ChatGPT 适配"]
   main --> browser_view["内嵌浏览器模块<br/>多 BrowserView"]
   main --> data_layer["数据层<br/>better-sqlite3"]
   main --> ai_engine["AI 引擎<br/>豆包API / Qwen API"]
@@ -95,8 +96,10 @@ AI 处理：数据层读取对话 → AI 引擎 → 结果写回数据层
 
 单机桌面应用，无服务器依赖。用户双击安装包完成安装，应用自包含所有运行时。
 
-- Electron 打包为 Windows NSIS 安装包（约 80-120 MB）
-- SQLite 数据库文件存储在用户数据目录（`%APPDATA%/douxia/`）
+- Windows：electron-builder 打包为 NSIS 安装包（约 113 MB）
+- macOS（Apple Silicon）：打包为 .dmg（约 136 MB）
+- macOS（Intel）：打包为 .dmg（约 141 MB）
+- SQLite 数据库文件存储在用户数据目录（`%APPDATA%/douxia/` 或 `~/Library/Application Support/douxia/`）
 - 配置文件同目录存储
 
 ### 4.2 环境规划
@@ -111,7 +114,7 @@ AI 处理：数据层读取对话 → AI 引擎 → 结果写回数据层
 
 - 数据量扩展：SQLite 单文件可支持百万级记录，远超个人使用场景（数千条对话）。无需考虑数据库扩展。
 - 功能扩展：模块化设计，AI 引擎通过接口抽象，后续可增加更多 LLM 提供商。平台引擎层通过 VendorEngine 接口抽象，新增 AI 平台只需实现一个新的 Engine 类。
-- 平台扩展：Electron 天然跨平台，后续可生成 macOS .dmg 安装包。
+- **平台扩展**：Electron 天然跨平台，已支持 Windows 和 macOS（Apple Silicon + Intel）。
 
 ## 5. 风险与应对
 

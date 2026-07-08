@@ -22,11 +22,12 @@
 
 ### 1.4 支持的 AI 平台
 
-| 平台 | 网址 | 状态 | 说明 |
-|------|------|------|------|
-| 豆包 (Doubao) | https://www.doubao.com | ✅ 已实现 | 字节跳动 AI 助手 |
-| 腾讯元宝 (Yuanbao) | https://yuanbao.tencent.com | 🔄 开发中 | 腾讯 AI 助手 |
-| ChatGPT | https://chatgpt.com | 📋 规划中 | OpenAI AI 助手 |
+| 平台 | 网址 | 状态 | 采集方式 | 删除能力 | 说明 |
+|------|------|------|----------|---------|------|
+| 豆包 (Doubao) | https://www.doubao.com | ✅ 已实现 | DOM 抓取 + 滚动加载 | ✅ 永久删除 | 字节跳动 AI 助手 |
+| 腾讯元宝 (Yuanbao) | https://yuanbao.tencent.com | ✅ 已实现 | DOM 抓取 + React Fiber 回退 | ✅ 永久删除 | 腾讯 AI 助手 |
+| DeepSeek | https://chat.deepseek.com | ✅ 已实现 | API 注入 + Bearer Token | ✅ 永久删除 | 深度求索 AI 助手 |
+| ChatGPT | https://chatgpt.com | ✅ 已实现 | CDP 网络层拦截 | ⚠️ 仅归档 | OpenAI AI 助手，受限于 API 不支持永久删除 |
 
 ## 2. 角色定义
 
@@ -38,7 +39,7 @@
 
 ### 3.1 正常使用 AI 平台
 
-- 用户可以在应用内直接使用各个 AI 平台（豆包、元宝、ChatGPT），体验与浏览器中使用一致。
+- 用户可以在应用内直接使用各个 AI 平台（豆包、元宝、DeepSeek、ChatGPT），体验与浏览器中使用一致。
 - 用户可以在应用内切换不同的 AI 平台。
 - 用户使用 AI 平台时，不应感受到任何额外的干扰或延迟。
 
