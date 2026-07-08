@@ -5,9 +5,10 @@ export default {
       // 路由1：查询并返回成功HTML页面
       if (urlObj.pathname === "/lookup") {
         const feedbackId = urlObj.searchParams.get("id") || "";
+        const appName = urlObj.searchParams.get("app") || "DouXia-App";
 
         // Build static GitHub search link directly, no API request
-        const searchLink = `https://github.com/KylinLabAI/DouXia-App/issues?q=FeedbackID%3A%20${feedbackId}%20in%3Abody`;
+        const searchLink = `https://github.com/KylinLabAI/${appName}/issues?q=FeedbackID%3A%20${feedbackId}%20in%3Abody`;
 
         const html = `
       <!DOCTYPE html>
@@ -37,11 +38,13 @@ export default {
 
       // 读取隐藏字段
       const deviceIdField = fields.find(f => f.label === "device_id");
+      const appNameField = fields.find(f => f.label === "app_name");
       const osTypeField = fields.find(f => f.label === "os_type");
       const appTypeField = fields.find(f => f.label === "app_type");
       const feedbackIdField = fields.find(f => f.label === "feedback_id");
 
       const deviceId = deviceIdField?.value || "unknown";
+      const appName = appNameField?.value || "DouXia-App";
       const osType = osTypeField?.value || "unknown";
       const appType = appTypeField?.value || "unknown";
       const feedbackId = feedbackIdField?.value || payload.data.submissionId;
@@ -62,7 +65,7 @@ export default {
       const userEmail = emailField?.value || "Anonymous";
 
       // 创建Issue
-      const repoUrl = `https://api.github.com/repos/${env.GITHUB_REPO}/issues`;
+      const repoUrl = `https://api.github.com/repos/KylinLabAI/${appName}/issues`;
       await fetch(repoUrl, {
         method: "POST",
         headers: {
