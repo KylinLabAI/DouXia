@@ -1,4 +1,4 @@
-import { getSetting } from './database'
+import { getSetting, getPrompt } from './database'
 
 export type AiProvider = 'doubao' | 'qwen' | 'deepseek' | 'openai' | 'anthropic'
 
@@ -123,7 +123,7 @@ async function callAi(systemPrompt: string, userPrompt: string): Promise<AiRespo
 export async function classifyConversations(
   conversations: { id: string; title: string; preview: string }[]
 ): Promise<{ id: string; suggestedTags: string[] }[]> {
-  const systemPrompt = `你是一个对话分类助手。根据对话的标题和内容预览，为每条对话推荐1-3个分类标签。
+  const systemPrompt = getPrompt('classify') || `你是一个对话分类助手。根据对话的标题和内容预览，为每条对话推荐1-3个分类标签。
 返回JSON数组格式：[{"id": "xxx", "tags": ["标签1", "标签2"]}]
 只返回JSON，不要其他文字。`
 
@@ -145,7 +145,7 @@ export async function classifyConversations(
 }
 
 export async function summarizeConversation(messages: { role: string; content: string }[]): Promise<string> {
-  const systemPrompt = '你是一个摘要生成助手。根据对话内容生成一段简短的中文摘要（50-100字），概括对话的主题和关键结论。只返回摘要文字。'
+  const systemPrompt = getPrompt('summarize') || '你是一个摘要生成助手。根据对话内容生成一段简短的中文摘要（50-100字），概括对话的主题和关键结论。只返回摘要文字。'
 
   const userPrompt = messages.map((m) => `${m.role === 'user' ? '用户' : 'AI'}: ${m.content}`).join('\n')
 
@@ -156,7 +156,7 @@ export async function summarizeConversation(messages: { role: string; content: s
 export async function suggestCleanup(
   conversations: { id: string; title: string; messageCount: number; createdAt: string }[]
 ): Promise<{ id: string; reason: string; score: number }[]> {
-  const systemPrompt = `你是一个对话清理顾问。分析对话列表，推荐可以清理的低价值对话。
+  const systemPrompt = getPrompt('cleanup') || `你是一个对话清理顾问。分析对话列表，推荐可以清理的低价值对话。
 评估标准：消息数极少（1-2条）、时间久远的时事类问题、测试性质的对话。
 返回JSON数组：[{"id": "xxx", "reason": "推荐清理理由", "score": 0.8}]
 score 0-1表示清理建议的置信度。只返回JSON。`
@@ -177,7 +177,7 @@ score 0-1表示清理建议的置信度。只返回JSON。`
 export async function extractKnowledge(
   conversations: { title: string; messages: { role: string; content: string }[] }[]
 ): Promise<{ title: string; content: string }> {
-  const systemPrompt = `你是一个知识提炼助手。从多个相关对话中提炼出一篇结构化的Markdown笔记。
+  const systemPrompt = getPrompt('extract_knowledge') || `你是一个知识提炼助手。从多个相关对话中提炼出一篇结构化的Markdown笔记。
 要求：
 1. 生成一个合适的标题
 2. 内容包含：概述、关键知识点、实用建议、注意事项
@@ -261,7 +261,7 @@ export async function testConnection(
 export async function clusterTopics(
   conversations: { id: string; title: string; preview: string }[]
 ): Promise<{ topic: string; conversationIds: string[] }[]> {
-  const systemPrompt = `你是一个对话聚类助手。根据对话标题和预览内容，将对话按主题聚类分组。
+  const systemPrompt = getPrompt('cluster') || `你是一个对话聚类助手。根据对话标题和预览内容，将对话按主题聚类分组。
 每个主题用一个简短名称（2-6个字）描述。
 返回JSON数组格式：[{"topic": "主题名称", "ids": ["id1", "id2"]}]
 一条对话只能归入一个主题，主题数量控制在3-10个之间。只返回JSON。`

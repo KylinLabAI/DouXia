@@ -34,7 +34,11 @@ import {
   setSetting,
   getAllSettings,
   getDbStats,
-  fixBadTitles
+  fixBadTitles,
+  listPromptTemplates,
+  updatePromptTemplate,
+  resetPromptTemplate,
+  getPrompt
 } from './database'
 import { getEngine, getAllEngines, getAllVendorInfo } from './engines/registry'
 import {
@@ -3547,6 +3551,65 @@ export function registerIpcHandlers(): void {
         return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
       }
       return fail('AI_ERROR', err.message)
+    }
+  })
+
+  // ─── Prompt Templates ──────────────────────────────────
+
+  // Prompt display names for the UI
+  const PROMPT_NAMES: Record<string, string> = {
+    classify: 'AI 分类',
+    summarize: 'AI 摘要',
+    cleanup: '智能清理',
+    extract_knowledge: '知识提炼',
+    cluster: '主题聚合'
+  }
+
+  // Prompt descriptions for the UI
+  const PROMPT_DESCRIPTIONS: Record<string, string> = {
+    classify: '根据对话标题和内容，为对话推荐分类标签',
+    summarize: '根据对话内容生成简短的中文摘要',
+    cleanup: '分析对话列表，推荐可以清理的低价值对话',
+    extract_knowledge: '从多个相关对话中提炼结构化的知识笔记',
+    cluster: '将对话按主题聚类分组'
+  }
+
+  ipcMain.handle('prompts:list', async () => {
+    try {
+      const rows = listPromptTemplates()
+      // Build result for all known prompt keys, using DB value or null (UI falls back to default)
+      const result = Object.entries(PROMPT_NAMES).map(([key, name]) => {
+        const row = rows.find(r => r.key === key)
+        return {
+          key,
+          name,
+          description: PROMPT_DESCRIPTIONS[key] || '',
+          prompt: row ? row.prompt : getPrompt(key),
+          isModified: !!row,
+          updated_at: row?.updated_at || null
+        }
+      })
+      return ok(result)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('prompts:update', async (_e, key: string, prompt: string) => {
+    try {
+      updatePromptTemplate(key, prompt)
+      return ok(null)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('prompts:reset', async (_e, key: string) => {
+    try {
+      resetPromptTemplate(key)
+      return ok(null)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
     }
   })
 

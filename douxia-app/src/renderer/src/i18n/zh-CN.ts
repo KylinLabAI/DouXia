@@ -19,6 +19,7 @@ export default {
     smartCleanup: '智能清理',
     topicClusters: '主题聚合',
     knowledgeGraph: '知识图谱',
+    promptTemplates: '提示词模板',
     archive: '归档',
     recycle: '回收站'
   },
@@ -239,6 +240,25 @@ export default {
     restoreFailed: '恢复失败',
     language: '语言',
     languageSettings: '语言设置'
+  },
+  prompts: {
+    title: '提示词模板',
+    description: '自定义 AI 功能的系统提示词，让 AI 按你的偏好工作',
+    name: '功能名称',
+    promptPreview: '提示词预览',
+    status: '状态',
+    modified: '已修改',
+    default: '默认',
+    updatedAt: '更新时间',
+    actions: '操作',
+    edit: '编辑',
+    reset: '恢复默认',
+    editTitle: '编辑提示词 - {name}',
+    editPlaceholder: '输入 AI 提示词...',
+    saved: '提示词已保存',
+    resetDone: '已恢复为默认提示词',
+    saveFailed: '保存失败',
+    confirmReset: '确定恢复为默认提示词？'
   },
   error: {
     title: '页面出错了',

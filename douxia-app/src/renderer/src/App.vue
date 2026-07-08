@@ -100,6 +100,10 @@
             <el-icon><Share /></el-icon>
             <span>{{ $t('sidebar.knowledgeGraph') }}</span>
           </el-menu-item>
+          <el-menu-item index="/manage/prompts">
+            <el-icon><EditPen /></el-icon>
+            <span>{{ $t('sidebar.promptTemplates') }}</span>
+          </el-menu-item>
           <el-divider />
           <el-menu-item index="/manage?status=archived">
             <el-icon><Box /></el-icon>
@@ -132,7 +136,7 @@ import { useI18n } from 'vue-i18n'
 import {
   FolderOpened, PriceTag, Notebook, MagicStick, Box, Delete,
   ChatDotRound, Management, Setting, Check, ArrowDown, ArrowRight,
-  Connection, Share, ChatLineSquare, InfoFilled
+  Connection, Share, ChatLineSquare, InfoFilled, EditPen
 } from '@element-plus/icons-vue'
 import { useTagStore } from '@/stores/tags'
 import appIcon from './assets/icon.png'

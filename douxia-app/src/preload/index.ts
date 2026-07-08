@@ -132,6 +132,13 @@ contextBridge.exposeInMainWorld('api', {
     cluster: () => ipcRenderer.invoke('ai:cluster')
   },
 
+  // Prompt templates
+  prompts: {
+    list: () => ipcRenderer.invoke('prompts:list'),
+    update: (key: string, prompt: string) => ipcRenderer.invoke('prompts:update', key, prompt),
+    reset: (key: string) => ipcRenderer.invoke('prompts:reset', key)
+  },
+
   // App info
   app: {
     getVersion: () => ipcRenderer.invoke('app:getVersion')

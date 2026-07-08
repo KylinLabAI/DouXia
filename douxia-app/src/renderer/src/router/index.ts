@@ -59,6 +59,11 @@ const router = createRouter({
       component: () => import('@/views/KnowledgeGraph.vue')
     },
     {
+      path: '/manage/prompts',
+      name: 'prompts',
+      component: () => import('@/views/PromptManager.vue')
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/Settings.vue')

@@ -19,6 +19,7 @@ export default {
     smartCleanup: 'Smart Cleanup',
     topicClusters: 'Topic Clusters',
     knowledgeGraph: 'Knowledge Graph',
+    promptTemplates: 'Prompt Templates',
     archive: 'Archive',
     recycle: 'Trash'
   },
@@ -239,6 +240,25 @@ export default {
     restoreFailed: 'Restore failed',
     language: 'Language',
     languageSettings: 'Language'
+  },
+  prompts: {
+    title: 'Prompt Templates',
+    description: 'Customize AI system prompts to make AI work your way',
+    name: 'Function',
+    promptPreview: 'Prompt Preview',
+    status: 'Status',
+    modified: 'Modified',
+    default: 'Default',
+    updatedAt: 'Updated',
+    actions: 'Actions',
+    edit: 'Edit',
+    reset: 'Reset',
+    editTitle: 'Edit Prompt - {name}',
+    editPlaceholder: 'Enter AI prompt...',
+    saved: 'Prompt saved',
+    resetDone: 'Prompt reset to default',
+    saveFailed: 'Save failed',
+    confirmReset: 'Reset to default prompt?'
   },
   error: {
     title: 'Something went wrong',

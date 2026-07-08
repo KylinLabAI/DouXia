@@ -144,6 +144,32 @@ function runMigrations(): void {
     `)
     db().pragma('user_version = 3')
   }
+
+  if (version < 4) {
+    // Migration v4: Add prompt_templates table for editable AI system prompts
+    db().exec(`
+      CREATE TABLE IF NOT EXISTS prompt_templates (
+        key TEXT PRIMARY KEY,
+        prompt TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+      );
+    `)
+
+    // Insert default prompts (using INSERT OR IGNORE so user edits are preserved on upgrade)
+    const defaults: Record<string, string> = {
+      classify: '你是一个对话分类助手。根据对话的标题和内容预览，为每条对话推荐1-3个分类标签。\n返回JSON数组格式：[{"id": "xxx", "tags": ["标签1", "标签2"]}]\n只返回JSON，不要其他文字。',
+      summarize: '你是一个摘要生成助手。根据对话内容生成一段简短的中文摘要（50-100字），概括对话的主题和关键结论。只返回摘要文字。',
+      cleanup: '你是一个对话清理顾问。分析对话列表，推荐可以清理的低价值对话。\n评估标准：消息数极少（1-2条）、时间久远的时事类问题、测试性质的对话。\n返回JSON数组：[{"id": "xxx", "reason": "推荐清理理由", "score": 0.8}]\nscore 0-1表示清理建议的置信度。只返回JSON。',
+      extract_knowledge: '你是一个知识提炼助手。从多个相关对话中提炼出一篇结构化的Markdown笔记。\n要求：\n1. 生成一个合适的标题\n2. 内容包含：概述、关键知识点、实用建议、注意事项\n3. 使用Markdown格式，包含标题、列表、代码块等\n4. 去除重复内容，保留精华\n返回格式：第一行是标题（不含#），后面是Markdown正文。',
+      cluster: '你是一个对话聚类助手。根据对话标题和预览内容，将对话按主题聚类分组。\n每个主题用一个简短名称（2-6个字）描述。\n返回JSON数组格式：[{"topic": "主题名称", "ids": ["id1", "id2"]}]\n一条对话只能归入一个主题，主题数量控制在3-10个之间。只返回JSON。'
+    }
+    const insertStmt = db().prepare('INSERT OR IGNORE INTO prompt_templates (key, prompt) VALUES (?, ?)')
+    for (const [key, prompt] of Object.entries(defaults)) {
+      insertStmt.run(key, prompt)
+    }
+
+    db().pragma('user_version = 4')
+  }
 }
 
 // ─── Cleanup ──────────────────────────────────────────
@@ -200,6 +226,12 @@ export interface KnowledgeCard {
   content: string
   source_conversation_ids: string
   created_at: string
+  updated_at: string
+}
+
+export interface PromptTemplate {
+  key: string
+  prompt: string
   updated_at: string
 }
 
@@ -746,4 +778,31 @@ export function getDbStats(): { size: number; conversationCount: number; message
     // ignore — may fail in tests or custom db path
   }
   return { size, conversationCount, messageCount }
+}
+
+// ─── Prompt Templates ─────────────────────────────────
+
+export function listPromptTemplates(): PromptTemplate[] {
+  return db().prepare('SELECT key, prompt, updated_at FROM prompt_templates ORDER BY key').all() as PromptTemplate[]
+}
+
+export function getPromptTemplate(key: string): PromptTemplate | null {
+  return (db().prepare('SELECT key, prompt, updated_at FROM prompt_templates WHERE key = ?').get(key) as PromptTemplate) || null
+}
+
+export function updatePromptTemplate(key: string, prompt: string): void {
+  db().prepare("INSERT OR REPLACE INTO prompt_templates (key, prompt, updated_at) VALUES (?, ?, datetime('now','localtime'))").run(key, prompt)
+}
+
+export function resetPromptTemplate(key: string): void {
+  db().prepare('DELETE FROM prompt_templates WHERE key = ?').run(key)
+}
+
+/**
+ * Convenience: get the prompt text for a given key.
+ * Returns null if not found — caller should use a hardcoded fallback.
+ */
+export function getPrompt(key: string): string | null {
+  const row = db().prepare('SELECT prompt FROM prompt_templates WHERE key = ?').get(key) as { prompt: string } | undefined
+  return row ? row.prompt : null
 }
