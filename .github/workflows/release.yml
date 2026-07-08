@@ -66,6 +66,7 @@ jobs:
         with:
           name: windows-build
           path: douxia-app/dist/*.exe
+          retention-days: 1
 
   # ─── macOS ──────────────────────────────────────────
   build-mac:
@@ -142,6 +143,7 @@ jobs:
         with:
           name: mac-build
           path: douxia-app/dist/*.dmg
+          retention-days: 1
 
   # ─── Cross-Repo Release ─────────────────────────────
   publish-release:
