@@ -17,6 +17,19 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
 
+      - name: Verify package.json version matches tag
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}" -replace '^v', ''
+          $packageVersion = (Get-Content package.json | ConvertFrom-Json).version
+          Write-Host "Tag version: $tagVersion"
+          Write-Host "Package.json version: $packageVersion"
+          if ($tagVersion -ne $packageVersion) {
+            Write-Error "Version mismatch: tag is v$tagVersion but package.json is $packageVersion. Please update package.json before creating the tag."
+            exit 1
+          }
+          Write-Host "✓ Version check passed"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -63,6 +76,20 @@ jobs:
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
+
+      - name: Verify package.json version matches tag
+        run: |
+          TAG_VERSION="${{ github.ref_name }}"
+          TAG_VERSION="${TAG_VERSION#v}"
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          echo "Tag version: $TAG_VERSION"
+          echo "Package.json version: $PACKAGE_VERSION"
+          if [ "$TAG_VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "❌ Version mismatch: tag is v$TAG_VERSION but package.json is $PACKAGE_VERSION"
+            echo "Please update package.json before creating the tag."
+            exit 1
+          fi
+          echo "✓ Version check passed"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
