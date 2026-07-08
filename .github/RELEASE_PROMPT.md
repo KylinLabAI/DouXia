@@ -82,43 +82,45 @@ git add douxia-app/package.json
 git commit -m "chore: bump version to 1.0.1"
 ```
 
-### 4. Create Annotated Tag / 创建带注释的 tag
+### 4. Push Commit to Master / 推送 commit 到 master
+
+**MUST push the commit to master BEFORE creating the tag.** The tag must point to a commit that already exists on the remote master branch.
+
+**必须先将 commit 推送到 master，然后再创建 tag。** tag 必须指向已经存在于远程 master 分支上的 commit。
+
+```bash
+git push origin master
+```
+
+### 5. Create Annotated Tag / 创建带注释的 tag
 
 Use the bilingual summary as the tag message. Write the English section first, then the Chinese section, separated by `---`.
 
 用双语摘要作为 tag message。先写英文部分，再写中文部分，用 `---` 分隔。
 
-**Template / 模板**：
+> **CRITICAL / 关键**: Do NOT use `git tag -m` with inline markdown — the shell strips `#` characters
+> and destroys heading structure. **Always use a temp file** (see below).
+>
+> **关键**：不要使用 `git tag -m` 内联写 markdown —— shell 会吞掉 `#` 字符，破坏标题结构。
+> **务必使用临时文件**（见下方）。
 
-*Initial release / 初始版本 (v1.0.0) — no Bug Fixes, describe the app itself:*
+#### Step 5a: Write tag message to temp file / 将 tag message 写入临时文件
 
-```bash
-git tag -a v1.0.0 -m "v1.0.0
+Write the tag message to a temp file in the **system temp folder** (not in the project directory):
 
-## What's New
+将 tag message 写入**系统临时目录**下的临时文件（不要写在项目目录中）：
 
-### ✨ Features
-- Initial release of <app name> — <one-line description of what the app does>
-- <key capability 1>
-- <key capability 2>
-- ...
+- macOS / Linux: `/tmp/<version>-tag-message.txt` (e.g., `/tmp/v1.0.2-tag-message.txt`)
+- Windows: `%TEMP%\<version>-tag-message.txt`
 
----
+Use the Write tool (not shell heredoc) to preserve `#` characters.
 
-## 更新内容
+使用 Write 工具（不要用 shell heredoc）写入，以确保 `#` 字符不被吞掉。
 
-### ✨ 功能特性
-- <应用名称> 首个正式版本 —— <一句话描述应用功能>
-- <核心能力 1>
-- <核心能力 2>
-- ...
-"
+**Template / 模板** (later release / 后续版本):
+
 ```
-
-*Later release / 后续版本 (v1.0.1+) — categorize from commits:*
-
-```bash
-git tag -a v1.0.1 -m "v1.0.1
+v1.0.2
 
 ## What's New
 
@@ -139,26 +141,45 @@ git tag -a v1.0.1 -m "v1.0.1
 
 ### 🐛 问题修复
 - 修复问题 X
-"
 ```
 
 > **Important / 重要**: Both sections should describe the same changes. Omit a section if it has no items.
 > 两个部分应描述相同的变更内容。如果某个分类没有条目，可以省略该分类。
 
-### 4. Push Tag to Trigger Build / 推送 tag 触发构建
+#### Step 5b: Create tag from file / 从文件创建 tag
 
 ```bash
-git push origin v1.0.1
+git tag -a v1.0.2 -F /tmp/v1.0.2-tag-message.txt
+```
+
+#### Step 5c: Verify tag message / 验证 tag message
+
+```bash
+git cat-file -p v1.0.2
+```
+
+Confirm the output contains `## What's New`, `### ✨` headings, and the `---` separator.
+If headings are missing, delete the tag and redo step 5a.
+
+确认输出包含 `## What's New`、`### ✨` 标题和 `---` 分隔符。
+如果标题缺失，删除 tag 并重做步骤 5a。
+
+### 6. Push Tag to Trigger Build / 推送 tag 触发构建
+
+```bash
+git push origin v1.0.2
 ```
 
 After pushing, GitHub Actions will automatically trigger the [release workflow](.github/workflows/release.yml):
 
 推送后 GitHub Actions 会自动触发 [release workflow](.github/workflows/release.yml)：
 
-1. Build Windows installer (`.exe`) / 构建 Windows 安装包
-2. Build macOS DMG (x64 + arm64) / 构建 macOS DMG（x64 + arm64）
-3. Publish artifacts to the [KylinLabAI/DouXia-App](https://github.com/KylinLabAI/DouXia-App) Release page / 将构建产物发布到 Release 页面
-4. The release description will use the annotated tag message as release notes / Release 描述会自动使用 tag message 作为发布说明
+1. Verify `package.json` version matches tag version / 验证 package.json 版本与 tag 版本一致
+2. Build Windows installer (`.exe`) / 构建 Windows 安装包
+3. Build macOS DMG (x64 + arm64) / 构建 macOS DMG（x64 + arm64）
+4. Both platforms must succeed before publishing / 两个平台都构建成功后才发布
+5. Publish artifacts to the [KylinLabAI/DouXia-App](https://github.com/KylinLabAI/DouXia-App) Release page / 将构建产物发布到 Release 页面
+6. The release description will use the annotated tag message as release notes / Release 描述会自动使用 tag message 作为发布说明
 
 ---
 
@@ -169,39 +190,23 @@ After pushing, GitHub Actions will automatically trigger the [release workflow](
 #    Read doc/, README, scan vendor engines, understand what the app does
 #    阅读 doc/、README，扫描厂商引擎，理解应用的功能定位
 
-# 2. Create annotated tag / 创建注释 tag
-git tag -a v1.0.0 -m "v1.0.0
+# 2. Update package.json version / 更新 package.json 版本号
+#    Change "version": "0.x.x" → "version": "1.0.0"
+#    git add douxia-app/package.json && git commit -m "chore: bump version to 1.0.0"
 
-## What's New
+# 3. Push commit to master / 推送 commit 到 master
+git push origin master
 
-### ✨ Features
-- Initial release of DouXia (豆匣) — desktop app for managing AI chat conversations
-- Support Doubao (豆包) chat platform with full import, sync, and delete
-- Support ChatGPT with message import and permanent delete sync
-- Support DeepSeek with message import and API-based sync
-- Support Yuanbao (元宝) with message import and sync
-- Full-text search across all conversations (FTS5)
-- Settings panel for AI engine configuration (model, base URL, API key)
-- System tray — close window minimizes to tray instead of quitting
-- In-app feedback form
+# 4. Write tag message to temp file / 将 tag message 写入临时文件
+#    Write to /tmp/v1.0.0-tag-message.txt (use Write tool, not shell)
 
----
+# 5. Create tag from file / 从文件创建 tag
+git tag -a v1.0.0 -F /tmp/v1.0.0-tag-message.txt
 
-## 更新内容
+# 6. Verify tag message / 验证 tag message
+git cat-file -p v1.0.0
 
-### ✨ 功能特性
-- 豆匣 (DouXia) 首个正式版本 — AI 对话管理桌面应用
-- 支持豆包平台，完整导入、同步与删除对话
-- 支持 ChatGPT，含消息导入与永久删除同步
-- 支持 DeepSeek，含消息导入与 API 同步
-- 支持元宝，含消息导入与同步
-- 全平台对话全文搜索 (FTS5)
-- AI 引擎设置面板（模型、Base URL、API Key）
-- 系统托盘驻留 — 关闭窗口最小化至托盘而非退出
-- 内置用户反馈入口
-"
-
-# 3. Push / 推送
+# 7. Push tag / 推送 tag
 git push origin v1.0.0
 ```
 
@@ -211,31 +216,23 @@ git push origin v1.0.0
 # 1. Check changes / 查看变更
 git log v1.0.0..HEAD --oneline --no-merges
 
-# 2. Create bilingual annotated tag / 创建双语注释 tag
-git tag -a v1.0.1 -m "v1.0.1
+# 2. Update package.json version / 更新 package.json 版本号
+#    Change "version": "1.0.0" → "version": "1.0.1"
+#    git add douxia-app/package.json && git commit -m "chore: bump version to 1.0.1"
 
-## What's New
+# 3. Push commit to master / 推送 commit 到 master
+git push origin master
 
-### ✨ New Features
-- Expand AI engine settings — add DeepSeek / OpenAI / Anthropic support
-- Support custom base URL configuration for latest models
+# 4. Write tag message to temp file / 将 tag message 写入临时文件
+#    Write to /tmp/v1.0.1-tag-message.txt (use Write tool, not shell)
 
-### 🐛 Bug Fixes
-- ChatGPT sync-delete now uses permanent delete instead of archive
+# 5. Create tag from file / 从文件创建 tag
+git tag -a v1.0.1 -F /tmp/v1.0.1-tag-message.txt
 
----
+# 6. Verify tag message / 验证 tag message
+git cat-file -p v1.0.1
 
-## 更新内容
-
-### ✨ 新增功能
-- 扩展 AI 引擎设置，新增 DeepSeek / OpenAI / Anthropic 支持
-- 支持自定义 Base URL 配置，可使用各厂商最新模型
-
-### 🐛 问题修复
-- ChatGPT 同步删除改为永久删除，修复归档后仍可见的问题
-"
-
-# 3. Push / 推送
+# 7. Push tag / 推送 tag
 git push origin v1.0.1
 ```
 
