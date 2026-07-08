@@ -146,7 +146,7 @@ jobs:
   # ─── Cross-Repo Release ─────────────────────────────
   publish-release:
     needs: [build-win, build-mac]
-    if: always() && (needs.build-win.result == 'success' || needs.build-mac.result == 'success')
+    if: needs.build-win.result == 'success' && needs.build-mac.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts
