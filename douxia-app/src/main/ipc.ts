@@ -3659,6 +3659,7 @@ export function registerIpcHandlers(): void {
         device_id: deviceId,
         os_type: osType,
         app_type: 'desktop',
+        app_name: 'DouXia-App',
         feedback_id: feedbackId
       })
       const url = `${baseUrl}?${params.toString()}`
