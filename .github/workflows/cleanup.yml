@@ -1,0 +1,53 @@
+name: Auto Cleanup Old Artifacts & Caches
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old artifacts (older than 1 day)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Fetching all artifacts..."
+          artifacts=$(gh api --paginate repos/${{ github.repository }}/actions/artifacts --jq '.artifacts[] | select(.expired == true) | .id')
+          
+          if [ -z "$artifacts" ]; then
+            echo "No expired artifacts found."
+            exit 0
+          fi
+          
+          echo "Deleting expired artifacts:"
+          echo "$artifacts" | while read -r id; do
+            [ -z "$id" ] && continue
+            echo "Deleting artifact ID: $id"
+            gh api -X DELETE repos/${{ github.repository }}/actions/artifacts/$id
+          done
+          echo "Artifacts cleanup completed."
+
+      - name: Delete old caches (older than 1 day)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Fetching caches older than 1 day..."
+          ONE_DAY_AGO=$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%SZ')
+          echo "Threshold: $ONE_DAY_AGO"
+          
+          caches=$(gh api --paginate repos/${{ github.repository }}/actions/caches --jq '.actions_caches[] | select(.created_at < "'"$ONE_DAY_AGO"'") | .id')
+          
+          if [ -z "$caches" ]; then
+            echo "No old caches found."
+            exit 0
+          fi
+          
+          echo "Deleting old caches:"
+          echo "$caches" | while read -r id; do
+            [ -z "$id" ] && continue
+            echo "Deleting cache ID: $id"
+            gh api -X DELETE repos/${{ github.repository }}/actions/caches/$id
+          done
+          echo "Caches cleanup completed."
