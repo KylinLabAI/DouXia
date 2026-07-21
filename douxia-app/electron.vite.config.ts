@@ -31,6 +31,10 @@ export default defineConfig({
         '@': resolve('src/renderer/src')
       }
     },
+    server: {
+      port: 5273,
+      strictPort: true
+    },
     plugins: [vue()]
   }
 })
