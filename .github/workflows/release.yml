@@ -150,6 +150,9 @@ jobs:
     needs: [build-win, build-mac]
     if: needs.build-win.result == 'success' && needs.build-mac.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create release
+      actions: write       # delete artifacts after success
     steps:
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
@@ -187,3 +190,34 @@ jobs:
           generate_release_notes: false
           draft: false
           prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
+
+      # ── Cost optimization for GitHub Free (500MB shared artifact pool) ──
+      # Release assets attached to the GitHub Release never count toward
+      # artifact storage quota — only the upload-artifact copy does.
+      # Deleting artifacts immediately after a successful release keeps
+      # GB-Hour cost near zero.  retention-days: 1 on upload is the fallback
+      # in case this step errors or the release fails.
+      #
+      # Uses CLEANUP_TOKEN (same as cleanup.yml) — a PAT with actions:write
+      # on the source repo.  GITHUB_TOKEN would also work here since this
+      # is an event-driven run (not scheduled), but using the dedicated
+      # token is more consistent and immune to org-level token restrictions.
+      # Filtering by run_id prevents deleting artifacts from other concurrent
+      # workflow runs (e.g. rapid back-to-back tag pushes).
+      - name: Cleanup build artifacts on success
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.CLEANUP_TOKEN }}
+        run: |
+          echo "Deleting artifacts from workflow run ${{ github.run_id }}"
+          artifacts=$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[]?.id')
+          if [ -z "$artifacts" ]; then
+            echo "No artifacts found for this run."
+            exit 0
+          fi
+          echo "$artifacts" | while read -r id; do
+            [ -z "$id" ] && continue
+            echo "  Deleting artifact ID: $id"
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || echo "  ⚠️ WARNING: Failed to delete artifact $id"
+          done
+          echo "Artifact cleanup step finished."
