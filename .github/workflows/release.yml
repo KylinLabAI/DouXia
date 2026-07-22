@@ -44,6 +44,12 @@ jobs:
         # --publish=never: packaging only; cross-repo publish is handled by publish-release job
         run: npm run build && npx electron-builder --win --config --publish=never
 
+      - name: List built installers (Windows)
+        shell: pwsh
+        run: |
+          Write-Host "Build output:"
+          Get-ChildItem dist\* -Include *.exe,*.blockmap 2>$null || Write-Host "  (no matching files found)"
+
       # --- Code signing (requires Secrets: WIN_CERT_B64, WIN_CERT_PASS) ---
       # Uncomment and configure when you have a code signing certificate:
       #
@@ -113,6 +119,11 @@ jobs:
 
       - name: Package macOS DMG (arm64)
         run: npx electron-rebuild --arch arm64 && npx electron-builder --mac --config --publish=never --arm64
+
+      - name: List built installers (macOS)
+        run: |
+          echo "Build output:"
+          ls -la dist/*.dmg dist/*.zip 2>/dev/null || echo "  (no matching files found)"
 
       # --- Signing & Notarization (requires Secrets: MAC_CERT_B64, MAC_CERT_PASS,
       #     APPLE_APPLE_ID, APPLE_APP_PASS, APPLE_TEAM_ID) ---
