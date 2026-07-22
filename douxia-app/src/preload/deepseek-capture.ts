@@ -182,7 +182,8 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
 
 function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string }[] } | null {
   const url = window.location.href
-  const m = url.match(/\/(?:c|chat)\/([a-zA-Z0-9_-]+)/)
+  // DeepSeek URL pattern: /a/chat/s/{uuid}
+  const m = url.match(/\/a\/chat\/s\/([a-f0-9-]+)/i)
   const id = m ? m[1] : ''
   if (!id) return null
 
