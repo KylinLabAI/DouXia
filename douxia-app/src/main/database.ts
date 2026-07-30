@@ -170,6 +170,15 @@ function runMigrations(): void {
 
     db().pragma('user_version = 4')
   }
+
+  if (version < 5) {
+    // Migration v5: Add import_stage column for two-stage import
+    // import_stage: 'titles' = only title imported, 'full' = title + messages imported
+    db().exec(`
+      ALTER TABLE conversations ADD COLUMN import_stage TEXT NOT NULL DEFAULT 'full';
+    `)
+    db().pragma('user_version = 5')
+  }
 }
 
 // ─── Cleanup ──────────────────────────────────────────
@@ -197,6 +206,7 @@ export interface Conversation {
   quality_score: number | null
   message_count: number
   max_msg_index: number
+  import_stage: string
   created_at: string
   updated_at: string
   deleted_at: string | null
@@ -398,10 +408,11 @@ export function hasCorruptRoles(conversationId: string): boolean {
 
 /**
  * Get a map of doubao_id → updated_at for all local conversations (used for import early-termination).
+ * Only includes fully imported conversations (import_stage = 'full'), not title-only ones.
  * @deprecated Use getLocalTimestampMapByVendor instead
  */
 export function getLocalTimestampMap(): Map<string, string> {
-  const rows = db().prepare('SELECT doubao_id, updated_at FROM conversations WHERE doubao_id IS NOT NULL AND message_count > 0').all() as { doubao_id: string; updated_at: string }[]
+  const rows = db().prepare("SELECT doubao_id, updated_at FROM conversations WHERE doubao_id IS NOT NULL AND message_count > 0 AND import_stage = 'full'").all() as { doubao_id: string; updated_at: string }[]
   const map = new Map<string, string>()
   for (const row of rows) {
     if (row.doubao_id && row.updated_at) map.set(row.doubao_id, row.updated_at)
@@ -411,9 +422,10 @@ export function getLocalTimestampMap(): Map<string, string> {
 
 /**
  * Get a map of vendor_id → updated_at for a specific vendor (used for import early-termination).
+ * Only includes fully imported conversations (import_stage = 'full'), not title-only ones.
  */
 export function getLocalTimestampMapByVendor(vendor: string): Map<string, string> {
-  const rows = db().prepare('SELECT vendor_id, updated_at FROM conversations WHERE vendor = ? AND vendor_id IS NOT NULL AND message_count > 0').all(vendor) as { vendor_id: string; updated_at: string }[]
+  const rows = db().prepare("SELECT vendor_id, updated_at FROM conversations WHERE vendor = ? AND vendor_id IS NOT NULL AND message_count > 0 AND import_stage = 'full'").all(vendor) as { vendor_id: string; updated_at: string }[]
   const map = new Map<string, string>()
   for (const row of rows) {
     if (row.vendor_id && row.updated_at) map.set(row.vendor_id, row.updated_at)
@@ -449,6 +461,54 @@ export function updateConversationTimestampsByVendor(vendor: string, vendorId: s
   db().prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE vendor = ? AND vendor_id = ?`).run(...vals)
 }
 
+/**
+ * Insert or update conversation metadata only (title, timestamps) — no messages.
+ * Used for Stage 1 (titles-only) import. Sets import_stage = 'titles'.
+ */
+export function upsertConversationMeta(data: {
+  doubao_id?: string
+  vendor?: string
+  vendor_id?: string
+  title: string
+  source_url?: string
+  created_at?: string
+  updated_at?: string
+}): Conversation {
+  const vendor = data.vendor || 'doubao'
+  const vendorId = data.vendor_id || data.doubao_id || null
+
+  let existing: Conversation | undefined
+  if (vendorId) {
+    existing = db().prepare('SELECT * FROM conversations WHERE vendor = ? AND vendor_id = ?').get(vendor, vendorId) as Conversation | undefined
+    if (!existing && data.doubao_id) {
+      existing = db().prepare('SELECT * FROM conversations WHERE doubao_id = ?').get(data.doubao_id) as Conversation | undefined
+    }
+  }
+
+  if (existing) {
+    // Don't overwrite a good title with a fallback title
+    const newTitle = (data.title === '未命名对话' && existing.title && existing.title !== '未命名对话')
+      ? existing.title
+      : data.title
+    const sets: string[] = ['title = ?', 'import_stage = ?', "status = 'active'"]
+    const vals: any[] = [newTitle, existing.import_stage === 'full' ? 'full' : 'titles']
+    if (data.updated_at) { sets.push('updated_at = ?'); vals.push(data.updated_at) }
+    if (data.created_at) { sets.push('created_at = ?'); vals.push(data.created_at) }
+    vals.push(existing.id)
+    db().prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`).run(...vals)
+    return db().prepare('SELECT * FROM conversations WHERE id = ?').get(existing.id) as Conversation
+  } else {
+    const id = uuidv4()
+    const cols = ['id', 'doubao_id', 'vendor', 'vendor_id', 'title', 'source_url', 'message_count', 'max_msg_index', 'import_stage']
+    const vals: any[] = [id, data.doubao_id || vendorId, vendor, vendorId, data.title, data.source_url || null, 0, 0, 'titles']
+    if (data.created_at) { cols.push('created_at'); vals.push(data.created_at) }
+    if (data.updated_at) { cols.push('updated_at'); vals.push(data.updated_at) }
+    const placeholders = cols.map(() => '?').join(', ')
+    db().prepare(`INSERT INTO conversations (${cols.join(', ')}) VALUES (${placeholders})`).run(...vals)
+    return db().prepare('SELECT * FROM conversations WHERE id = ?').get(id) as Conversation
+  }
+}
+
 export function upsertConversation(data: {
   doubao_id?: string
   vendor?: string
@@ -482,8 +542,8 @@ export function upsertConversation(data: {
       : data.title
     const maxIdx = data.max_msg_index || 0
     const updateConv = updatedAt
-      ? db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, updated_at = ? WHERE id = ?`)
-      : db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, updated_at = datetime('now','localtime') WHERE id = ?`)
+      ? db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, import_stage = 'full', updated_at = ? WHERE id = ?`)
+      : db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, import_stage = 'full', updated_at = datetime('now','localtime') WHERE id = ?`)
     db().prepare('DELETE FROM messages WHERE conversation_id = ?').run(existing.id)
 
     const insertMsg = db().prepare(`
@@ -507,8 +567,8 @@ export function upsertConversation(data: {
   } else {
     const id = uuidv4()
     // Build INSERT dynamically based on which timestamps are provided
-    const cols = ['id', 'doubao_id', 'vendor', 'vendor_id', 'title', 'source_url', 'message_count', 'max_msg_index']
-    const vals: any[] = [id, data.doubao_id || vendorId, vendor, vendorId, data.title, data.source_url || null, data.messages.length, data.max_msg_index || 0]
+    const cols = ['id', 'doubao_id', 'vendor', 'vendor_id', 'title', 'source_url', 'message_count', 'max_msg_index', 'import_stage']
+    const vals: any[] = [id, data.doubao_id || vendorId, vendor, vendorId, data.title, data.source_url || null, data.messages.length, data.max_msg_index || 0, 'full']
     if (data.created_at) { cols.push('created_at'); vals.push(data.created_at) }
     if (data.updated_at) { cols.push('updated_at'); vals.push(data.updated_at) }
     const placeholders = cols.map(() => '?').join(', ')

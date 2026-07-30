@@ -54,6 +54,11 @@
           <el-option v-for="tag in tagStore.tags" :key="tag.id" :label="tag.name" :value="tag.id" />
         </el-select>
         <div class="spacer" />
+        <el-radio-group v-model="importMode" size="small" :disabled="importing">
+          <el-radio-button value="full">{{ $t('conversationList.importModeFull') }}</el-radio-button>
+          <el-radio-button value="titles">{{ $t('conversationList.importModeTitles') }}</el-radio-button>
+          <el-radio-button value="messages">{{ $t('conversationList.importModeMessages') }}</el-radio-button>
+        </el-radio-group>
         <el-button type="success" @click="handleImportAll" :loading="importing">
           {{ $t('conversationList.importHistory') }}
         </el-button>
@@ -61,13 +66,17 @@
     </div>
 
     <!-- Import Progress -->
-    <el-alert
-      v-if="importProgress"
-      :title="$t('conversationList.importing', { current: importProgress.current, total: importProgress.total, title: importProgress.title })"
-      type="info"
-      show-icon
-      :closable="false"
-    />
+    <div v-if="importProgress" class="import-progress-bar">
+      <el-progress
+        :percentage="Math.round((importProgress.current / importProgress.total) * 100)"
+        :status="importProgress.current >= importProgress.total ? 'success' : undefined"
+        :text-inside="true"
+        :stroke-width="22"
+      />
+      <div class="import-progress-detail">
+        {{ $t('conversationList.importingDetail', { current: importProgress.current, total: importProgress.total, title: importProgress.title }) }}
+      </div>
+    </div>
 
     <!-- Action Bar (always visible) -->
     <div class="batch-bar">
@@ -239,10 +248,11 @@ import { ref } from 'vue'
 // Module-level state: survives tab navigation but resets on app restart
 const importing = ref(false)
 const importProgress = ref<{ current: number; total: number; title: string } | null>(null)
+const importMode = ref<'full' | 'titles' | 'messages'>('full')
 </script>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -485,15 +495,18 @@ async function handleImportAll() {
   importing.value = true
   importProgress.value = null
   const vendorName = store.filterVendor || 'doubao'
+  const mode = importMode.value
   try {
     // For doubao, use the doubao-specific handler (has proper numeric ID filtering)
     // For other vendors, use the vendor-agnostic handler
     const result = vendorName === 'doubao'
-      ? await window.api.capture.importAll()
-      : await window.api.capture.importAllVendor(vendorName)
+      ? await window.api.capture.importAll(mode)
+      : await window.api.capture.importAllVendor(vendorName, mode)
     if (result.success) {
       const { imported, skipped, errors } = result.data
-      if (skipped > 0 && imported === 0) {
+      if (mode === 'titles') {
+        ElMessage.success(t('conversationList.importTitlesDone', { count: imported }))
+      } else if (skipped > 0 && imported === 0) {
         ElMessage.info(t('conversationList.importDoneWithSkipped', { imported, skipped }))
       } else if (skipped > 0) {
         ElMessage.success(t('conversationList.importDoneWithSkipped', { imported, skipped }))
@@ -671,5 +684,22 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 8px;
+}
+
+.import-progress-bar {
+  padding: 12px;
+  background: #f0f9ff;
+  border-radius: 8px;
+  border: 1px solid #e1f0ff;
+}
+
+.import-progress-detail {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #606266;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

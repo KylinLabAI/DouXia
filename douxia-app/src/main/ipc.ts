@@ -2,7 +2,7 @@ import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import * as os from 'os'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { v4 as uuidv4 } from 'uuid'
 import {
   listConversations,
@@ -16,6 +16,7 @@ import {
   batchUpdateStatus,
   purgeConversations,
   upsertConversation,
+  upsertConversationMeta,
   updateConversationTimestamps,
   updateConversationTimestampsByVendor,
   listTags,
@@ -1295,10 +1296,16 @@ export function registerIpcHandlers(): void {
   })
 
   // Import all conversations from doubao sidebar
-  ipcMain.handle('capture:import-all', async () => {
+  ipcMain.handle('capture:import-all', async (_e, mode?: 'full' | 'titles' | 'messages') => {
+    const importMode = mode || 'full'
+    const titlesOnly = importMode === 'titles'
+    const messagesOnly = importMode === 'messages' // messages mode = no skip optimization
     const doubaoView = (global as any).__doubaoView as BrowserView | null
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
+
+    // Track if view was visible before import for cleanup
+    let wasVisible = false
 
     try {
       // Disable auto-capture during import to prevent title overwrites
@@ -1311,9 +1318,28 @@ export function registerIpcHandlers(): void {
         await new Promise((r) => setTimeout(r, 3000))
       }
 
-      // ═══ PHASE 1: Try API interception to get ALL conversations ═══
-      console.log('[import] Phase 1: Trying API interception...')
+      // ═══ Temporarily make view renderable for DOM scraping ═══
+      // When the vendor view is hidden (removed from window via removeBrowserView),
+      // Chromium stops rendering/layout, so React virtual scroll can't lazy-load items.
+      // We must add it back with proper bounds so the page continues to render.
+      // Use setOpacity(0) to make it invisible to the user while Chromium still
+      // performs full layout/rendering. setIgnoreCursorEvents passes clicks through.
+      wasVisible = mainWindow?.getBrowserViews().includes(doubaoView) ?? false
+      const [mainWidth, mainHeight] = mainWindow ? mainWindow.getContentSize() : [1200, 800]
+      if (!wasVisible && mainWindow) {
+        console.log('[import] Temporarily adding doubao view to window for rendering (invisible)...')
+        doubaoView.setBounds({ x: 0, y: 0, width: Math.max(800, mainWidth), height: Math.max(600, mainHeight) })
+        mainWindow.addBrowserView(doubaoView)
+        // Hide the doubao page visually via CSS so user doesn't see it,
+        // while Chromium still performs full layout/rendering for DOM scraping.
+        ;(global as any).__importCssKey = await doubaoView.webContents.insertCSS(
+          'html, body, #root, #app { opacity: 0 !important; pointer-events: none !important; }'
+        )
+        // Wait for page to re-layout after being added back
+        await new Promise((r) => setTimeout(r, 3000))
+      }
 
+      // ═══ Check for cached API data from fetch interceptor ═══
       let apiConversations: { id: string; title: string; created_at?: string; updated_at?: string }[] = []
 
       // Check if we have cached API list data from the fetch interceptor
@@ -1346,118 +1372,15 @@ export function registerIpcHandlers(): void {
         }
       }
 
-      if (apiConversations.length === 0) {
-        // Call /im/chain/recent_conv API with correct POST format + Agw-Js-Conv header
-        try {
-          apiConversations = await doubaoView.webContents.executeJavaScript(`
-            (async () => {
-              try {
-                var allConvs = [];
-                var convVersion = 0;
-                var hasMore = true;
-                var pages = 0;
-                var params = 'version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version';
-
-                while (hasMore && pages < 50) {
-                  var body = {
-                    cmd: 3200,
-                    uplink_body: {
-                      pull_recent_conv_chain_uplink_body: {
-                        limit: 20,
-                        message_count_per_conv: 0,
-                        api_version: 1,
-                        conv_version: convVersion,
-                        direction: convVersion === 0 ? 3 : 2,
-                        option: {
-                          not_need_message: true,
-                          need_complete_conversation: true,
-                          need_coco_conversation: true,
-                          need_coco_bot: true
-                        }
-                      }
-                    },
-                    sequence_id: crypto.randomUUID(),
-                    channel: 2,
-                    version: '1'
-                  };
-
-                  var resp = await fetch('/im/chain/recent_conv?' + params, {
-                    method: 'POST',
-                    credentials: 'include',
-                    headers: {
-                      'Content-Type': 'application/json; encoding=utf-8',
-                      'Agw-Js-Conv': 'str'
-                    },
-                    body: JSON.stringify(body)
-                  });
-
-                  var data = await resp.json();
-                  if (data.status_code && data.status_code !== 0) break;
-
-                  var dl = data.downlink_body && data.downlink_body.pull_recent_conv_chain_downlink_body;
-                  if (!dl) break;
-
-                  var cells = dl.cells || [];
-                  if (cells.length === 0) break;
-
-                  for (var ci = 0; ci < cells.length; ci++) {
-                    var conv = cells[ci].conversation;
-                    if (!conv || !conv.conversation_id) continue;
-                    var cid = String(conv.conversation_id);
-                    if (!/^\\d+$/.test(cid)) continue;
-
-                    // Parse timestamps (seconds or milliseconds)
-                    var ut = conv.update_time ? String(conv.update_time) : '';
-                    var ct = conv.create_time ? String(conv.create_time) : '';
-                    function tsToStr(ts) {
-                      if (!ts || !/^\\d{10,13}$/.test(ts)) return '';
-                      var ms = ts.length <= 10 ? Number(ts) * 1000 : Number(ts);
-                      var d = new Date(ms);
-                      var pad = function(n) { return n.toString().padStart(2, '0'); };
-                      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
-                    }
-
-                    allConvs.push({
-                      id: cid,
-                      title: conv.name || '',
-                      created_at: tsToStr(ct),
-                      updated_at: tsToStr(ut)
-                    });
-                  }
-
-                  hasMore = dl.has_more === true;
-                  if (hasMore && dl.next_conv_version) {
-                    convVersion = Number(dl.next_conv_version);
-                  } else {
-                    hasMore = false;
-                  }
-                  pages++;
-                }
-                return allConvs;
-              } catch(e) {
-                return [];
-              }
-            })()
-          `)
-        } catch (err: any) {
-          console.log('[import] API call failed:', err.message)
-        }
-      }
-
-      if (apiConversations.length > 0) {
-        console.log(`[import] API found ${apiConversations.length} conversations`)
-      } else {
-        console.log('[import] API interception found nothing')
-      }
+      console.log(`[import] Cached API data: ${apiConversations.length} conversations`)
 
       // ═══ PHASE 2: DOM scraping with SCROLL ACCUMULATION ═══
       // Doubao uses virtual scrolling — only ~20 items visible at a time.
       // We scroll the sidebar incrementally and accumulate all discovered IDs.
-      // Optimization: doubao sorts newest-first, so once we find items matching
-      // local DB timestamps, we can stop scrolling.
-      console.log('[import] Phase 2: DOM scraping with scroll accumulation...')
+      // Uses WheelEvent (required for doubao virtual scroll to trigger lazy loading).
+      console.log('[import] Phase 2: DOM scraping with wheel-event scroll accumulation...')
 
-      // Pre-fetch local timestamps for early termination during scroll
+      // Pre-fetch local timestamps for early termination during scroll (full mode only)
       const localTimestamps = getLocalTimestampMap()
       console.log(`[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
 
@@ -1467,9 +1390,6 @@ export function registerIpcHandlers(): void {
       // Find scrollable sidebar container
       const containerInfo = await doubaoView.webContents.executeJavaScript(`
         (() => {
-          // Strategy 1: Find scroll-capable parent of any chat link
-          // Doubao uses virtual scroll, so scrollHeight may equal clientHeight.
-          // Detect by: overflowY is auto/scroll/overlay + contains multiple chat links + reasonable height.
           var anyLink = document.querySelector('a[href*="/chat/"]');
           if (anyLink) {
             var p = anyLink.parentElement;
@@ -1487,7 +1407,6 @@ export function registerIpcHandlers(): void {
               p = p.parentElement;
             }
           }
-          // Strategy 2: Brute force scan
           var allEls = document.querySelectorAll('div, nav, aside');
           for (var el of allEls) {
             var rect = el.getBoundingClientRect();
@@ -1505,14 +1424,18 @@ export function registerIpcHandlers(): void {
               }
             }
           }
+          // Fallback: if no scroll container found, use body
+          var bodyLinks = document.querySelectorAll('a[href*="/chat/"]');
+          if (bodyLinks.length >= 2) {
+            document.body.setAttribute('data-douxia-sidebar', 'true');
+            return { found: true, strategy: 'body-fallback', scrollHeight: document.documentElement.scrollHeight, clientHeight: window.innerHeight, chatLinks: bodyLinks.length };
+          }
           return { found: false };
         })()
       `)
       console.log('[import] Sidebar container:', JSON.stringify(containerInfo))
 
-      // Script: collect visible items into accumulator + scroll down using wheel events
-      // NOTE: scrollTop assignment does NOT trigger doubao's virtual scroll handler.
-      // We must dispatch WheelEvent to trigger lazy loading of more conversation items.
+      // Collect + scroll script using WheelEvent (required for doubao virtual scroll)
       const collectAndScrollScript = `
         (() => {
           document.querySelectorAll('a[href*="/chat/"]').forEach(function(link) {
@@ -1530,13 +1453,11 @@ export function registerIpcHandlers(): void {
           });
           var container = document.querySelector('[data-douxia-sidebar="true"]');
           if (container) {
-            // Use WheelEvent to trigger virtual scroll loading
+            var step = Math.max(200, container.clientHeight * 0.5);
             container.dispatchEvent(new WheelEvent('wheel', {
-              deltaY: 300, deltaMode: 0, bubbles: true, cancelable: true
+              deltaY: step, deltaMode: 0, bubbles: true, cancelable: true
             }));
-            // Also set scrollTop as fallback
-            container.scrollTop += container.clientHeight * 0.7;
-            // Dispatch scroll event (React virtualizers often listen on this)
+            container.scrollTop += step;
             container.dispatchEvent(new Event('scroll', { bubbles: true }));
           }
           return Object.keys(window.__douxia_collected).length;
@@ -1548,9 +1469,11 @@ export function registerIpcHandlers(): void {
         await doubaoView.webContents.executeJavaScript(`
           void (() => {
             var c = document.querySelector('[data-douxia-sidebar="true"]');
-            if (c) {
+            if (c && c !== document.body) {
               c.scrollTop = 0;
               c.dispatchEvent(new WheelEvent('wheel', { deltaY: -9999, deltaMode: 0, bubbles: true }));
+            } else {
+              window.scrollTo(0, 0);
             }
           })()
         `)
@@ -1561,25 +1484,21 @@ export function registerIpcHandlers(): void {
       let totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
       console.log(`[import] Initial collection: ${totalCollected} conversations`)
 
-      // Quick fiber check function: check if the last few visible links have timestamps matching local DB
-      // Returns true if we can stop scrolling (found matching timestamps = all older items are unchanged)
-      // Also checks that ALL visible conversations exist in the local DB — if any are missing, must keep scrolling
-      const localTsJson = JSON.stringify(Object.fromEntries(localTimestamps))
-      const checkCanStopScrolling = async (): Promise<boolean> => {
-        if (localTimestamps.size === 0) return false
-        const matchResult = await doubaoView.webContents.executeJavaScript(`
+      // Check if we can skip scrolling (full mode only)
+      let scrollEarlyStop = false
+      if (!titlesOnly && !messagesOnly && totalCollected > 0 && localTimestamps.size > 0) {
+        // Full mode: early stop check
+        const localTsJson = JSON.stringify(Object.fromEntries(localTimestamps))
+        const canStop = await doubaoView.webContents.executeJavaScript(`
           (() => {
             var localTs = ${localTsJson};
             var links = document.querySelectorAll('a[href*="/chat/"]');
-            // First: check if any visible conversation is NOT in the local DB (= needs import)
             for (var link of links) {
               var href = link.getAttribute('href') || '';
               var m = href.match(/\\/chat\\/(\\d+)/);
               if (!m) continue;
-              var convId = m[1];
-              if (!localTs[convId]) return -1; // Missing from DB — must not stop
+              if (!localTs[m[1]]) return -1;
             }
-            // Check the last few visible links (bottom of current scroll)
             var lastLinks = Array.from(links).slice(-5);
             var matched = 0;
             for (var link of lastLinks) {
@@ -1588,7 +1507,6 @@ export function registerIpcHandlers(): void {
               if (!m) continue;
               var convId = m[1];
               if (!localTs[convId]) continue;
-              // Get fiber update_time
               var fiberKey = Object.keys(link).find(function(k) { return k.startsWith('__reactFiber'); });
               if (!fiberKey) continue;
               try {
@@ -1614,17 +1532,9 @@ export function registerIpcHandlers(): void {
             return matched;
           })()
         `)
-        return matchResult >= 2 // If 2+ of last 5 match, safe to stop (but -1 means missing conv found)
-      }
-
-      // Check if we can skip scrolling entirely
-      let scrollEarlyStop = false
-      if (totalCollected > 0 && localTimestamps.size > 0) {
-        scrollEarlyStop = await checkCanStopScrolling()
+        scrollEarlyStop = canStop >= 2
         if (scrollEarlyStop) {
           console.log(`[import] Early stop: last visible items match local DB, skipping scroll`)
-        } else {
-          console.log(`[import] Cannot early stop: some conversations need import`)
         }
       }
 
@@ -1632,39 +1542,43 @@ export function registerIpcHandlers(): void {
         let noChangeRounds = 0
         let previousCount = totalCollected
         let expandAttempts = 0
-        const MAX_EXPAND = 3
+        const MAX_EXPAND = 5
+        const MAX_ROUNDS = titlesOnly || messagesOnly ? 500 : 500
 
-        for (let attempt = 0; attempt < 500; attempt++) {
-          await new Promise((r) => setTimeout(r, 600))
+        for (let attempt = 0; attempt < MAX_ROUNDS; attempt++) {
+          await new Promise((r) => setTimeout(r, 400))
           totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
 
           if (totalCollected === previousCount) {
             noChangeRounds++
 
-            // Log scroll position on first stall for debugging
             if (noChangeRounds === 1) {
               const scrollInfo = await doubaoView.webContents.executeJavaScript(`
                 (() => {
                   var c = document.querySelector('[data-douxia-sidebar="true"]');
-                  if (!c) return 'no container';
+                  if (!c || c === document.body) return 'body scroll, links=' + document.querySelectorAll('a[href*="/chat/"]').length;
                   return 'scrollTop=' + c.scrollTop + ' scrollHeight=' + c.scrollHeight + ' clientHeight=' + c.clientHeight + ' links=' + document.querySelectorAll('a[href*="/chat/"]').length;
                 })()
               `)
               console.log(`[import] Scroll stalled: ${scrollInfo}, collected: ${totalCollected}`)
 
-              // Try rapid wheel events to aggressively trigger virtual scroll
+              // Aggressive wheel burst to trigger virtual scroll
               await doubaoView.webContents.executeJavaScript(`
                 void (() => {
                   var c = document.querySelector('[data-douxia-sidebar="true"]');
                   if (!c) return;
-                  for (var i = 0; i < 5; i++) {
-                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, deltaMode: 0, bubbles: true, cancelable: true }));
+                  for (var i = 0; i < 10; i++) {
+                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, deltaMode: 0, bubbles: true, cancelable: true }));
+                  }
+                  if (c !== document.body) {
+                    c.scrollTop = c.scrollHeight;
+                  } else {
+                    window.scrollTo(0, document.documentElement.scrollHeight);
                   }
                   c.dispatchEvent(new Event('scroll', { bubbles: true }));
                 })()
               `)
-              await new Promise((r) => setTimeout(r, 1000))
-              // Re-collect after aggressive scroll
+              await new Promise((r) => setTimeout(r, 1500))
               totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
               if (totalCollected > previousCount) {
                 previousCount = totalCollected
@@ -1673,14 +1587,13 @@ export function registerIpcHandlers(): void {
               }
             }
 
-            // Try expanding collapsed date groups when scroll stalls (max 3 times)
-            if (noChangeRounds === 5 && expandAttempts < MAX_EXPAND) {
+            // Try expanding collapsed sections when scroll stalls
+            if (noChangeRounds === 4 && expandAttempts < MAX_EXPAND) {
               expandAttempts++
               const countBefore = totalCollected
               await doubaoView.webContents.executeJavaScript(`
                 (() => {
                   var container = document.querySelector('[data-douxia-sidebar="true"]') || document.body;
-                  // Only click actual "load more" buttons, NOT aria-expanded items
                   var btns = container.querySelectorAll('button, [role="button"]');
                   for (var btn of btns) {
                     var text = (btn.textContent || '').trim();
@@ -1696,13 +1609,18 @@ export function registerIpcHandlers(): void {
                 })()
               `)
               await new Promise((r) => setTimeout(r, 2000))
-              // Scroll to bottom with wheel event to trigger lazy load
+              // Scroll to bottom with wheel burst
               await doubaoView.webContents.executeJavaScript(`
                 void (() => {
                   var c = document.querySelector('[data-douxia-sidebar="true"]');
-                  if (c) {
+                  if (!c) return;
+                  for (var i = 0; i < 5; i++) {
+                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 500, deltaMode: 0, bubbles: true }));
+                  }
+                  if (c !== document.body) {
                     c.scrollTop = c.scrollHeight;
-                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 9999, deltaMode: 0, bubbles: true }));
+                  } else {
+                    window.scrollTo(0, document.documentElement.scrollHeight);
                   }
                 })()
               `)
@@ -1718,7 +1636,7 @@ export function registerIpcHandlers(): void {
               }
             }
 
-            if (noChangeRounds >= 8) {
+            if (noChangeRounds >= (titlesOnly || messagesOnly ? 12 : 8)) {
               console.log(`[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
               break
             }
@@ -1729,10 +1647,53 @@ export function registerIpcHandlers(): void {
             }
             previousCount = totalCollected
 
-            // Check if bottom items match local DB — if so, no need to scroll further
-            if (localTimestamps.size > 0) {
-              const canStop = await checkCanStopScrolling()
-              if (canStop) {
+            // Full mode early stop: check if bottom items match local DB
+            if (!titlesOnly && !messagesOnly && localTimestamps.size > 0 && attempt > 5) {
+              const localTsJson = JSON.stringify(Object.fromEntries(localTimestamps))
+              const canStop = await doubaoView.webContents.executeJavaScript(`
+                (() => {
+                  var localTs = ${localTsJson};
+                  var links = document.querySelectorAll('a[href*="/chat/"]');
+                  for (var link of links) {
+                    var href = link.getAttribute('href') || '';
+                    var m = href.match(/\\/chat\\/(\\d+)/);
+                    if (!m) continue;
+                    if (!localTs[m[1]]) return -1;
+                  }
+                  var lastLinks = Array.from(links).slice(-5);
+                  var matched = 0;
+                  for (var link of lastLinks) {
+                    var href = link.getAttribute('href') || '';
+                    var m = href.match(/\\/chat\\/(\\d+)/);
+                    if (!m) continue;
+                    var convId = m[1];
+                    if (!localTs[convId]) continue;
+                    var fiberKey = Object.keys(link).find(function(k) { return k.startsWith('__reactFiber'); });
+                    if (!fiberKey) continue;
+                    try {
+                      var fiber = link[fiberKey];
+                      var f = fiber;
+                      for (var d = 0; d < 15 && f; d++) {
+                        if (f.memoizedProps) {
+                          var data = f.memoizedProps.conversation || f.memoizedProps.item || f.memoizedProps.data;
+                          if (data && data.conversation_id && data.update_time) {
+                            var ut = String(data.update_time);
+                            var ms = ut.length <= 10 ? Number(ut) * 1000 : Number(ut);
+                            var dt = new Date(ms);
+                            var pad = function(n) { return n.toString().padStart(2, '0'); };
+                            var ts = dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) + ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes()) + ':' + pad(dt.getSeconds());
+                            if (localTs[convId] === ts) matched++;
+                            break;
+                          }
+                        }
+                        f = f.return;
+                      }
+                    } catch(e) {}
+                  }
+                  return matched;
+                })()
+              `)
+              if (canStop >= 2) {
                 console.log(`[import] Scroll early stop at ${totalCollected} items: bottom items match local DB`)
                 break
               }
@@ -1857,6 +1818,45 @@ export function registerIpcHandlers(): void {
       const skipped: string[] = []
       const errors: string[] = []
 
+      // ═══ STAGE 1 (titles-only): Insert titles only and return ═══
+      if (titlesOnly) {
+        console.log(`[import] Titles-only mode: importing ${sidebarItems.length} titles`)
+        let titleCount = 0
+        for (let i = 0; i < sidebarItems.length; i++) {
+          const item = sidebarItems[i]
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('capture:import-progress', {
+              current: i + 1,
+              total: sidebarItems.length,
+              title: item.title
+            })
+          }
+          try {
+            upsertConversationMeta({
+              doubao_id: item.id,
+              vendor: 'doubao',
+              vendor_id: item.id,
+              title: item.title || '未命名对话',
+              source_url: `https://www.doubao.com/chat/${item.id}`,
+              created_at: item.created_at,
+              updated_at: item.updated_at
+            })
+            titleCount++
+          } catch (err: any) {
+            console.error(`[import] Error inserting title "${item.title}":`, err.message)
+            errors.push(`${item.title}: ${err.message}`)
+          }
+        }
+        return ok({
+          total: sidebarItems.length,
+          imported: titleCount,
+          skipped: 0,
+          errors: errors.length,
+          errorDetails: errors,
+          mode: 'titles'
+        })
+      }
+
       // Step 2: For each conversation, check if unchanged, then navigate and scrape
       for (let i = 0; i < sidebarItems.length; i++) {
         const item = sidebarItems[i]
@@ -1875,10 +1875,13 @@ export function registerIpcHandlers(): void {
           }
 
           // ═══ SKIP CHECK: already imported with same doubao_id? ═══
+          // In messages mode, skip this optimization for title-only conversations
           const existingConv = getConversationByDoubaoId(item.id)
           // Check if existing data looks corrupt (all same role = bad scraping)
           const existingNeedsRescrape = existingConv && existingConv.message_count > 1 && hasCorruptRoles(existingConv.id)
-          if (existingConv && existingConv.message_count > 0 && !existingNeedsRescrape) {
+          // Title-only conversations need message import regardless of mode
+          const isTitleOnly = existingConv && existingConv.import_stage === 'titles'
+          if (!messagesOnly && existingConv && existingConv.message_count > 0 && !existingNeedsRescrape && !isTitleOnly) {
             // Fix title if sidebar has a better one (but don't touch updated_at here)
             if (item.title && item.title !== '未命名对话' && existingConv.title !== item.title) {
               updateConversationTimestamps(item.id, { title: item.title })
@@ -1939,7 +1942,12 @@ export function registerIpcHandlers(): void {
             if (apiMaxIdx >= 0 && apiMaxIdx <= existingConv.max_msg_index) {
               // Max index matches — conversation is unchanged.
               // Since sidebar is ordered newest-first, all subsequent
-              // conversations are older and also unchanged → break.
+              // conversations are older and also unchanged → break (full mode only).
+              if (messagesOnly) {
+                console.log(`[import] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
+                skipped.push(item.title)
+                continue
+              }
               const remaining = sidebarItems.length - i
               console.log(`[import] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" (msgs=${existingConv.message_count}, maxIdx=${existingConv.max_msg_index}), skipping remaining ${remaining} older conversations`)
               for (let j = i; j < sidebarItems.length; j++) {
@@ -2225,6 +2233,16 @@ export function registerIpcHandlers(): void {
     } catch (err: any) {
       return fail('IMPORT_ERROR', err.message)
     } finally {
+      // Cleanup: restore opacity/cursor events, remove temporarily added view
+      if (!wasVisible && mainWindow && doubaoView && !doubaoView.webContents.isDestroyed()) {
+        try {
+          if ((global as any).__importCssKey) {
+            doubaoView.webContents.removeInsertedCSS((global as any).__importCssKey)
+            delete (global as any).__importCssKey
+          }
+          mainWindow.removeBrowserView(doubaoView)
+        } catch {}
+      }
       if (doubaoView && !doubaoView.webContents.isDestroyed()) {
         const autoEnabled = getSetting('auto_capture') === 'true'
         if (autoEnabled) {
@@ -2240,7 +2258,10 @@ export function registerIpcHandlers(): void {
    * Import all conversations from a vendor platform.
    * Uses the vendor's preload script for DOM/API specifics.
    */
-  ipcMain.handle('capture:import-all-vendor', async (_e, vendorName: string) => {
+  ipcMain.handle('capture:import-all-vendor', async (_e, vendorName: string, mode?: 'full' | 'titles' | 'messages') => {
+    const importMode = mode || 'full'
+    const titlesOnly = importMode === 'titles'
+    const messagesOnly = importMode === 'messages'
     const engine = getEngine(vendorName)
     if (!engine) return fail('UNKNOWN_VENDOR', `Unknown vendor: ${vendorName}`)
 
@@ -2536,6 +2557,44 @@ export function registerIpcHandlers(): void {
       const imported: string[] = []
       const skipped: string[] = []
       const errors: string[] = []
+
+      // ═══ STAGE 1 (titles-only): Insert titles only and return ═══
+      if (titlesOnly) {
+        console.log(`[import][${vendorName}] Titles-only mode: importing ${sidebarItems.length} titles`)
+        let titleCount = 0
+        for (let i = 0; i < sidebarItems.length; i++) {
+          const item = sidebarItems[i]
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('capture:import-progress', {
+              current: i + 1,
+              total: sidebarItems.length,
+              title: item.title
+            })
+          }
+          try {
+            upsertConversationMeta({
+              vendor: vendorName,
+              vendor_id: item.id,
+              title: item.title || '未命名对话',
+              source_url: `${engine.homeUrl.replace(/\/$/, '')}/chat/${item.id}`,
+              created_at: item.created_at,
+              updated_at: item.updated_at
+            })
+            titleCount++
+          } catch (err: any) {
+            console.error(`[import][${vendorName}] Error inserting title "${item.title}":`, err.message)
+            errors.push(`${item.title}: ${err.message}`)
+          }
+        }
+        return ok({
+          total: sidebarItems.length,
+          imported: titleCount,
+          skipped: 0,
+          errors: errors.length,
+          errorDetails: errors,
+          mode: 'titles'
+        })
+      }
       
       // For DeepSeek: extract userToken from page's localStorage for API calls
       let dsAuthToken: string | undefined
@@ -2576,9 +2635,12 @@ export function registerIpcHandlers(): void {
           }
 
           // ═══ SKIP CHECK: already imported with same vendor_id? ═══
+          // In messages mode, skip this optimization for title-only conversations
           const existingConv = getConversationByVendorId(vendorName, item.id)
           const existingNeedsRescrape = existingConv && existingConv.message_count > 1 && hasCorruptRoles(existingConv.id)
-          if (existingConv && existingConv.message_count > 0 && !existingNeedsRescrape) {
+          // Title-only conversations need message import regardless of mode
+          const isTitleOnly = existingConv && existingConv.import_stage === 'titles'
+          if (!messagesOnly && existingConv && existingConv.message_count > 0 && !existingNeedsRescrape && !isTitleOnly) {
             // Fix title if sidebar has a better one
             if (item.title && item.title !== '未命名对话' && existingConv.title !== item.title) {
               updateConversationTimestampsByVendor(vendorName, item.id, {
@@ -2594,6 +2656,11 @@ export function registerIpcHandlers(): void {
               const dbMaxIndex = existingConv.max_msg_index || 0
 
               if (apiMaxIndex <= dbMaxIndex && dbMaxIndex > 0) {
+                if (messagesOnly) {
+                  console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
+                  skipped.push(item.title)
+                  continue
+                }
                 const remaining = yuanbaoChatCount - i
                 console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — maxIndex ${apiMaxIndex} <= DB ${dbMaxIndex}, skipping remaining ${remaining} in chat group`)
                 for (let j = i + 1; j < yuanbaoChatCount; j++) {
@@ -2622,6 +2689,11 @@ export function registerIpcHandlers(): void {
             } else {
               // Check if timestamps match (for non-Yuanbao/DeepSeek or when maxIndex not available)
               if (item.updated_at && existingConv.updated_at === item.updated_at) {
+                if (messagesOnly) {
+                  console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
+                  skipped.push(item.title)
+                  continue
+                }
                 const remaining = sidebarItems.length - i
                 console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: MATCH "${item.title}" — timestamps identical, skipping remaining ${remaining} conversations`)
                 for (let j = i; j < sidebarItems.length; j++) {
@@ -2989,7 +3061,8 @@ export function registerIpcHandlers(): void {
           // If this is a project group conversation and message count matches DB, skip remaining in group
           if (vendorName === 'yuanbao' && !yuanbaoMaxIndexMap.has(item.id)) {
             const existingForGroupCheck = getConversationByVendorId(vendorName, item.id)
-            if (existingForGroupCheck && existingForGroupCheck.message_count > 0 && messages.length === existingForGroupCheck.message_count) {
+            const isTitleOnlyForGroup = existingForGroupCheck && existingForGroupCheck.import_stage === 'titles'
+            if (!messagesOnly && !isTitleOnlyForGroup && existingForGroupCheck && existingForGroupCheck.message_count > 0 && messages.length === existingForGroupCheck.message_count) {
               const groupRange = yuanbaoProjectGroupRanges.find(g => i >= g.start && i < g.end)
               if (groupRange) {
                 const groupRemaining = groupRange.end - i
@@ -3014,7 +3087,8 @@ export function registerIpcHandlers(): void {
           // If message count matches DB, skip all remaining conversations.
           if (vendorName === 'deepseek') {
             const existingForDsCheck = getConversationByVendorId(vendorName, item.id)
-            if (existingForDsCheck && existingForDsCheck.message_count > 0 && messages.length === existingForDsCheck.message_count) {
+            const isTitleOnlyForDs = existingForDsCheck && existingForDsCheck.import_stage === 'titles'
+            if (!messagesOnly && !isTitleOnlyForDs && existingForDsCheck && existingForDsCheck.message_count > 0 && messages.length === existingForDsCheck.message_count) {
               const remaining = sidebarItems.length - i
               console.log(`[import][deepseek] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
               for (let j = i + 1; j < sidebarItems.length; j++) {
@@ -3030,7 +3104,8 @@ export function registerIpcHandlers(): void {
           // If message count matches DB, skip all remaining conversations.
           if (vendorName === 'gpt') {
             const existingForGptCheck = getConversationByVendorId(vendorName, item.id)
-            if (existingForGptCheck && existingForGptCheck.message_count > 0 && messages.length === existingForGptCheck.message_count) {
+            const isTitleOnlyForGpt = existingForGptCheck && existingForGptCheck.import_stage === 'titles'
+            if (!messagesOnly && !isTitleOnlyForGpt && existingForGptCheck && existingForGptCheck.message_count > 0 && messages.length === existingForGptCheck.message_count) {
               const remaining = sidebarItems.length - i
               console.log(`[import][gpt] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
               for (let j = i + 1; j < sidebarItems.length; j++) {

@@ -494,12 +494,24 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
     const maxScrollAttempts = 150
 
     for (let attempt = 0; attempt < maxScrollAttempts; attempt++) {
-      // Scroll down in increments
-      container.scrollTop += container.clientHeight * 0.7
+      // Scroll down incrementally using WheelEvent (required for doubao virtual scroll)
+      const scrollStep = container.clientHeight * 0.6
+      container.dispatchEvent(new WheelEvent('wheel', {
+        deltaY: scrollStep,
+        deltaMode: 0,
+        bubbles: true,
+        cancelable: true
+      }))
+      container.scrollTop += scrollStep
+      container.dispatchEvent(new Event('scroll', { bubbles: true }))
 
       // Periodically try absolute bottom and expand buttons
       if (attempt % 10 === 9) {
+        for (let w = 0; w < 5; w++) {
+          container.dispatchEvent(new WheelEvent('wheel', { deltaY: 400, deltaMode: 0, bubbles: true, cancelable: true }))
+        }
         container.scrollTop = container.scrollHeight
+        container.dispatchEvent(new Event('scroll', { bubbles: true }))
         await expandAllSidebarSections()
       }
 
@@ -510,8 +522,26 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
 
       if (currentItems.length === previousCount) {
         noChangeRounds++
-        if (noChangeRounds >= 5) {
-          console.log(`[douxia] ${containerInfo}: no new items after 5 rounds. Total: ${currentItems.length}`)
+        // On first stall, try aggressive wheel scrolling
+        if (noChangeRounds === 1) {
+          console.log(`[douxia] ${containerInfo}: stall at ${currentItems.length} items, scrollTop=${container.scrollTop}/${container.scrollHeight}`)
+          for (let w = 0; w < 10; w++) {
+            container.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, deltaMode: 0, bubbles: true, cancelable: true }))
+            await new Promise((r) => setTimeout(r, 100))
+          }
+          container.scrollTop = container.scrollHeight
+          container.dispatchEvent(new Event('scroll', { bubbles: true }))
+          await new Promise((r) => setTimeout(r, 800))
+          await expandAllSidebarSections()
+          currentItems = scrapeSidebarConversations()
+          if (currentItems.length > previousCount) {
+            noChangeRounds = 0
+            previousCount = currentItems.length
+            continue
+          }
+        }
+        if (noChangeRounds >= 8) {
+          console.log(`[douxia] ${containerInfo}: no new items after ${noChangeRounds} rounds. Total: ${currentItems.length}`)
           break
         }
       } else {

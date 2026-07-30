@@ -3,7 +3,7 @@ import { join } from 'path'
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['e2e.spec.ts', 'yuanbao-import.spec.ts'],
+  testMatch: ['e2e.spec.ts', 'yuanbao-import.spec.ts', 'import-pagination.spec.ts'],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,

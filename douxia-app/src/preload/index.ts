@@ -108,8 +108,9 @@ contextBridge.exposeInMainWorld('api', {
   // Capture
   capture: {
     manual: () => ipcRenderer.invoke('capture:manual'),
-    importAll: () => ipcRenderer.invoke('capture:import-all'),
-    importAllVendor: (vendorName: string) => ipcRenderer.invoke('capture:import-all-vendor', vendorName),
+    importAll: (mode?: 'full' | 'titles' | 'messages') => ipcRenderer.invoke('capture:import-all', mode),
+    importAllVendor: (vendorName: string, mode?: 'full' | 'titles' | 'messages') =>
+      ipcRenderer.invoke('capture:import-all-vendor', vendorName, mode),
     status: () => ipcRenderer.invoke('capture:status'),
     onCaptured: (callback: (data: any) => void) => {
       const handler = (_e: any, data: any) => callback(data)
