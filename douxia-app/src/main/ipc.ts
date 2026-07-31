@@ -1318,25 +1318,70 @@ export function registerIpcHandlers(): void {
         await new Promise((r) => setTimeout(r, 3000))
       }
 
-      // ═══ Temporarily make view renderable for DOM scraping ═══
+      // ═══ Show compact child window for import (UX feedback) ═══
       // When the vendor view is hidden (removed from window via removeBrowserView),
       // Chromium stops rendering/layout, so React virtual scroll can't lazy-load items.
-      // We must add it back with proper bounds so the page continues to render.
-      // Use setOpacity(0) to make it invisible to the user while Chromium still
-      // performs full layout/rendering. setIgnoreCursorEvents passes clicks through.
+      // We create a small child window to host the doubao view during import.
+      // This gives the user visual feedback (scrolling sidebar) while keeping
+      // the main app fully interactive.
       wasVisible = mainWindow?.getBrowserViews().includes(doubaoView) ?? false
-      const [mainWidth, mainHeight] = mainWindow ? mainWindow.getContentSize() : [1200, 800]
+      let importWindow: BrowserWindow | null = null
       if (!wasVisible && mainWindow) {
-        console.log('[import] Temporarily adding doubao view to window for rendering (invisible)...')
-        doubaoView.setBounds({ x: 0, y: 0, width: Math.max(800, mainWidth), height: Math.max(600, mainHeight) })
-        mainWindow.addBrowserView(doubaoView)
-        // Hide the doubao page visually via CSS so user doesn't see it,
-        // while Chromium still performs full layout/rendering for DOM scraping.
-        ;(global as any).__importCssKey = await doubaoView.webContents.insertCSS(
-          'html, body, #root, #app { opacity: 0 !important; pointer-events: none !important; }'
-        )
-        // Wait for page to re-layout after being added back
-        await new Promise((r) => setTimeout(r, 3000))
+        console.log('[import] Creating compact import window...')
+        const mainBounds = mainWindow.getBounds()
+        const winW = 320, winH = 480
+        // Position inside main window's bottom-right corner
+        importWindow = new BrowserWindow({
+          width: winW, height: winH,
+          x: mainBounds.x + mainBounds.width - winW - 20,
+          y: mainBounds.y + mainBounds.height - winH - 60,
+          title: 'Importing conversations...',
+          frame: true, resizable: false,
+          minimizable: false, maximizable: false, closable: false,
+          skipTaskbar: true,
+          show: false,
+          webPreferences: { nodeIntegration: false, contextIsolation: true }
+        })
+        // Prevent Chromium from throttling rendering when window is occluded
+        importWindow.webContents.setBackgroundThrottling(false)
+        doubaoView.webContents.setBackgroundThrottling(false)
+        // Load a simple progress overlay
+        importWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`
+          <!DOCTYPE html><html><head><style>
+            * { margin:0; padding:0; box-sizing:border-box; }
+            body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f5f5f5; }
+            .bar { padding: 10px 14px; display: flex; align-items: center; gap: 8px; background: #333; color: #fff; }
+            .spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+            @keyframes spin { to { transform: rotate(360deg); } }
+            .text { font-size: 13px; }
+            .count { font-size: 12px; color: rgba(255,255,255,0.6); margin-left: auto; }
+          </style></head><body>
+            <div class="bar">
+              <div class="spinner"></div>
+              <span class="text" id="status">Importing conversations...</span>
+              <span class="count" id="count"></span>
+            </div>
+          </body></html>
+        `)}`)
+        // Add doubao view below the progress bar
+        doubaoView.setBounds({ x: 0, y: 38, width: winW, height: winH - 38 })
+        importWindow.addBrowserView(doubaoView)
+        importWindow.show()
+        ;(global as any).__importWindow = importWindow
+        // Wait for layout
+        await new Promise((r) => setTimeout(r, 2000))
+      }
+
+      // Helper to update import window progress
+      const updateImportProgress = (count: number) => {
+        try {
+          const win = (global as any).__importWindow as BrowserWindow | null
+          if (win && !win.isDestroyed()) {
+            win.webContents.executeJavaScript(`
+              document.getElementById('count').textContent = '${count}';
+            `).catch(() => {})
+          }
+        } catch {}
       }
 
       // ═══ Check for cached API data from fetch interceptor ═══
@@ -1483,6 +1528,7 @@ export function registerIpcHandlers(): void {
       // Collect from initial position
       let totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
       console.log(`[import] Initial collection: ${totalCollected} conversations`)
+      updateImportProgress(totalCollected)
 
       // Check if we can skip scrolling (full mode only)
       let scrollEarlyStop = false
@@ -1548,6 +1594,7 @@ export function registerIpcHandlers(): void {
         for (let attempt = 0; attempt < MAX_ROUNDS; attempt++) {
           await new Promise((r) => setTimeout(r, 400))
           totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
+          if (attempt % 3 === 0) updateImportProgress(totalCollected)
 
           if (totalCollected === previousCount) {
             noChangeRounds++
@@ -1638,6 +1685,7 @@ export function registerIpcHandlers(): void {
 
             if (noChangeRounds >= (titlesOnly || messagesOnly ? 12 : 8)) {
               console.log(`[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
+              updateImportProgress(totalCollected)
               break
             }
           } else {
@@ -2233,15 +2281,16 @@ export function registerIpcHandlers(): void {
     } catch (err: any) {
       return fail('IMPORT_ERROR', err.message)
     } finally {
-      // Cleanup: restore opacity/cursor events, remove temporarily added view
-      if (!wasVisible && mainWindow && doubaoView && !doubaoView.webContents.isDestroyed()) {
+      // Cleanup: close import window, restore doubao view
+      if (!wasVisible && doubaoView && !doubaoView.webContents.isDestroyed()) {
         try {
-          if ((global as any).__importCssKey) {
-            doubaoView.webContents.removeInsertedCSS((global as any).__importCssKey)
-            delete (global as any).__importCssKey
+          const iw = (global as any).__importWindow as BrowserWindow | null
+          if (iw && !iw.isDestroyed()) {
+            iw.removeBrowserView(doubaoView)
+            iw.close()
           }
-          mainWindow.removeBrowserView(doubaoView)
         } catch {}
+        ;(global as any).__importWindow = null
       }
       if (doubaoView && !doubaoView.webContents.isDestroyed()) {
         const autoEnabled = getSetting('auto_capture') === 'true'
