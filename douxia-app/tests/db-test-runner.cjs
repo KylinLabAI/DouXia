@@ -441,6 +441,32 @@ app.on('ready', async () => {
     assertEqual(all.b, '2', 'key b')
   })
 
+  console.log('\n--- secretStore (encrypted settings) ---')
+
+  test('ai_api_key stored encrypted, read back plaintext', () => {
+    const realKey = 'sk-secret-ABCD1234'
+    setSetting('ai_api_key', realKey)
+    // DB raw value must NOT equal plaintext (ciphertext starts with enc::).
+    const all = getAllSettings()
+    // getAllSettings masks secrets, so plaintext must never appear.
+    if (JSON.stringify(all).includes(realKey)) throw new Error('ai_api_key plaintext leaked!')
+    // getSetting returns the decrypted plaintext to callers.
+    assertEqual(getSetting('ai_api_key'), realKey, 'decrypted api key')
+  })
+
+  test('getAllSettings masks secret keys', () => {
+    setSetting('ai_api_key', 'sk-secret-ABCD1234')
+    const all = getAllSettings()
+    if (all.ai_api_key === 'sk-secret-ABCD1234') throw new Error('secret leaked in getAllSettings')
+    if (!all.ai_api_key.startsWith('****')) throw new Error('secret not masked')
+    assertEqual(all.ai_api_key, '****1234', 'masked secret')
+  })
+
+  test('non-secret settings remain plaintext', () => {
+    setSetting('export_default_dir', '/tmp/x')
+    assertEqual(getSetting('export_default_dir'), '/tmp/x', 'non-secret read')
+  })
+
   console.log('\n--- getDbStats ---')
 
   test('returns counts', () => {

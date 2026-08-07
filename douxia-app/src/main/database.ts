@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import { join } from 'path'
 import { v4 as uuidv4 } from 'uuid'
+import { isSecretKey, encryptSecret, decryptSecret } from './secretStore'
 
 // db instance stored in globalThis to prevent Rollup module-variable splitting
 function db(): Database.Database { return (globalThis as any).__douxia_db }
@@ -737,20 +738,39 @@ export function updateConversationSummary(id: string, summary: string): void {
 
 export function getSetting(key: string): string | null {
   const row = db().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
-  return row ? row.value : null
+  if (!row) return null
+  // Secret keys are stored encrypted; decrypt transparently for callers.
+  if (isSecretKey(key)) {
+    return decryptSecret(row.value)
+  }
+  return row.value
 }
 
 export function setSetting(key: string, value: string): void {
-  db().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value)
+  // Secret keys are encrypted at rest before being written to the DB.
+  const stored = isSecretKey(key) ? encryptSecret(value) : value
+  db().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, stored)
 }
 
 export function getAllSettings(): Record<string, string> {
   const rows = db().prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[]
   const result: Record<string, string> = {}
   for (const row of rows) {
-    result[row.key] = row.value
+    if (isSecretKey(row.key)) {
+      // DB holds ciphertext; expose only a mask to the renderer (never the plaintext).
+      const plain = decryptSecret(row.value)
+      result[row.key] = plain ? maskSecret(plain) : ''
+    } else {
+      result[row.key] = row.value
+    }
   }
   return result
+}
+
+/** Mask a secret for display, keeping only the last 4 chars visible. */
+function maskSecret(plain: string): string {
+  if (plain.length <= 4) return '****'
+  return '****' + plain.slice(-4)
 }
 
 /**
