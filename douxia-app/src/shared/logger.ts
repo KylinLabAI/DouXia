@@ -1,0 +1,189 @@
+/**
+ * DouXia unified logger (TypeScript, Electron app).
+ *
+ * Contract: logger-architect — L0 local rotating JSON envelope.
+ *
+ * Main process (Node available) writes rotating JSON files via pino + pino-roll.
+ * Renderer / preload (browser env) use an in-memory ring + console; the
+ * envelope shape is identical across both targets.
+ */
+import { hostname } from "os";
+
+const SERVICE = "douxia-app";
+
+const REDACT_KEYS = new Set([
+  "password", "token", "authorization", "secret", "cookie",
+  "ssn", "id_card", "phone", "email", "api_key",
+]);
+
+const RING_SIZE = 500;
+const ring: string[] = [];
+
+let traceId = "no-trace";
+let deviceId: string | null = null;
+
+function shortHost(): string {
+  try {
+    return hostname().split(".")[0] || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function loadDeviceId(): string {
+  if (deviceId) return deviceId;
+  const raw = shortHost();
+  // Contract: sha256(short hostname)[:16] (matches Python / Rust / Dart).
+  const { createHash } = require("crypto");
+  const id = createHash("sha256").update(raw).digest("hex").slice(0, 16);
+  deviceId = id;
+  return id;
+}
+
+export function setTraceId(id: string | null): void {
+  traceId = id ?? "no-trace";
+}
+export function getTraceId(): string {
+  return traceId;
+}
+
+function redact(fields: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(fields)) out[k] = REDACT_KEYS.has(k.toLowerCase()) ? "***" : fields[k];
+  return out;
+}
+
+function buildRecord(
+  level: string,
+  component: string,
+  message: string,
+  fields: Record<string, unknown>,
+) {
+  return {
+    timestamp: new Date().toISOString(),
+    level,
+    service: SERVICE,
+    trace_id: traceId,
+    span_id: null,
+    device_id: loadDeviceId(),
+    logger: component,
+    message,
+    fields: redact(fields),
+  };
+}
+
+// ---- Browser / renderer target (no node filesystem) -----------------------
+function browserLog(
+  level: "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL",
+  component: string,
+  message: string,
+  fields: Record<string, unknown> = {},
+): void {
+  const record = buildRecord(level, component, message, fields);
+  const line = JSON.stringify(record);
+  ring.push(line);
+  if (ring.length > RING_SIZE) ring.shift();
+  const fn = level === "ERROR" || level === "FATAL" ? console.error
+    : level === "WARN" ? console.warn : console.log;
+  fn(line);
+}
+
+// ---- Node / main process target (pino-roll rotating JSON) ------------------
+let pinoLog: typeof browserLog | null = null;
+
+try {
+  // Only resolved when run inside the Electron main process (Node).
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const pino = require("pino");
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const path = require("path");
+  const fs = require("fs");
+  const osMod = require("os");
+
+  const logDir = path.join(osMod.homedir(), ".douxia", "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  const device = loadDeviceId();
+  const stream = require("pino-roll")({
+    file: path.join(logDir, `${SERVICE}-`),
+    freq: "daily",
+    size: "10M",
+    maxFiles: 20,
+    mkdir: true,
+  });
+  const logger = pino(
+    {
+      level: "debug",
+      base: { service: SERVICE, device_id: device },
+      timestamp: pino.stdTimeFunctions.isoTime,
+      formatters: {
+        level: (label: string) => ({ level: label.toUpperCase() }),
+      },
+    },
+    stream,
+  );
+  pinoLog = (level, component, message, fields = {}) => {
+    const rec = redact(fields);
+    (logger as any)[level.toLowerCase()]({ component, trace_id: traceId, ...rec }, message);
+  };
+} catch {
+  // pino / pino-roll not available (renderer / preload) — fall back to ring.
+  pinoLog = null;
+}
+
+const sink: typeof browserLog = pinoLog ?? browserLog;
+
+export function log(
+  level: "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL",
+  component: string,
+  message: string,
+  fields: Record<string, unknown> = {},
+): void {
+  sink(level, component, message, fields);
+}
+
+export const info = (c: string, m: string, f: Record<string, unknown> = {}) => log("INFO", c, m, f);
+export const warn = (c: string, m: string, f: Record<string, unknown> = {}) => log("WARN", c, m, f);
+export const error = (c: string, m: string, f: Record<string, unknown> = {}) => log("ERROR", c, m, f);
+export const debug = (c: string, m: string, f: Record<string, unknown> = {}) => log("DEBUG", c, m, f);
+
+export function exportRing(): string[] {
+  return [...ring];
+}
+
+/**
+ * Collapse a list of console.log-style arguments into a single string,
+ * mirroring how `console.log(a, b, c)` would render them (space-joined,
+ * objects JSON-stringified).
+ */
+function fmt(...args: unknown[]): string {
+  return args
+    .map((a) => {
+      if (typeof a === "string") return a;
+      if (a instanceof Error) return a.stack || a.message;
+      try {
+        return JSON.stringify(a);
+      } catch {
+        return String(a);
+      }
+    })
+    .join(" ");
+}
+
+/**
+ * Variadic helpers mirroring `console.log/warn/error/debug`.
+ * Accepts any number of arguments (like console) and joins them into a
+ * single message string. Use these to migrate `console.*` calls:
+ *   console.log(a, b)  ->  L.clog("component", a, b)
+ */
+export function clog(component: string, ...args: unknown[]): void {
+  info(component, fmt(...args));
+}
+export function clogWarn(component: string, ...args: unknown[]): void {
+  warn(component, fmt(...args));
+}
+export function clogError(component: string, ...args: unknown[]): void {
+  error(component, fmt(...args));
+}
+export function clogDebug(component: string, ...args: unknown[]): void {
+  debug(component, fmt(...args));
+}
