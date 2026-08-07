@@ -32,6 +32,15 @@ export const SECRET_KEYS = new Set<string>([
 /** Prefix marker for ciphertext so we can distinguish it from plaintext on read. */
 const CIPHER_PREFIX = 'enc::'
 
+/**
+ * Process-wide secret-storage health. The fallback (plaintext) path is INSECURE
+ * and must be surfaced to the user — it is NOT silent. UI should query
+ * getSecretStorageStatus() and show a hard warning when `encryptionActive` is false
+ * or `decryptFailed` is true. (See code-review follow-ups #1/#2/#5.)
+ */
+let encryptionActive = safeStorageAvailable()
+let decryptFailed = false
+
 function safeStorageAvailable(): boolean {
   try {
     return !!safeStorage && safeStorage.isEncryptionAvailable()
@@ -41,33 +50,50 @@ function safeStorageAvailable(): boolean {
 }
 
 /**
+ * Query secret-storage health for the UI.
+ *  - encryptionActive: false means secrets are (or would be) stored plaintext.
+ *  - decryptFailed: a ciphertext value could NOT be decrypted (keychain missing/
+ *       crashed/moved host) — the user's existing secret is currently unrecoverable.
+ */
+export function getSecretStorageStatus(): { encryptionActive: boolean; decryptFailed: boolean } {
+  return { encryptionActive, decryptFailed }
+}
+
+/**
  * Encrypt a plaintext string. Returns a prefixed ciphertext.
  *
  * FALLBACK (no OS keychain): safeStorage is unavailable (e.g. headless test,
  * Linux without libsecret, CI). We CANNOT encrypt, so the value is stored in
- * plaintext. This is an explicit, loudly-logged insecure path — NOT silent.
- * Callers in production must ensure the host provides a keychain; on Linux,
- * install `libsecret` (or `gnome-keyring`) so safeStorage.isEncryptionAvailable()
- * returns true.
+ * plaintext. This is an explicit, loudly-logged insecure path — NOT silent, and
+ * `encryptionActive` is set false so the UI can warn the user. We still persist
+ * the value (refusing would lose the user's config); callers must surface the
+ * warning. On Linux, install `libsecret` (or `gnome-keyring`) so encryption is on.
  */
 export function encryptSecret(plain: string): string {
   if (!safeStorageAvailable()) {
+    encryptionActive = false
     console.error(
       '[secretStore] ⚠️ SECURITY: safeStorage unavailable — secret will be stored in PLAINTEXT. ' +
       'Ensure an OS keychain is present (macOS Keychain / Windows Credential Manager / Linux libsecret).',
     )
     return plain
   }
+  encryptionActive = true
   try {
     const buf = safeStorage.encryptString(plain)
     return CIPHER_PREFIX + buf.toString('base64')
   } catch (e: any) {
+    encryptionActive = false
     console.error('[secretStore] ⚠️ SECURITY: encryption failed — storing secret in PLAINTEXT:', e?.message)
     return plain
   }
 }
 
-/** Decrypt a stored value. Handles ciphertext, legacy plaintext, and fallback plaintext. */
+/**
+ * Decrypt a stored value. Handles ciphertext, legacy plaintext, and fallback plaintext.
+ * Sets `decryptFailed` (surfaced to UI) when a ciphertext value cannot be decrypted,
+ * so the user knows their stored secret is currently unrecoverable — not silent.
+ */
 export function decryptSecret(stored: string | null): string | null {
   if (stored == null) return null
   if (!stored.startsWith(CIPHER_PREFIX)) {
@@ -75,14 +101,16 @@ export function decryptSecret(stored: string | null): string | null {
     return stored
   }
   if (!safeStorageAvailable()) {
-    console.warn('[secretStore] safeStorage unavailable — cannot decrypt stored secret.')
+    decryptFailed = true
+    console.error('[secretStore] ⚠️ SECURITY: safeStorage unavailable — cannot decrypt stored secret. The saved key is currently unrecoverable; re-enter it.')
     return null
   }
   try {
     const buf = Buffer.from(stored.slice(CIPHER_PREFIX.length), 'base64')
     return safeStorage.decryptString(buf)
   } catch (e: any) {
-    console.warn('[secretStore] decrypt failed, returning null:', e?.message)
+    decryptFailed = true
+    console.error('[secretStore] ⚠️ SECURITY: decrypt failed — saved secret unrecoverable:', e?.message)
     return null
   }
 }

@@ -35,8 +35,12 @@ app.on('ready', async () => {
     getSetting,
     setSetting,
     getAllSettings,
+    getDb,
+    getSecretStorageHealth,
     getDbStats
   } = require('../src/main/database')
+
+  const { encryptSecret } = require('../src/main/secretStore')
 
   const TEST_DB = path.join(__dirname, 'test-electron.db')
   let passed = 0
@@ -443,15 +447,24 @@ app.on('ready', async () => {
 
   console.log('\n--- secretStore (encrypted settings) ---')
 
-  test('ai_api_key stored encrypted, read back plaintext', () => {
+  test('encryptSecret returns enc:: ciphertext (never plaintext)', () => {
+    const cipher = encryptSecret('sk-secret-ABCD1234')
+    if (!cipher.startsWith('enc::')) throw new Error('encryptSecret did not produce ciphertext')
+    if (cipher.includes('sk-secret-ABCD1234')) throw new Error('encryptSecret leaked plaintext')
+  })
+
+  test('ai_api_key stored encrypted at rest (raw DB row), read back plaintext', () => {
     const realKey = 'sk-secret-ABCD1234'
     setSetting('ai_api_key', realKey)
-    // DB raw value must NOT equal plaintext (ciphertext starts with enc::).
-    const all = getAllSettings()
-    // getAllSettings masks secrets, so plaintext must never appear.
-    if (JSON.stringify(all).includes(realKey)) throw new Error('ai_api_key plaintext leaked!')
+    // DIRECT raw-DB assertion: the on-disk row must be ciphertext, NOT plaintext.
+    const raw = getDb().prepare('SELECT value FROM settings WHERE key = ?').get('ai_api_key')
+    if (raw.value === realKey) throw new Error('ai_api_key stored in plaintext at rest!')
+    if (!raw.value.startsWith('enc::')) throw new Error('ai_api_key raw row is not enc:: ciphertext')
+    if (raw.value.includes(realKey)) throw new Error('ai_api_key plaintext leaked in raw row')
     // getSetting returns the decrypted plaintext to callers.
     assertEqual(getSetting('ai_api_key'), realKey, 'decrypted api key')
+    // getAllSettings masks secrets for the renderer (no plaintext there either).
+    if (JSON.stringify(getAllSettings()).includes(realKey)) throw new Error('secret leaked via getAllSettings')
   })
 
   test('getAllSettings masks secret keys', () => {
@@ -464,7 +477,15 @@ app.on('ready', async () => {
 
   test('non-secret settings remain plaintext', () => {
     setSetting('export_default_dir', '/tmp/x')
+    const raw = getDb().prepare('SELECT value FROM settings WHERE key = ?').get('export_default_dir')
+    assertEqual(raw.value, '/tmp/x', 'non-secret stored plaintext')
     assertEqual(getSetting('export_default_dir'), '/tmp/x', 'non-secret read')
+  })
+
+  test('secret storage health reports active encryption', () => {
+    const health = getSecretStorageHealth()
+    if (health.encryptionActive !== true) throw new Error('encryptionActive should be true under test harness')
+    if (health.decryptFailed !== false) throw new Error('decryptFailed should be false')
   })
 
   console.log('\n--- getDbStats ---')

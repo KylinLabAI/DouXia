@@ -3427,6 +3427,12 @@ export function registerIpcHandlers(): void {
     return ok(getAllSettings())
   })
 
+  // Surface secret-storage health so the UI can warn the user when encryption
+  // is inactive (plaintext at rest) or a saved secret is unrecoverable. (#1/#2/#5)
+  ipcMain.handle('settings:secret-health', async () => {
+    return ok(getSecretStorageHealth())
+  })
+
   ipcMain.handle('settings:test-ai', async (_e, provider: string, apiKey: string, baseUrl: string) => {
     try {
       const result = await testConnection(provider as any, apiKey, baseUrl)

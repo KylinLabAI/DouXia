@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
 import { join } from 'path'
 import { v4 as uuidv4 } from 'uuid'
-import { isSecretKey, encryptSecret, decryptSecret } from './secretStore'
+import { isSecretKey, encryptSecret, decryptSecret, getSecretStorageStatus } from './secretStore'
 
 // db instance stored in globalThis to prevent Rollup module-variable splitting
 function db(): Database.Database { return (globalThis as any).__douxia_db }
@@ -771,6 +771,15 @@ export function getAllSettings(): Record<string, string> {
 function maskSecret(plain: string): string {
   if (plain.length <= 4) return '****'
   return '****' + plain.slice(-4)
+}
+
+/**
+ * Surface secret-storage health to the renderer so it can warn the user when
+ * encryption is inactive (plaintext at rest) or a saved secret is unrecoverable.
+ * See code-review #1/#2/#5.
+ */
+export function getSecretStorageHealth(): { encryptionActive: boolean; decryptFailed: boolean } {
+  return getSecretStorageStatus()
 }
 
 /**
