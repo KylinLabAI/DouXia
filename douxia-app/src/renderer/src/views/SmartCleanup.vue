@@ -43,6 +43,7 @@
 </template>
 
 <script lang="ts">
+import * as L from "../../../shared/logger";
 import { ref } from 'vue'
 
 interface CleanupConversation {
@@ -138,7 +139,7 @@ async function applySuggestion(sug: CleanupSuggestion) {
         try {
           await window.api.vendor.syncDelete(vendor, vendorIds)
         } catch (err) {
-          console.warn(`[cleanup] vendor sync-delete failed for ${vendor}:`, err)
+          L.clogWarn("renderer", `[cleanup] vendor sync-delete failed for ${vendor}:`, err)
         }
       }
       ElMessage.success(t('cleanup.applied'))
@@ -147,7 +148,7 @@ async function applySuggestion(sug: CleanupSuggestion) {
       ElMessage.error(t('cleanup.applyFailed') + ': ' + (result.error?.message || '未知错误'))
     }
   } catch (err: any) {
-    console.error('applySuggestion error:', err)
+    L.clogError("renderer", 'applySuggestion error:', err)
     ElMessage.error(t('cleanup.applyFailed') + ': ' + (err.message || String(err)))
   }
 }

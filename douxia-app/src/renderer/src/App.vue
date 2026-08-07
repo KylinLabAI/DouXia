@@ -130,6 +130,7 @@
 </template>
 
 <script setup lang="ts">
+import * as L from "../../shared/logger";
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -177,7 +178,7 @@ const sidebarActive = computed(() => {
 })
 
 function goToActiveVendor() {
-  console.log('[App] goToActiveVendor activeVendor:', activeVendor.value, 'isVendorTab:', isVendorTabActive.value)
+  L.clog("renderer", '[App] goToActiveVendor activeVendor:', activeVendor.value, 'isVendorTab:', isVendorTabActive.value)
   if (!activeVendor.value) return
   if (!isVendorTabActive.value) {
     window.api.vendor.switch(activeVendor.value)
@@ -206,14 +207,14 @@ async function openFeedback() {
 }
 
 async function handleMenuSelect(index: string) {
-  console.log('[App] handleMenuSelect index:', index, 'activeVendor:', activeVendor.value, 'isVendorTab:', isVendorTabActive.value, 'isSwitching:', isSwitchingVendor.value)
+  L.clog("renderer", '[App] handleMenuSelect index:', index, 'activeVendor:', activeVendor.value, 'isVendorTab:', isVendorTabActive.value, 'isSwitching:', isSwitchingVendor.value)
   if (isSwitchingVendor.value) {
-    console.log('[App] handleMenuSelect skipped (already switching)')
+    L.clog("renderer", '[App] handleMenuSelect skipped (already switching)')
     return
   }
   if (index.startsWith('/vendor/')) {
     const vendorName = index.replace('/vendor/', '')
-    console.log('[App] switching to vendor:', vendorName)
+    L.clog("renderer", '[App] switching to vendor:', vendorName)
     if (vendorName === activeVendor.value && isVendorTabActive.value) return
 
     // Hide current vendor view if switching

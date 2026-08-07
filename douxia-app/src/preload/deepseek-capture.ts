@@ -1,3 +1,4 @@
+import * as L from "../shared/logger";
 import { ipcRenderer } from 'electron'
 
 /**
@@ -37,18 +38,18 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
     }
     if (auth && auth.startsWith('Bearer ')) {
       ;(window as any).__deepseekCapturedToken = auth.substring(7)
-      console.log('[deepseek-capture] Captured Bearer token from fetch, length:', auth.length)
+      L.clog("deepseek-capture", '[deepseek-capture] Captured Bearer token from fetch, length:', auth.length)
     }
   }
 
   const response = await originalFetch.apply(this, args)
-  console.log(`[deepseek-capture] fetch: ${url}`)
+  L.clog("deepseek-capture", `[deepseek-capture] fetch: ${url}`)
 
   try {
     if (url.includes('/api/v0/chat/history_messages')) {
       const cloned = response.clone()
       const data = await cloned.json()
-      console.log(`[deepseek-capture] history_messages response: code=${data?.code}, hasData=${!!data?.data}`)
+      L.clog("deepseek-capture", `[deepseek-capture] history_messages response: code=${data?.code}, hasData=${!!data?.data}`)
       if (data?.data?.messages && Array.isArray(data.data.messages)) {
         // Extract conversation ID from URL
         const urlObj = new URL(url, window.location.origin)
@@ -58,11 +59,11 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
           content: m.content || ''
         }))
         interceptedMessages.set(sessionId, messages)
-        console.log(`[deepseek-capture] Intercepted ${messages.length} messages for session ${sessionId}`)
+        L.clog("deepseek-capture", `[deepseek-capture] Intercepted ${messages.length} messages for session ${sessionId}`)
       }
     }
   } catch (e) {
-    console.log(`[deepseek-capture] fetch intercept error: ${e}`)
+    L.clog("deepseek-capture", `[deepseek-capture] fetch intercept error: ${e}`)
   }
 
   return response
@@ -83,11 +84,11 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
     const url = this.__ds_url || ''
     
     if (url.includes('/api/v0/chat/history_messages')) {
-      console.log(`[deepseek-capture] XHR: ${url}`)
+      L.clog("deepseek-capture", `[deepseek-capture] XHR: ${url}`)
       this.addEventListener('load', () => {
         try {
           const data = JSON.parse(this.responseText)
-          console.log(`[deepseek-capture] XHR history_messages response: code=${data?.code}, hasData=${!!data?.data}`)
+          L.clog("deepseek-capture", `[deepseek-capture] XHR history_messages response: code=${data?.code}, hasData=${!!data?.data}`)
           if (data?.data?.messages && Array.isArray(data.data.messages)) {
             const urlObj = new URL(url, window.location.origin)
             const sessionId = urlObj.searchParams.get('chat_session_id') || ''
@@ -96,10 +97,10 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
               content: m.content || ''
             }))
             interceptedMessages.set(sessionId, messages)
-            console.log(`[deepseek-capture] XHR Intercepted ${messages.length} messages for session ${sessionId}`)
+            L.clog("deepseek-capture", `[deepseek-capture] XHR Intercepted ${messages.length} messages for session ${sessionId}`)
           }
         } catch (e) {
-          console.log(`[deepseek-capture] XHR intercept error: ${e}`)
+          L.clog("deepseek-capture", `[deepseek-capture] XHR intercept error: ${e}`)
         }
       })
     }
@@ -111,7 +112,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
 // IPC handler to retrieve intercepted messages
 ipcRenderer.on('capture:get-intercepted-messages', (_e, sessionId: string) => {
   const messages = interceptedMessages.get(sessionId) || []
-  console.log(`[deepseek-capture] get-intercepted-messages for ${sessionId}: ${messages.length} msgs`)
+  L.clog("deepseek-capture", `[deepseek-capture] get-intercepted-messages for ${sessionId}: ${messages.length} msgs`)
   ipcRenderer.send('capture:intercepted-messages-result', { sessionId, messages })
 })
 
@@ -123,7 +124,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
 
   // Strategy 1: Look for links with /a/chat/s/ pattern
   const links = document.querySelectorAll('a[href*="/a/chat/s/"]')
-  console.log('[deepseek-capture] Found', links.length, 'links with /a/chat/s/')
+  L.clog("deepseek-capture", '[deepseek-capture] Found', links.length, 'links with /a/chat/s/')
   for (const link of links) {
     const href = link.getAttribute('href') || ''
     const m = href.match(/\/a\/chat\/s\/([a-f0-9-]+)/i)
@@ -133,7 +134,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
       if (id && title && title.length < 200 && !seen.has(id)) {
         seen.add(id)
         items.push({ id, title })
-        console.log('[deepseek-capture]   Found:', title, '->', id)
+        L.clog("deepseek-capture", '[deepseek-capture]   Found:', title, '->', id)
       }
     }
   }
@@ -141,7 +142,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
   // Strategy 2: Look for elements with data attributes
   if (items.length === 0) {
     const convItems = document.querySelectorAll('[data-item-id], [data-conversation-id], [data-session-id], [data-id]')
-    console.log('[deepseek-capture] Found', convItems.length, 'elements with data attributes')
+    L.clog("deepseek-capture", '[deepseek-capture] Found', convItems.length, 'elements with data attributes')
     for (const el of convItems) {
       const id = el.getAttribute('data-item-id') ||
                  el.getAttribute('data-conversation-id') ||
@@ -161,7 +162,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
       '.conversation-item, .chat-item, .session-item, .message-item, ' +
       '[class*="conversation"], [class*="chat-item"], [class*="session"], [class*="message"]'
     )
-    console.log('[deepseek-capture] Found', candidates.length, 'elements with class patterns')
+    L.clog("deepseek-capture", '[deepseek-capture] Found', candidates.length, 'elements with class patterns')
     for (const el of candidates) {
       const text = el.textContent?.trim() || ''
       // Skip if it looks like a date header or button
@@ -176,7 +177,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
     }
   }
 
-  console.log('[deepseek-capture] Sidebar scrape found:', items.length, 'conversations')
+  L.clog("deepseek-capture", '[deepseek-capture] Sidebar scrape found:', items.length, 'conversations')
   return items
 }
 
@@ -210,20 +211,20 @@ function scrapeCurrentConversation(): { id: string; title: string; url: string; 
 // ── IPC Handlers ────────────────────────────────────
 
 ipcRenderer.on('capture:do-scrape', () => {
-  console.log('[deepseek-capture] capture:do-scrape received')
+  L.clog("deepseek-capture", '[deepseek-capture] capture:do-scrape received')
   const result = scrapeCurrentConversation()
-  console.log('[deepseek-capture] scrape result:', result ? `${result.messages.length} msgs` : 'null')
+  L.clog("deepseek-capture", '[deepseek-capture] scrape result:', result ? `${result.messages.length} msgs` : 'null')
   ipcRenderer.send('capture:scrape-result', result)
 })
 
 ipcRenderer.on('capture:list-sidebar', async () => {
-  console.log('[deepseek-capture] capture:list-sidebar received')
+  L.clog("deepseek-capture", '[deepseek-capture] capture:list-sidebar received')
   const items = scrapeSidebarConversations()
   ipcRenderer.send('capture:sidebar-result', items)
 })
 
 ipcRenderer.on('capture:set-auto', (_e, _enabled: boolean) => {
-  console.log('[deepseek-capture] capture:set-auto received')
+  L.clog("deepseek-capture", '[deepseek-capture] capture:set-auto received')
 })
 
 // Proactively capture token from localStorage
@@ -238,13 +239,13 @@ ipcRenderer.on('capture:set-auto', (_e, _enabled: boolean) => {
           const parsed = JSON.parse(raw)
           if (parsed && parsed.value) {
             ;(window as any).__deepseekCapturedToken = parsed.value
-            console.log('[deepseek-capture] Captured token from localStorage: userToken.value, length:', parsed.value.length)
+            L.clog("deepseek-capture", '[deepseek-capture] Captured token from localStorage: userToken.value, length:', parsed.value.length)
           }
         } catch (e) {
           // If not JSON, use raw value
           if (raw.length > 20) {
             ;(window as any).__deepseekCapturedToken = raw.startsWith('Bearer ') ? raw.substring(7) : raw
-            console.log('[deepseek-capture] Captured raw token from userToken, length:', raw.length)
+            L.clog("deepseek-capture", '[deepseek-capture] Captured raw token from userToken, length:', raw.length)
           }
         }
       }
@@ -255,16 +256,16 @@ ipcRenderer.on('capture:set-auto', (_e, _enabled: boolean) => {
           const val = localStorage.getItem(key)
           if (val && val.length > 20) {
             ;(window as any).__deepseekCapturedToken = val.startsWith('Bearer ') ? val.substring(7) : val
-            console.log('[deepseek-capture] Captured token from localStorage:', key, 'length:', val.length)
+            L.clog("deepseek-capture", '[deepseek-capture] Captured token from localStorage:', key, 'length:', val.length)
             break
           }
         }
       }
     }
-    console.log('[deepseek-capture] Token status:', (window as any).__deepseekCapturedToken ? 'captured' : 'not captured')
+    L.clog("deepseek-capture", '[deepseek-capture] Token status:', (window as any).__deepseekCapturedToken ? 'captured' : 'not captured')
   } catch (e) {
-    console.log('[deepseek-capture] Token capture error:', e)
+    L.clog("deepseek-capture", '[deepseek-capture] Token capture error:', e)
   }
 })()
 
-console.log('[deepseek-capture] Preload script loaded')
+L.clog("deepseek-capture", '[deepseek-capture] Preload script loaded')

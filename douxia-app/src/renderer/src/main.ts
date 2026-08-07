@@ -1,3 +1,4 @@
+import * as L from "../../shared/logger";
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
@@ -17,7 +18,7 @@ app.use(i18n)
 app.use(ElementPlus, { locale: elLocales[getLocale()] || zhCn })
 
 app.config.errorHandler = (err, _instance, info) => {
-  console.error('[Vue Error]', info, err)
+  L.clogError("renderer", '[Vue Error]', info, err)
   router.push({ path: '/error', query: { message: String(err) } })
 }
 

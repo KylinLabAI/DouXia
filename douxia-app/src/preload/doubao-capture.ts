@@ -1,3 +1,4 @@
+import * as L from "../shared/logger";
 import { ipcRenderer } from 'electron'
 
 // This preload script is injected into the BrowserView that loads doubao.com.
@@ -308,7 +309,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
     }
   })
 
-  console.log('[douxia] scrapeSidebarConversations found', items.length, 'items:', items.map(i => i.title).join(', '))
+  L.clog("doubao-capture", '[douxia] scrapeSidebarConversations found', items.length, 'items:', items.map(i => i.title).join(', '))
 
   return items
 }
@@ -404,7 +405,7 @@ async function expandAllSidebarSections(): Promise<void> {
       (text.includes('更多') || text.includes('加载') || text.includes('展开') ||
        text.includes('more') || text.includes('load') || text.includes('expand'))
     ) {
-      console.log('[douxia] Clicking expand button:', text)
+      L.clog("doubao-capture", '[douxia] Clicking expand button:', text)
       htmlBtn.click()
       await new Promise((r) => setTimeout(r, 500))
     }
@@ -421,27 +422,27 @@ function logSidebarStructure(): void {
     const rect = (sidebar as HTMLElement).getBoundingClientRect()
     if (rect.left > 400) continue // Skip right-side elements
 
-    console.log('[douxia] Sidebar element:', sidebar.tagName, 'class:', (sidebar.className || '').slice(0, 100))
-    console.log('[douxia]   size:', Math.round(rect.width), 'x', Math.round(rect.height),
+    L.clog("doubao-capture", '[douxia] Sidebar element:', sidebar.tagName, 'class:', (sidebar.className || '').slice(0, 100))
+    L.clog("doubao-capture", '[douxia]   size:', Math.round(rect.width), 'x', Math.round(rect.height),
       'scrollH:', (sidebar as HTMLElement).scrollHeight, 'clientH:', (sidebar as HTMLElement).clientHeight)
 
     // Log direct children count and types
     const children = sidebar.children
-    console.log('[douxia]   children:', children.length)
+    L.clog("doubao-capture", '[douxia]   children:', children.length)
     for (let i = 0; i < Math.min(children.length, 10); i++) {
       const child = children[i] as HTMLElement
       const childRect = child.getBoundingClientRect()
       const linkCount = child.querySelectorAll('a[href*="/chat/"]').length
-      console.log(`[douxia]   child[${i}]: ${child.tagName} class="${(child.className || '').slice(0, 60)}" links=${linkCount} h=${Math.round(childRect.height)}`)
+      L.clog("doubao-capture", `[douxia]   child[${i}]: ${child.tagName} class="${(child.className || '').slice(0, 60)}" links=${linkCount} h=${Math.round(childRect.height)}`)
     }
     if (children.length > 10) {
-      console.log(`[douxia]   ... and ${children.length - 10} more children`)
+      L.clog("doubao-capture", `[douxia]   ... and ${children.length - 10} more children`)
     }
   }
 
   // Count all chat links on the page
   const allChatLinks = document.querySelectorAll('a[href*="/chat/"]')
-  console.log('[douxia] Total <a> with /chat/ href:', allChatLinks.length)
+  L.clog("doubao-capture", '[douxia] Total <a> with /chat/ href:', allChatLinks.length)
   
   // Log unique IDs found
   const ids = new Set<string>()
@@ -450,7 +451,7 @@ function logSidebarStructure(): void {
     const match = href.match(/\/chat\/(\d+)/)
     if (match) ids.add(match[1])
   })
-  console.log('[douxia] Unique conversation IDs found:', ids.size)
+  L.clog("doubao-capture", '[douxia] Unique conversation IDs found:', ids.size)
 }
 
 /**
@@ -458,27 +459,27 @@ function logSidebarStructure(): void {
  * Returns the final list of conversation items after scrolling.
  */
 async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]> {
-  console.log('[douxia] Starting sidebar scrape...')
+  L.clog("doubao-capture", '[douxia] Starting sidebar scrape...')
 
   // Step 0: Log sidebar structure for debugging
   logSidebarStructure()
 
   // Step 1: Try expanding all collapsed sections first
-  console.log('[douxia] Expanding collapsed sections...')
+  L.clog("doubao-capture", '[douxia] Expanding collapsed sections...')
   await expandAllSidebarSections()
   await new Promise((r) => setTimeout(r, 1000))
 
   // Step 2: Get initial count
   let currentItems = scrapeSidebarConversations()
-  console.log('[douxia] After expansion:', currentItems.length, 'conversations visible')
+  L.clog("doubao-capture", '[douxia] After expansion:', currentItems.length, 'conversations visible')
 
   // Step 3: Find scrollable containers and scroll them
   const scrollContainers = findSidebarScrollContainers()
-  console.log('[douxia] Found', scrollContainers.length, 'scrollable sidebar containers')
+  L.clog("doubao-capture", '[douxia] Found', scrollContainers.length, 'scrollable sidebar containers')
 
   if (scrollContainers.length === 0) {
     // If no scrollable container found, try the whole document body left area
-    console.log('[douxia] No scrollable containers, trying body scroll...')
+    L.clog("doubao-capture", '[douxia] No scrollable containers, trying body scroll...')
     return currentItems
   }
 
@@ -487,7 +488,7 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
     const container = scrollContainers[ci]
     const containerInfo = `container ${ci + 1}/${scrollContainers.length} (${container.tagName}.${(container.className || '').slice(0, 40)})`
 
-    console.log(`[douxia] Scrolling ${containerInfo}, scrollH=${container.scrollHeight}, clientH=${container.clientHeight}`)
+    L.clog("doubao-capture", `[douxia] Scrolling ${containerInfo}, scrollH=${container.scrollHeight}, clientH=${container.clientHeight}`)
 
     let previousCount = currentItems.length
     let noChangeRounds = 0
@@ -524,7 +525,7 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
         noChangeRounds++
         // On first stall, try aggressive wheel scrolling
         if (noChangeRounds === 1) {
-          console.log(`[douxia] ${containerInfo}: stall at ${currentItems.length} items, scrollTop=${container.scrollTop}/${container.scrollHeight}`)
+          L.clog("doubao-capture", `[douxia] ${containerInfo}: stall at ${currentItems.length} items, scrollTop=${container.scrollTop}/${container.scrollHeight}`)
           for (let w = 0; w < 10; w++) {
             container.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, deltaMode: 0, bubbles: true, cancelable: true }))
             await new Promise((r) => setTimeout(r, 100))
@@ -541,13 +542,13 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
           }
         }
         if (noChangeRounds >= 8) {
-          console.log(`[douxia] ${containerInfo}: no new items after ${noChangeRounds} rounds. Total: ${currentItems.length}`)
+          L.clog("doubao-capture", `[douxia] ${containerInfo}: no new items after ${noChangeRounds} rounds. Total: ${currentItems.length}`)
           break
         }
       } else {
         noChangeRounds = 0
         if (attempt % 5 === 0 || currentItems.length - previousCount > 5) {
-          console.log(`[douxia] ${containerInfo}: scroll #${attempt} => ${currentItems.length} items (+${currentItems.length - previousCount})`)
+          L.clog("doubao-capture", `[douxia] ${containerInfo}: scroll #${attempt} => ${currentItems.length} items (+${currentItems.length - previousCount})`)
         }
         previousCount = currentItems.length
       }
@@ -556,7 +557,7 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
     container.scrollTop = 0
   }
 
-  console.log('[douxia] Sidebar scrape complete. Total conversations:', currentItems.length)
+  L.clog("doubao-capture", '[douxia] Sidebar scrape complete. Total conversations:', currentItems.length)
   return currentItems
 }
 
@@ -565,7 +566,7 @@ ipcRenderer.on('capture:list-sidebar', async () => {
     const items = await scrollAndScrapeSidebar()
     ipcRenderer.send('capture:sidebar-result', items)
   } catch (err) {
-    console.error('[douxia] sidebar scrape error:', err)
+    L.clogError("doubao-capture", '[douxia] sidebar scrape error:', err)
     ipcRenderer.send('capture:sidebar-result', [])
   }
 })

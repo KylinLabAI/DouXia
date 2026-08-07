@@ -243,6 +243,7 @@
 </template>
 
 <script lang="ts">
+import * as L from "../../../shared/logger";
 import { ref } from 'vue'
 
 // Module-level state: survives tab navigation but resets on app restart
@@ -336,11 +337,11 @@ function handleBatchDelete() {
 }
 
 async function handleSingleDelete(row: any) {
-  console.log('[ui] handleSingleDelete called, id:', row.id, 'doubao_id:', row.doubao_id, 'title:', row.title)
+  L.clog("renderer", '[ui] handleSingleDelete called, id:', row.id, 'doubao_id:', row.doubao_id, 'title:', row.title)
 
   // Local delete first (fast, reliable)
   const result = await store.batchDelete([row.id])
-  console.log('[ui] batchDelete result:', JSON.stringify(result))
+  L.clog("renderer", '[ui] batchDelete result:', JSON.stringify(result))
   if (result.success) {
     ElMessage.success(t('conversationList.deleted') + ': ' + row.title)
   } else {
@@ -352,12 +353,12 @@ async function handleSingleDelete(row: any) {
   if (row.vendor_id && row.vendor) {
     try {
       const syncResult = await window.api.vendor.syncDelete(row.vendor, [row.vendor_id])
-      console.log('[ui] vendor syncDelete result:', JSON.stringify(syncResult))
+      L.clog("renderer", '[ui] vendor syncDelete result:', JSON.stringify(syncResult))
       if (syncResult?.data?.failedIds?.length > 0) {
-        console.warn('[ui] vendor sync-delete failed for some ids:', syncResult.data.failedIds)
+        L.clogWarn("renderer", '[ui] vendor sync-delete failed for some ids:', syncResult.data.failedIds)
       }
     } catch (err: any) {
-      console.error('[ui] vendor sync-delete error:', err)
+      L.clogError("renderer", '[ui] vendor sync-delete error:', err)
     }
   }
 }
@@ -417,7 +418,7 @@ async function confirmDelete() {
       try {
         await window.api.vendor.syncDelete(vendor, vendorIds)
       } catch (err: any) {
-        console.error(`[ui] vendor sync-delete error for ${vendor}:`, err)
+        L.clogError("renderer", `[ui] vendor sync-delete error for ${vendor}:`, err)
       }
     }
   }

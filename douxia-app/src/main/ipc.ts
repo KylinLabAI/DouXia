@@ -1,3 +1,4 @@
+import * as L from "../shared/logger";
 import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -76,10 +77,10 @@ export function registerIpcHandlers(): void {
   try {
     const titlesFixed = fixBadTitles()
     if (titlesFixed > 0) {
-      console.log(`[startup] Fixed ${titlesFixed} conversation titles`)
+      L.clog("ipc", `[startup] Fixed ${titlesFixed} conversation titles`)
     }
   } catch (err) {
-    console.warn('[startup] fixBadTitles failed:', err)
+    L.clogWarn("ipc", '[startup] fixBadTitles failed:', err)
   }
 
   // ─── App ───────────────────────────────────────────
@@ -108,12 +109,12 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('conversations:batch-delete', async (_e, ids: string[]) => {
     try {
-      console.log('[delete] Deleting conversations:', ids)
+      L.clog("ipc", '[delete] Deleting conversations:', ids)
       const count = batchUpdateStatus(ids, 'deleted')
-      console.log('[delete] Deleted count:', count)
+      L.clog("ipc", '[delete] Deleted count:', count)
       return ok({ deletedCount: count })
     } catch (err: any) {
-      console.error('[delete] Error:', err.message)
+      L.clogError("ipc", '[delete] Error:', err.message)
       return fail('DB_ERROR', err.message)
     }
   })
@@ -222,7 +223,7 @@ export function registerIpcHandlers(): void {
             timestamp: Date.now()
           };
           window.__capturedAPICalls.push(entry);
-          console.log('[net-capture] fetch:', entry.method, url, body ? body.substring(0, 500) : '');
+          L.clog("ipc", '[net-capture] fetch:', entry.method, url, body ? body.substring(0, 500) : '');
           const resp = await origFetch.apply(this, args);
           // Capture response
           try {
@@ -230,7 +231,7 @@ export function registerIpcHandlers(): void {
             const respText = await cloned.text();
             entry.response = respText.substring(0, 2000);
             entry.status = resp.status;
-            console.log('[net-capture] response:', resp.status, respText.substring(0, 500));
+            L.clog("ipc", '[net-capture] response:', resp.status, respText.substring(0, 500));
           } catch(e) {}
           return resp;
         };
@@ -259,22 +260,22 @@ export function registerIpcHandlers(): void {
             timestamp: Date.now()
           };
           window.__capturedAPICalls.push(entry);
-          console.log('[net-capture] XHR:', entry.method, entry.url, body ? String(body).substring(0, 500) : '');
-          console.log('[net-capture] XHR headers:', JSON.stringify(entry.headers));
+          L.clog("ipc", '[net-capture] XHR:', entry.method, entry.url, body ? String(body).substring(0, 500) : '');
+          L.clog("ipc", '[net-capture] XHR headers:', JSON.stringify(entry.headers));
           this.addEventListener('load', () => {
             try {
               entry.response = this.responseText.substring(0, 2000);
               entry.status = this.status;
-              console.log('[net-capture] XHR response:', this.status, this.responseText.substring(0, 500));
+              L.clog("ipc", '[net-capture] XHR response:', this.status, this.responseText.substring(0, 500));
             } catch(e) {}
           });
           return origSend.apply(this, [body]);
         };
-        console.log('[net-capture] Network capture started');
+        L.clog("ipc", '[net-capture] Network capture started');
       })()
     `)
 
-    console.log('[net-capture] Network capture activated on doubao view')
+    L.clog("ipc", '[net-capture] Network capture activated on doubao view')
     return ok({ message: 'Network capture started. Delete a conversation on doubao, then call doubao:get-captured-requests' })
   })
 
@@ -286,11 +287,11 @@ export function registerIpcHandlers(): void {
       JSON.parse(JSON.stringify(window.__capturedAPICalls || []))
     `)
 
-    console.log(`[net-capture] Retrieved ${captured.length} captured requests`)
+    L.clog("ipc", `[net-capture] Retrieved ${captured.length} captured requests`)
     for (const req of captured) {
-      console.log(`[net-capture] ${req.type} ${req.method} ${req.url}`)
-      if (req.body) console.log(`[net-capture]   body: ${req.body.substring(0, 500)}`)
-      if (req.response) console.log(`[net-capture]   resp: ${req.response.substring(0, 500)}`)
+      L.clog("ipc", `[net-capture] ${req.type} ${req.method} ${req.url}`)
+      if (req.body) L.clog("ipc", `[net-capture]   body: ${req.body.substring(0, 500)}`)
+      if (req.response) L.clog("ipc", `[net-capture]   resp: ${req.response.substring(0, 500)}`)
     }
 
     return ok({ requests: captured })
@@ -343,7 +344,7 @@ export function registerIpcHandlers(): void {
       })()
     `)
 
-    console.log(`[sync-delete] Extracted query params: ${queryStr ? queryStr.substring(0, 100) + '...' : '(empty)'}`)
+    L.clog("ipc", `[sync-delete] Extracted query params: ${queryStr ? queryStr.substring(0, 100) + '...' : '(empty)'}`)
 
     // Use doubao's internal API: POST /im/conversation/batch_del_user_conv
     for (let i = 0; i < doubaoIds.length; i++) {
@@ -355,7 +356,7 @@ export function registerIpcHandlers(): void {
           currentId: doubaoId
         })
 
-        console.log(`[sync-delete] Calling delete API for conversation: ${doubaoId}`)
+        L.clog("ipc", `[sync-delete] Calling delete API for conversation: ${doubaoId}`)
 
         const result = await doubaoView.webContents.executeJavaScript(`
           new Promise(async (resolve) => {
@@ -411,17 +412,17 @@ export function registerIpcHandlers(): void {
           })
         `)
 
-        console.log(`[sync-delete] API result for ${doubaoId}:`, JSON.stringify(result))
+        L.clog("ipc", `[sync-delete] API result for ${doubaoId}:`, JSON.stringify(result))
 
         if (result.success) {
           successCount++
-          console.log(`[sync-delete] Successfully deleted ${doubaoId}`)
+          L.clog("ipc", `[sync-delete] Successfully deleted ${doubaoId}`)
         } else {
-          console.log(`[sync-delete] API failed for ${doubaoId}: status=${result.status} statusCode=${result.statusCode} desc=${result.statusDesc}`)
+          L.clog("ipc", `[sync-delete] API failed for ${doubaoId}: status=${result.status} statusCode=${result.statusCode} desc=${result.statusDesc}`)
           failedIds.push(doubaoId)
         }
       } catch (err: any) {
-        console.error(`[sync-delete] Error deleting ${doubaoId}:`, err.message)
+        L.clogError("ipc", `[sync-delete] Error deleting ${doubaoId}:`, err.message)
         failedIds.push(doubaoId)
       }
     }
@@ -444,7 +445,7 @@ export function registerIpcHandlers(): void {
 
     // Extract query params using engine-specific script
     const queryStr = await view.webContents.executeJavaScript(engine.getExtractQueryParamsScript())
-    console.log(`[vendor:sync-delete][${vendorName}] Extracted query params: ${queryStr ? queryStr.substring(0, 100) + '...' : '(empty)'}`)
+    L.clog("ipc", `[vendor:sync-delete][${vendorName}] Extracted query params: ${queryStr ? queryStr.substring(0, 100) + '...' : '(empty)'}`)
 
     for (let i = 0; i < vendorIds.length; i++) {
       const vid = vendorIds[i]
@@ -462,7 +463,7 @@ export function registerIpcHandlers(): void {
         })
 
         const req = engine.buildDeleteRequest([vid], queryStr, '')
-        console.log(`[vendor:sync-delete][${vendorName}] Calling delete API for: ${vid}, url=${req.url}, method=${req.method}`)
+        L.clog("ipc", `[vendor:sync-delete][${vendorName}] Calling delete API for: ${vid}, url=${req.url}, method=${req.method}`)
 
         // For ChatGPT, we need to fetch the access token first (in main world where cookies work)
         // For DeepSeek, we need to get the token from localStorage (in main world)
@@ -485,9 +486,9 @@ export function registerIpcHandlers(): void {
               })
             `)
             authToken = tokenResult || ''
-            console.log(`[vendor:sync-delete][gpt] Auth token fetched, length: ${authToken.length}`)
+            L.clog("ipc", `[vendor:sync-delete][gpt] Auth token fetched, length: ${authToken.length}`)
           } catch (e) {
-            console.log(`[vendor:sync-delete][gpt] Failed to fetch auth token:`, e)
+            L.clog("ipc", `[vendor:sync-delete][gpt] Failed to fetch auth token:`, e)
           }
         } else if (vendorName === 'deepseek') {
           try {
@@ -518,9 +519,9 @@ export function registerIpcHandlers(): void {
               })()
             `)
             authToken = tokenResult || ''
-            console.log(`[vendor:sync-delete][deepseek] Auth token fetched, length: ${authToken.length}`)
+            L.clog("ipc", `[vendor:sync-delete][deepseek] Auth token fetched, length: ${authToken.length}`)
           } catch (e) {
-            console.log(`[vendor:sync-delete][deepseek] Failed to fetch auth token:`, e)
+            L.clog("ipc", `[vendor:sync-delete][deepseek] Failed to fetch auth token:`, e)
           }
         }
 
@@ -546,7 +547,7 @@ export function registerIpcHandlers(): void {
             try {
               const resp = await fetch(${JSON.stringify(req.url)}, ${JSON.stringify(fetchOpts)});
               const text = await resp.text();
-              console.log('[vendor:sync-delete] Response for ${vid}: status=' + resp.status + ' body=' + text.substring(0, 200));
+              L.clog("ipc", '[vendor:sync-delete] Response for ${vid}: status=' + resp.status + ' body=' + text.substring(0, 200));
               try {
                 const data = JSON.parse(text);
                 resolve({ success: true, status: resp.status, data });
@@ -564,13 +565,13 @@ export function registerIpcHandlers(): void {
         const isSuccess = parsed.success || (result.status >= 200 && result.status < 300)
         if (isSuccess) {
           successCount++
-          console.log(`[vendor:sync-delete][${vendorName}] Successfully deleted ${vid}, response:`, JSON.stringify(result).substring(0, 200))
+          L.clog("ipc", `[vendor:sync-delete][${vendorName}] Successfully deleted ${vid}, response:`, JSON.stringify(result).substring(0, 200))
         } else {
-          console.log(`[vendor:sync-delete][${vendorName}] API failed for ${vid}:`, JSON.stringify(result))
+          L.clog("ipc", `[vendor:sync-delete][${vendorName}] API failed for ${vid}:`, JSON.stringify(result))
           failedIds.push(vid)
         }
       } catch (err: any) {
-        console.error(`[vendor:sync-delete][${vendorName}] Error deleting ${vid}:`, err.message)
+        L.clogError("ipc", `[vendor:sync-delete][${vendorName}] Error deleting ${vid}:`, err.message)
         failedIds.push(vid)
       }
     }
@@ -579,7 +580,7 @@ export function registerIpcHandlers(): void {
     // This ensures the UI reflects the actual server state
     if (successCount > 0 && (vendorName === 'gpt' || vendorName === 'deepseek' || vendorName === 'yuanbao')) {
       try {
-        console.log(`[vendor:sync-delete][${vendorName}] Refreshing sidebar after delete`)
+        L.clog("ipc", `[vendor:sync-delete][${vendorName}] Refreshing sidebar after delete`)
         if (vendorName === 'yuanbao') {
           // Yuanbao's Next.js SPA caches sidebar data, so loadURL with cache-busting
           // doesn't reliably refresh it. Instead, directly remove deleted items from DOM
@@ -599,7 +600,7 @@ export function registerIpcHandlers(): void {
                 })()
               `)
             } catch (e) {
-              console.log(`[vendor:sync-delete][yuanbao] Failed to remove DOM for ${vid}:`, e)
+              L.clog("ipc", `[vendor:sync-delete][yuanbao] Failed to remove DOM for ${vid}:`, e)
             }
           }
           // Reload the page for full state consistency
@@ -611,7 +612,7 @@ export function registerIpcHandlers(): void {
           view.webContents.loadURL(refreshUrl)
         }
       } catch (e) {
-        console.log(`[vendor:sync-delete][${vendorName}] Failed to refresh sidebar:`, e)
+        L.clog("ipc", `[vendor:sync-delete][${vendorName}] Failed to refresh sidebar:`, e)
       }
     }
 
@@ -647,12 +648,12 @@ export function registerIpcHandlers(): void {
       view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
       mainWindow.addBrowserView(view)
       mainWindow.setTopBrowserView(view)
-      console.log(`[ipc] vendor:show-view ${vendorName} show=true, url=${view.webContents.getURL()}`)
+      L.clog("ipc", `[ipc] vendor:show-view ${vendorName} show=true, url=${view.webContents.getURL()}`)
     } else {
       const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
       const view = vendorViews?.get(vendorName)
       if (view) mainWindow.removeBrowserView(view)
-      console.log(`[ipc] vendor:show-view ${vendorName} show=false`)
+      L.clog("ipc", `[ipc] vendor:show-view ${vendorName} show=false`)
     }
     return ok(null)
   })
@@ -664,7 +665,7 @@ export function registerIpcHandlers(): void {
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!mainWindow) return fail('VIEW_NOT_READY', 'Main window not ready')
 
-    console.log(`[ipc] vendor:switch to ${vendorName}`)
+    L.clog("ipc", `[ipc] vendor:switch to ${vendorName}`)
 
     // Remove all vendor views from window first
     if (vendorViews) {
@@ -682,7 +683,7 @@ export function registerIpcHandlers(): void {
     view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
     mainWindow.addBrowserView(view)
     mainWindow.setTopBrowserView(view)
-    console.log(`[ipc] vendor:switch added ${vendorName}, url=${view.webContents.getURL()}`)
+    L.clog("ipc", `[ipc] vendor:switch added ${vendorName}, url=${view.webContents.getURL()}`)
 
     // Save as active vendor
     setSetting('active_vendor', vendorName)
@@ -858,7 +859,7 @@ export function registerIpcHandlers(): void {
         })()
       `)
 
-      console.log('[probe-delete] Result:', JSON.stringify(result, null, 2))
+      L.clog("ipc", '[probe-delete] Result:', JSON.stringify(result, null, 2))
       return ok(result)
     } catch (err: any) {
       return fail('PROBE_ERROR', err.message)
@@ -914,7 +915,7 @@ export function registerIpcHandlers(): void {
 
       // Navigate to target page
       const targetUrl = pagePath ? engine.getChatPageUrl(pagePath) : engine.homeUrl
-      console.log(`[debug:dom] Navigating to ${targetUrl}`)
+      L.clog("ipc", `[debug:dom] Navigating to ${targetUrl}`)
       await view.webContents.loadURL(targetUrl)
       await new Promise((r) => setTimeout(r, 5000))
 
@@ -990,7 +991,7 @@ export function registerIpcHandlers(): void {
       // Save to file for analysis
       const outFile = join(app.getPath('temp'), `douxia-dom-${vendorName}-${Date.now()}.json`)
       writeFileSync(outFile, JSON.stringify(domInfo, null, 2), 'utf-8')
-      console.log(`[debug:dom] Saved DOM dump to ${outFile}`)
+      L.clog("ipc", `[debug:dom] Saved DOM dump to ${outFile}`)
 
       return ok({ savedTo: outFile, summary: {
         chatLinks: domInfo.chatLinks.length,
@@ -1157,7 +1158,7 @@ export function registerIpcHandlers(): void {
       // Save to file
       const outFile = join(app.getPath('temp'), `douxia-deep-probe-${vendorName}-${Date.now()}.json`)
       writeFileSync(outFile, JSON.stringify(probeResult, null, 2), 'utf-8')
-      console.log(`[debug:deep-probe] Saved to ${outFile}`)
+      L.clog("ipc", `[debug:deep-probe] Saved to ${outFile}`)
 
       return ok({ savedTo: outFile, probeResult })
     } catch (err: any) {
@@ -1172,7 +1173,7 @@ export function registerIpcHandlers(): void {
     try {
       if (!payload || !payload.id || !payload.messages || payload.messages.length === 0) return
       const vendor = payload.vendor || 'doubao'
-      console.log(`[capture] auto-captured[${vendor}]: id=${payload.id}, msgs=${payload.messages.length}, title="${payload.title}"`)
+      L.clog("ipc", `[capture] auto-captured[${vendor}]: id=${payload.id}, msgs=${payload.messages.length}, title="${payload.title}"`)
 
       const conv = upsertConversation({
         vendor: vendor,
@@ -1189,7 +1190,7 @@ export function registerIpcHandlers(): void {
         mainWindow.webContents.send('capture:new-conversation', conv)
       }
     } catch (err) {
-      console.error('[capture] auto-capture error:', err)
+      L.clogError("ipc", '[capture] auto-capture error:', err)
     }
   })
 
@@ -1220,7 +1221,7 @@ export function registerIpcHandlers(): void {
   // Debug: log intercepted API calls to help discover doubao's actual API
   ipcMain.on('capture:api-intercepted', (_e, info) => {
     if (info.isList && info.fullData) {
-      console.log(`[capture] API LIST found: ${info.url} (${info.method}) keys:`, info.dataKeys)
+      L.clog("ipc", `[capture] API LIST found: ${info.url} (${info.method}) keys:`, info.dataKeys)
       // Store for import to use
       ;(global as any).__lastApiListData = {
         url: info.url,
@@ -1228,7 +1229,7 @@ export function registerIpcHandlers(): void {
         timestamp: info.timestamp
       }
     } else {
-      console.log(`[capture] API: ${info.url}`, info.dataKeys || info.type || '')
+      L.clog("ipc", `[capture] API: ${info.url}`, info.dataKeys || info.type || '')
     }
   })
 
@@ -1327,7 +1328,7 @@ export function registerIpcHandlers(): void {
       wasVisible = mainWindow?.getBrowserViews().includes(doubaoView) ?? false
       let importWindow: BrowserWindow | null = null
       if (!wasVisible && mainWindow) {
-        console.log('[import] Creating compact import window...')
+        L.clog("ipc", '[import] Creating compact import window...')
         const mainBounds = mainWindow.getBounds()
         const winW = 320, winH = 480
         // Position inside main window's bottom-right corner
@@ -1390,7 +1391,7 @@ export function registerIpcHandlers(): void {
       // Check if we have cached API list data from the fetch interceptor
       const cachedApiData = (global as any).__lastApiListData
       if (cachedApiData && Date.now() - cachedApiData.timestamp < 60000) {
-        console.log('[import] Found cached API list data from interceptor:', cachedApiData.url)
+        L.clog("ipc", '[import] Found cached API list data from interceptor:', cachedApiData.url)
         try {
           const data = cachedApiData.data
           let items: any[] | null = null
@@ -1417,17 +1418,17 @@ export function registerIpcHandlers(): void {
         }
       }
 
-      console.log(`[import] Cached API data: ${apiConversations.length} conversations`)
+      L.clog("ipc", `[import] Cached API data: ${apiConversations.length} conversations`)
 
       // ═══ PHASE 2: DOM scraping with SCROLL ACCUMULATION ═══
       // Doubao uses virtual scrolling — only ~20 items visible at a time.
       // We scroll the sidebar incrementally and accumulate all discovered IDs.
       // Uses WheelEvent (required for doubao virtual scroll to trigger lazy loading).
-      console.log('[import] Phase 2: DOM scraping with wheel-event scroll accumulation...')
+      L.clog("ipc", '[import] Phase 2: DOM scraping with wheel-event scroll accumulation...')
 
       // Pre-fetch local timestamps for early termination during scroll (full mode only)
       const localTimestamps = getLocalTimestampMap()
-      console.log(`[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
+      L.clog("ipc", `[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
 
       // Initialize accumulation store on the page
       await doubaoView.webContents.executeJavaScript(`window.__douxia_collected = {};`)
@@ -1478,7 +1479,7 @@ export function registerIpcHandlers(): void {
           return { found: false };
         })()
       `)
-      console.log('[import] Sidebar container:', JSON.stringify(containerInfo))
+      L.clog("ipc", '[import] Sidebar container:', JSON.stringify(containerInfo))
 
       // Collect + scroll script using WheelEvent (required for doubao virtual scroll)
       const collectAndScrollScript = `
@@ -1527,7 +1528,7 @@ export function registerIpcHandlers(): void {
 
       // Collect from initial position
       let totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
-      console.log(`[import] Initial collection: ${totalCollected} conversations`)
+      L.clog("ipc", `[import] Initial collection: ${totalCollected} conversations`)
       updateImportProgress(totalCollected)
 
       // Check if we can skip scrolling (full mode only)
@@ -1580,7 +1581,7 @@ export function registerIpcHandlers(): void {
         `)
         scrollEarlyStop = canStop >= 2
         if (scrollEarlyStop) {
-          console.log(`[import] Early stop: last visible items match local DB, skipping scroll`)
+          L.clog("ipc", `[import] Early stop: last visible items match local DB, skipping scroll`)
         }
       }
 
@@ -1607,7 +1608,7 @@ export function registerIpcHandlers(): void {
                   return 'scrollTop=' + c.scrollTop + ' scrollHeight=' + c.scrollHeight + ' clientHeight=' + c.clientHeight + ' links=' + document.querySelectorAll('a[href*="/chat/"]').length;
                 })()
               `)
-              console.log(`[import] Scroll stalled: ${scrollInfo}, collected: ${totalCollected}`)
+              L.clog("ipc", `[import] Scroll stalled: ${scrollInfo}, collected: ${totalCollected}`)
 
               // Aggressive wheel burst to trigger virtual scroll
               await doubaoView.webContents.executeJavaScript(`
@@ -1674,24 +1675,24 @@ export function registerIpcHandlers(): void {
               await new Promise((r) => setTimeout(r, 1000))
               totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
               if (totalCollected > countBefore) {
-                console.log(`[import] Expand attempt ${expandAttempts}: found ${totalCollected - countBefore} new items (total: ${totalCollected})`)
+                L.clog("ipc", `[import] Expand attempt ${expandAttempts}: found ${totalCollected - countBefore} new items (total: ${totalCollected})`)
                 previousCount = totalCollected
                 noChangeRounds = 0
                 continue
               } else {
-                console.log(`[import] Expand attempt ${expandAttempts}: no new items`)
+                L.clog("ipc", `[import] Expand attempt ${expandAttempts}: no new items`)
               }
             }
 
             if (noChangeRounds >= (titlesOnly || messagesOnly ? 12 : 8)) {
-              console.log(`[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
+              L.clog("ipc", `[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
               updateImportProgress(totalCollected)
               break
             }
           } else {
             noChangeRounds = 0
             if (attempt % 10 === 0) {
-              console.log(`[import] Scroll #${attempt}: ${totalCollected} items (+${totalCollected - previousCount})`)
+              L.clog("ipc", `[import] Scroll #${attempt}: ${totalCollected} items (+${totalCollected - previousCount})`)
             }
             previousCount = totalCollected
 
@@ -1742,7 +1743,7 @@ export function registerIpcHandlers(): void {
                 })()
               `)
               if (canStop >= 2) {
-                console.log(`[import] Scroll early stop at ${totalCollected} items: bottom items match local DB`)
+                L.clog("ipc", `[import] Scroll early stop at ${totalCollected} items: bottom items match local DB`)
                 break
               }
             }
@@ -1762,11 +1763,11 @@ export function registerIpcHandlers(): void {
           return result;
         })()
       `)
-      console.log(`[import] DOM scraping found ${domItems.length} conversations (after scroll)`)
+      L.clog("ipc", `[import] DOM scraping found ${domItems.length} conversations (after scroll)`)
 
       // ═══ PHASE 2.5: Extract React Fiber data from chat links ═══
       // Each sidebar link's React Fiber contains conversation metadata including update_time
-      console.log('[import] Phase 2.5: Extracting React Fiber metadata...')
+      L.clog("ipc", '[import] Phase 2.5: Extracting React Fiber metadata...')
       const fiberData: { id: string; name: string; update_time: string; bot_id: string; pinned: boolean; conversation_type: number }[] =
         await doubaoView.webContents.executeJavaScript(`
           (() => {
@@ -1808,7 +1809,7 @@ export function registerIpcHandlers(): void {
             return results;
           })()
         `)
-      console.log(`[import] React Fiber extracted metadata for ${fiberData.length} conversations`)
+      L.clog("ipc", `[import] React Fiber extracted metadata for ${fiberData.length} conversations`)
 
       // Build fiber lookup map by conversation ID
       const fiberMap = new Map<string, typeof fiberData[0]>()
@@ -1842,7 +1843,7 @@ export function registerIpcHandlers(): void {
             const ts = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
             // DEBUG: log when fiber overrides API timestamp
             if (entry.updated_at && entry.updated_at !== ts) {
-              console.log(`[import] MERGE: "${entry.title}" API_ts=${entry.updated_at} FIBER_ts=${ts} (FIBER OVERRIDES)`)
+              L.clog("ipc", `[import] MERGE: "${entry.title}" API_ts=${entry.updated_at} FIBER_ts=${ts} (FIBER OVERRIDES)`)
             }
             entry.updated_at = ts
             if (!entry.created_at) entry.created_at = ts
@@ -1860,7 +1861,7 @@ export function registerIpcHandlers(): void {
       // so we can break early when we find the first unchanged conversation.
       // No sort needed — the merge Map preserves insertion order from API.
 
-      console.log(`[import] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
+      L.clog("ipc", `[import] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
 
       const imported: string[] = []
       const skipped: string[] = []
@@ -1868,7 +1869,7 @@ export function registerIpcHandlers(): void {
 
       // ═══ STAGE 1 (titles-only): Insert titles only and return ═══
       if (titlesOnly) {
-        console.log(`[import] Titles-only mode: importing ${sidebarItems.length} titles`)
+        L.clog("ipc", `[import] Titles-only mode: importing ${sidebarItems.length} titles`)
         let titleCount = 0
         for (let i = 0; i < sidebarItems.length; i++) {
           const item = sidebarItems[i]
@@ -1891,7 +1892,7 @@ export function registerIpcHandlers(): void {
             })
             titleCount++
           } catch (err: any) {
-            console.error(`[import] Error inserting title "${item.title}":`, err.message)
+            L.clogError("ipc", `[import] Error inserting title "${item.title}":`, err.message)
             errors.push(`${item.title}: ${err.message}`)
           }
         }
@@ -1910,7 +1911,7 @@ export function registerIpcHandlers(): void {
         const item = sidebarItems[i]
         try {
           if (doubaoView.webContents.isDestroyed()) {
-            console.error('[import] BrowserView was destroyed, aborting')
+            L.clogError("ipc", '[import] BrowserView was destroyed, aborting')
             break
           }
 
@@ -1933,7 +1934,7 @@ export function registerIpcHandlers(): void {
             // Fix title if sidebar has a better one (but don't touch updated_at here)
             if (item.title && item.title !== '未命名对话' && existingConv.title !== item.title) {
               updateConversationTimestamps(item.id, { title: item.title })
-              console.log(`[import] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
+              L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
             }
 
             // Quick API check: get max message index to detect new messages.
@@ -1985,19 +1986,19 @@ export function registerIpcHandlers(): void {
               `)
             } catch { apiMaxIdx = -1 }
 
-            console.log(`[import] ${i + 1}/${sidebarItems.length}: SKIP-CHECK "${item.title}" db_msgs=${existingConv.message_count} db_max_idx=${existingConv.max_msg_index} api_max_idx=${apiMaxIdx}`)
+            L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: SKIP-CHECK "${item.title}" db_msgs=${existingConv.message_count} db_max_idx=${existingConv.max_msg_index} api_max_idx=${apiMaxIdx}`)
 
             if (apiMaxIdx >= 0 && apiMaxIdx <= existingConv.max_msg_index) {
               // Max index matches — conversation is unchanged.
               // Since sidebar is ordered newest-first, all subsequent
               // conversations are older and also unchanged → break (full mode only).
               if (messagesOnly) {
-                console.log(`[import] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
+                L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
                 skipped.push(item.title)
                 continue
               }
               const remaining = sidebarItems.length - i
-              console.log(`[import] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" (msgs=${existingConv.message_count}, maxIdx=${existingConv.max_msg_index}), skipping remaining ${remaining} older conversations`)
+              L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" (msgs=${existingConv.message_count}, maxIdx=${existingConv.max_msg_index}), skipping remaining ${remaining} older conversations`)
               for (let j = i; j < sidebarItems.length; j++) {
                 skipped.push(sidebarItems[j].title)
               }
@@ -2005,7 +2006,7 @@ export function registerIpcHandlers(): void {
             }
 
             // API has higher max index — new messages exist, need to rescrape
-            console.log(`[import] ${i + 1}/${sidebarItems.length}: RESCRAPE "${item.title}" (maxIdx: db=${existingConv.max_msg_index} api=${apiMaxIdx})`)
+            L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: RESCRAPE "${item.title}" (maxIdx: db=${existingConv.max_msg_index} api=${apiMaxIdx})`)
           }
 
           const convUrl = `https://www.doubao.com/chat/${item.id}`
@@ -2013,9 +2014,9 @@ export function registerIpcHandlers(): void {
             // Use loadURL for reliable navigation — sidebar click doesn't work
             // when BrowserView is hidden (Doubao's SPA router ignores clicks)
             await doubaoView.webContents.loadURL(convUrl)
-            console.log(`[import] Nav to "${item.title}": loadURL`)
+            L.clog("ipc", `[import] Nav to "${item.title}": loadURL`)
           } catch (e) {
-            console.log(`[import] Nav error for "${item.title}": ${e}`)
+            L.clog("ipc", `[import] Nav error for "${item.title}": ${e}`)
             errors.push(`${item.title}: navigation failed`)
             continue
           }
@@ -2108,9 +2109,9 @@ export function registerIpcHandlers(): void {
               messages = scrapeResult.msgs || []
               pageTimestamp = scrapeResult.timestamp || ''
               if (scrapeResult.ready !== false) listItemsFound = true
-              console.log(`[import] Phase A round ${wait}: msgs=${messages.length}, ${scrapeResult.debug || ''}, listItems=${listItemsFound}`)
+              L.clog("ipc", `[import] Phase A round ${wait}: msgs=${messages.length}, ${scrapeResult.debug || ''}, listItems=${listItemsFound}`)
             } catch (e) {
-              console.log(`[import] Phase A round ${wait}: error=${e}`)
+              L.clog("ipc", `[import] Phase A round ${wait}: error=${e}`)
               messages = []
             }
             if (messages.length > 0) {
@@ -2125,7 +2126,7 @@ export function registerIpcHandlers(): void {
             // If list_items found but no messages yet, keep waiting (virtual list still loading)
           }
 
-          console.log(`[import] Phase A done: "${item.title}" msgs=${messages.length}, listItemsFound=${listItemsFound}`)
+          L.clog("ipc", `[import] Phase A done: "${item.title}" msgs=${messages.length}, listItemsFound=${listItemsFound}`)
 
           // Phase B: Direct API call for complete message history
           // Doubao virtualizes chat messages so DOM scraping only gets a few.
@@ -2216,13 +2217,13 @@ export function registerIpcHandlers(): void {
               `)
 
               if (apiResult.messages.length > messages.length) {
-                console.log(`[import] API fetch: ${messages.length} → ${apiResult.messages.length} messages for "${item.title}" (maxIdx=${apiResult.maxIdx})`)
+                L.clog("ipc", `[import] API fetch: ${messages.length} → ${apiResult.messages.length} messages for "${item.title}" (maxIdx=${apiResult.maxIdx})`)
                 messages = apiResult.messages.map((m: any) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
                 maxMsgIndex = apiResult.maxIdx
               }
-              console.log(`[import] Phase B: "${item.title}" api_msgs=${apiResult.messages.length} maxIdx=${apiResult.maxIdx}`)
+              L.clog("ipc", `[import] Phase B: "${item.title}" api_msgs=${apiResult.messages.length} maxIdx=${apiResult.maxIdx}`)
             } catch (e) {
-              console.log(`[import] API fetch failed for "${item.title}": ${e}, keeping Phase A results`)
+              L.clog("ipc", `[import] API fetch failed for "${item.title}": ${e}, keeping Phase A results`)
             }
           }
 
@@ -2244,7 +2245,7 @@ export function registerIpcHandlers(): void {
           // Never overwrite existing messages with empty results
           const existingForMerge = getConversationByDoubaoId(item.id)
           if (messages.length === 0 && existingForMerge && existingForMerge.message_count > 0) {
-            console.log(`[import] ${i + 1}/${sidebarItems.length}: "${item.title}" - scrape returned 0 msgs, keeping existing ${existingForMerge.message_count} msgs`)
+            L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: "${item.title}" - scrape returned 0 msgs, keeping existing ${existingForMerge.message_count} msgs`)
             // Only update title, NOT updated_at — we failed to get new messages,
             // so keep old timestamp to trigger re-scrape on next import
             if (item.title && item.title !== '未命名对话' && existingForMerge.title !== item.title) {
@@ -2264,9 +2265,9 @@ export function registerIpcHandlers(): void {
             messages
           })
           imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
-          console.log(`[import] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
+          L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
         } catch (err: any) {
-          console.error(`[import] Error importing "${item.title}":`, err.message)
+          L.clogError("ipc", `[import] Error importing "${item.title}":`, err.message)
           errors.push(`${item.title}: ${err.message}`)
         }
       }
@@ -2331,7 +2332,7 @@ export function registerIpcHandlers(): void {
       }
 
       // ═══ PHASE 1: Try API interception to get ALL conversations ═══
-      console.log(`[import][${vendorName}] Phase 1: Trying API interception...`)
+      L.clog("ipc", `[import][${vendorName}] Phase 1: Trying API interception...`)
 
       // Clear stale API cache to prevent phantom items from previous imports
       ;(global as any).__lastApiListData = null
@@ -2341,7 +2342,7 @@ export function registerIpcHandlers(): void {
       // Check if we have cached API list data from the fetch interceptor
       const cachedApiData = (global as any).__lastApiListData
       if (cachedApiData && Date.now() - cachedApiData.timestamp < 60000) {
-        console.log(`[import][${vendorName}] Found cached API list data from interceptor:`, cachedApiData.url)
+        L.clog("ipc", `[import][${vendorName}] Found cached API list data from interceptor:`, cachedApiData.url)
         try {
           const data = cachedApiData.data
           let items: any[] | null = null
@@ -2369,24 +2370,24 @@ export function registerIpcHandlers(): void {
       }
 
       if (apiConversations.length > 0) {
-        console.log(`[import][${vendorName}] API found ${apiConversations.length} conversations`)
+        L.clog("ipc", `[import][${vendorName}] API found ${apiConversations.length} conversations`)
       } else {
-        console.log(`[import][${vendorName}] API interception found nothing`)
+        L.clog("ipc", `[import][${vendorName}] API interception found nothing`)
       }
 
       // ═══ PHASE 2: Use preload's platform-specific sidebar scraper ═══
-      console.log(`[import][${vendorName}] Phase 2: Using preload sidebar scraper...`)
+      L.clog("ipc", `[import][${vendorName}] Phase 2: Using preload sidebar scraper...`)
 
       // Pre-fetch local timestamps for skip logic
       const localTimestamps = getLocalTimestampMapByVendor(vendorName)
-      console.log(`[import][${vendorName}] Local DB has ${localTimestamps.size} conversations with timestamps`)
+      L.clog("ipc", `[import][${vendorName}] Local DB has ${localTimestamps.size} conversations with timestamps`)
 
       // Delegate to preload's scrollAndScrapeSidebar (handles vendor-specific DOM)
       // Yuanbao preload returns { items, projectGroups }; others return { items: [...] }
       const sidebarResult: { items: { id: string; title: string }[]; projectGroups?: { name: string; start: number; count: number }[] } = await new Promise((resolve) => {
         const timeout = setTimeout(() => {
           ;(global as any).__sidebarResolver = null
-          console.log(`[import][${vendorName}] Sidebar scrape timed out after 90s`)
+          L.clog("ipc", `[import][${vendorName}] Sidebar scrape timed out after 90s`)
           resolve({ items: [], projectGroups: [] })
         }, 90000)
 
@@ -2403,11 +2404,11 @@ export function registerIpcHandlers(): void {
       const domItems = sidebarResult.items
       const projectGroups = sidebarResult.projectGroups || []
 
-      console.log(`[import][${vendorName}] Preload sidebar scraper found ${domItems.length} conversations`)
+      L.clog("ipc", `[import][${vendorName}] Preload sidebar scraper found ${domItems.length} conversations`)
 
       // If nothing found via preload, try a direct DOM dump for debugging
       if (domItems.length === 0) {
-        console.log(`[import][${vendorName}] WARNING: sidebar scraper returned 0. Dumping DOM for debug...`)
+        L.clog("ipc", `[import][${vendorName}] WARNING: sidebar scraper returned 0. Dumping DOM for debug...`)
         const debugDom = await view.webContents.executeJavaScript(`
           (() => {
             var r = { url: window.location.href, title: document.title };
@@ -2434,7 +2435,7 @@ export function registerIpcHandlers(): void {
             return r;
           })()
         `)
-        console.log(`[import][${vendorName}] Debug DOM:`, JSON.stringify(debugDom))
+        L.clog("ipc", `[import][${vendorName}] Debug DOM:`, JSON.stringify(debugDom))
       }
 
       // ═══ PHASE 2.5: React Fiber extraction (only for doubao <a> links; skip for others) ═══
@@ -2474,7 +2475,7 @@ export function registerIpcHandlers(): void {
             return results;
           })()
         `) : []
-      console.log(`[import][${vendorName}] React Fiber extracted metadata for ${fiberData.length} conversations`)
+      L.clog("ipc", `[import][${vendorName}] React Fiber extracted metadata for ${fiberData.length} conversations`)
 
       // Build fiber lookup map
       const fiberMap = new Map<string, typeof fiberData[0]>()
@@ -2518,7 +2519,7 @@ export function registerIpcHandlers(): void {
         return fail('NO_CONVERSATIONS', `未在${engine.displayName}侧边栏中发现对话。请确保已登录并打开聊天页面。`)
       }
 
-      console.log(`[import][${vendorName}] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
+      L.clog("ipc", `[import][${vendorName}] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
 
       // ═══ PHASE 3: For Yuanbao, call list API to get maxIndex for skip optimization ═══
       const yuanbaoMaxIndexMap = new Map<string, number>()
@@ -2544,9 +2545,9 @@ export function registerIpcHandlers(): void {
           for (const c of listResult) {
             yuanbaoMaxIndexMap.set(c.id, c.maxIndex)
           }
-          console.log(`[import][yuanbao] List API returned ${listResult.length} conversations with maxIndex`)
+          L.clog("ipc", `[import][yuanbao] List API returned ${listResult.length} conversations with maxIndex`)
         } catch (err: any) {
-          console.log(`[import][yuanbao] List API call failed: ${err.message}`)
+          L.clog("ipc", `[import][yuanbao] List API call failed: ${err.message}`)
         }
       }
 
@@ -2573,12 +2574,12 @@ export function registerIpcHandlers(): void {
         // projectGroups[].start/count refer to positions in the original domItems array.
         // Build id→group mapping from original domItems, then apply to reordered sidebarItems.
         const idToGroup = new Map<string, string>()
-        console.log(`[import][yuanbao] projectGroups from preload:`, projectGroups.map(pg => `${pg.name}[${pg.start}+${pg.count}]`).join(', '))
+        L.clog("ipc", `[import][yuanbao] projectGroups from preload:`, projectGroups.map(pg => `${pg.name}[${pg.start}+${pg.count}]`).join(', '))
         for (const pg of projectGroups) {
           for (let k = pg.start; k < pg.start + pg.count; k++) {
             if (k < domItems.length) {
               idToGroup.set(domItems[k].id, pg.name)
-              console.log(`[import][yuanbao]   idToGroup: ${domItems[k].id} -> "${pg.name}"`)
+              L.clog("ipc", `[import][yuanbao]   idToGroup: ${domItems[k].id} -> "${pg.name}"`)
             }
           }
         }
@@ -2587,7 +2588,7 @@ export function registerIpcHandlers(): void {
         let currentGroup = ''
         for (let j = yuanbaoChatCount; j < sidebarItems.length; j++) {
           const grp = idToGroup.get(sidebarItems[j].id) || ''
-          console.log(`[import][yuanbao]   sidebarItems[${j}]: "${sidebarItems[j].title}" id=${sidebarItems[j].id} group="${grp}"`)
+          L.clog("ipc", `[import][yuanbao]   sidebarItems[${j}]: "${sidebarItems[j].title}" id=${sidebarItems[j].id} group="${grp}"`)
           if (grp !== currentGroup) {
             if (currentGroup && groupStart >= 0) {
               yuanbaoProjectGroupRanges.push({ name: currentGroup, start: groupStart, end: j })
@@ -2600,7 +2601,7 @@ export function registerIpcHandlers(): void {
           yuanbaoProjectGroupRanges.push({ name: currentGroup, start: groupStart, end: sidebarItems.length })
         }
 
-        console.log(`[import][yuanbao] Reordered: ${chatItems.length} chat-group items first, then ${projectItems.length} project-group items in ${yuanbaoProjectGroupRanges.length} groups:`, yuanbaoProjectGroupRanges.map(g => `${g.name}[${g.start}-${g.end}]`).join(', '))
+        L.clog("ipc", `[import][yuanbao] Reordered: ${chatItems.length} chat-group items first, then ${projectItems.length} project-group items in ${yuanbaoProjectGroupRanges.length} groups:`, yuanbaoProjectGroupRanges.map(g => `${g.name}[${g.start}-${g.end}]`).join(', '))
       }
 
       const imported: string[] = []
@@ -2609,7 +2610,7 @@ export function registerIpcHandlers(): void {
 
       // ═══ STAGE 1 (titles-only): Insert titles only and return ═══
       if (titlesOnly) {
-        console.log(`[import][${vendorName}] Titles-only mode: importing ${sidebarItems.length} titles`)
+        L.clog("ipc", `[import][${vendorName}] Titles-only mode: importing ${sidebarItems.length} titles`)
         let titleCount = 0
         for (let i = 0; i < sidebarItems.length; i++) {
           const item = sidebarItems[i]
@@ -2631,7 +2632,7 @@ export function registerIpcHandlers(): void {
             })
             titleCount++
           } catch (err: any) {
-            console.error(`[import][${vendorName}] Error inserting title "${item.title}":`, err.message)
+            L.clogError("ipc", `[import][${vendorName}] Error inserting title "${item.title}":`, err.message)
             errors.push(`${item.title}: ${err.message}`)
           }
         }
@@ -2657,9 +2658,9 @@ export function registerIpcHandlers(): void {
               } catch(e) { return ''; }
             })()
           `)
-          console.log(`[import][deepseek] Auth token extracted: ${dsAuthToken ? 'yes (' + dsAuthToken.length + ' chars)' : 'NO'}`)
+          L.clog("ipc", `[import][deepseek] Auth token extracted: ${dsAuthToken ? 'yes (' + dsAuthToken.length + ' chars)' : 'NO'}`)
         } catch (err: any) {
-          console.log(`[import][deepseek] Failed to extract auth token: ${err.message}`)
+          L.clog("ipc", `[import][deepseek] Failed to extract auth token: ${err.message}`)
         }
       }
 
@@ -2671,7 +2672,7 @@ export function registerIpcHandlers(): void {
         const item = sidebarItems[i]
         try {
           if (view.webContents.isDestroyed()) {
-            console.error(`[import][${vendorName}] BrowserView was destroyed, aborting`)
+            L.clogError("ipc", `[import][${vendorName}] BrowserView was destroyed, aborting`)
             break
           }
 
@@ -2696,7 +2697,7 @@ export function registerIpcHandlers(): void {
                 updated_at: item.updated_at || existingConv.updated_at,
                 created_at: item.created_at || existingConv.created_at
               })
-              console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
+              L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
             }
 
             // ═══ Yuanbao: use maxIndex from list API for skip/break (chat group) ═══
@@ -2706,12 +2707,12 @@ export function registerIpcHandlers(): void {
 
               if (apiMaxIndex <= dbMaxIndex && dbMaxIndex > 0) {
                 if (messagesOnly) {
-                  console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
+                  L.clog("ipc", `[import][yuanbao] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
                   skipped.push(item.title)
                   continue
                 }
                 const remaining = yuanbaoChatCount - i
-                console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — maxIndex ${apiMaxIndex} <= DB ${dbMaxIndex}, skipping remaining ${remaining} in chat group`)
+                L.clog("ipc", `[import][yuanbao] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — maxIndex ${apiMaxIndex} <= DB ${dbMaxIndex}, skipping remaining ${remaining} in chat group`)
                 for (let j = i + 1; j < yuanbaoChatCount; j++) {
                   skipped.push(sidebarItems[j].title)
                 }
@@ -2721,30 +2722,30 @@ export function registerIpcHandlers(): void {
                 continue
               }
               // apiMaxIndex > dbMaxIndex — has new messages, fall through to import
-              console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: UPDATE "${item.title}" — maxIndex ${apiMaxIndex} > DB ${dbMaxIndex}, re-importing`)
+              L.clog("ipc", `[import][yuanbao] ${i + 1}/${sidebarItems.length}: UPDATE "${item.title}" — maxIndex ${apiMaxIndex} > DB ${dbMaxIndex}, re-importing`)
             } else if (vendorName === 'yuanbao' && !yuanbaoMaxIndexMap.has(item.id)) {
               // Project group: chain API (/im/chain/single) doesn't work for project conversations.
               // We'll detect changes AFTER navigation by comparing intercepted message count with DB.
               // Fall through to navigate + retrieve messages.
-              console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — navigating to detect changes`)
+              L.clog("ipc", `[import][yuanbao] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — navigating to detect changes`)
             } else if (vendorName === 'deepseek') {
               // DeepSeek: sidebar doesn't provide timestamps, use message count comparison after API call.
               // Fall through to API call, then compare message count with DB.
-              console.log(`[import][deepseek] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — calling API to detect changes`)
+              L.clog("ipc", `[import][deepseek] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — calling API to detect changes`)
             } else if (vendorName === 'gpt') {
               // GPT: sidebar doesn't provide timestamps, use message count comparison after CDP capture.
               // Fall through to CDP capture, then compare message count with DB.
-              console.log(`[import][gpt] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — capturing via CDP to detect changes`)
+              L.clog("ipc", `[import][gpt] ${i + 1}/${sidebarItems.length}: CHECK "${item.title}" — capturing via CDP to detect changes`)
             } else {
               // Check if timestamps match (for non-Yuanbao/DeepSeek or when maxIndex not available)
               if (item.updated_at && existingConv.updated_at === item.updated_at) {
                 if (messagesOnly) {
-                  console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
+                  L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: UNCHANGED "${item.title}" but messages mode — continuing to check remaining`)
                   skipped.push(item.title)
                   continue
                 }
                 const remaining = sidebarItems.length - i
-                console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: MATCH "${item.title}" — timestamps identical, skipping remaining ${remaining} conversations`)
+                L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: MATCH "${item.title}" — timestamps identical, skipping remaining ${remaining} conversations`)
                 for (let j = i; j < sidebarItems.length; j++) {
                   skipped.push(sidebarItems[j].title)
                 }
@@ -2757,9 +2758,9 @@ export function registerIpcHandlers(): void {
                   updated_at: item.updated_at,
                   created_at: item.created_at || item.updated_at
                 })
-                console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+                L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
               } else {
-                console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
+                L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" (${existingConv.message_count} msgs)`)
               }
               skipped.push(item.title)
               continue
@@ -2834,7 +2835,7 @@ export function registerIpcHandlers(): void {
                 })()
               `)
               if (apiResult?.error) {
-                console.log(`[import][deepseek] API error for "${item.title}": ${apiResult.error}`)
+                L.clog("ipc", `[import][deepseek] API error for "${item.title}": ${apiResult.error}`)
                 errors.push(`${item.title}: ${apiResult.error}`)
                 continue
               }
@@ -2843,15 +2844,15 @@ export function registerIpcHandlers(): void {
                 // Diagnostic: log first message content length
                 const firstContentLen = messages[0]?.content?.length || 0
                 const debug = apiResult._debug
-                console.log(`[import][deepseek] API returned ${messages.length} msgs for "${item.title}", first msg content len: ${firstContentLen}`)
+                L.clog("ipc", `[import][deepseek] API returned ${messages.length} msgs for "${item.title}", first msg content len: ${firstContentLen}`)
                 if (debug) {
-                  console.log(`[import][deepseek]   debug: total=${debug.total}, firstRole=${debug.firstRole}, firstContentLen=${debug.firstContentLen}, preview="${debug.firstContentPreview}"`)
+                  L.clog("ipc", `[import][deepseek]   debug: total=${debug.total}, firstRole=${debug.firstRole}, firstContentLen=${debug.firstContentLen}, preview="${debug.firstContentPreview}"`)
                 }
               } else {
-                console.log(`[import][deepseek] API returned 0 msgs for "${item.title}"`)
+                L.clog("ipc", `[import][deepseek] API returned 0 msgs for "${item.title}"`)
               }
             } catch (err: any) {
-              console.log(`[import][deepseek] API call error: ${err.message}`)
+              L.clog("ipc", `[import][deepseek] API call error: ${err.message}`)
               errors.push(`${item.title}: API call failed`)
               continue
             }
@@ -2868,7 +2869,7 @@ export function registerIpcHandlers(): void {
                 }
                 await dbg.sendCommand('Network.enable')
               } catch (attachErr: any) {
-                console.log(`[import][gpt] Debugger attach failed for "${item.title}": ${attachErr.message}`)
+                L.clog("ipc", `[import][gpt] Debugger attach failed for "${item.title}": ${attachErr.message}`)
                 errors.push(`${item.title}: debugger attach failed`)
                 continue
               }
@@ -2889,18 +2890,18 @@ export function registerIpcHandlers(): void {
                     const url = params?.request?.url || ''
                     if (url.includes(targetUrl) && !url.includes('/stream_status') && !url.includes('/textdocs') && !url.includes('/init')) {
                       targetRequestId = params.requestId
-                      console.log(`[import][gpt] CDP request: ${url} (id: ${params.requestId})`)
+                      L.clog("ipc", `[import][gpt] CDP request: ${url} (id: ${params.requestId})`)
                     }
                   }
                   
                   // Log response metadata
                   if (method === 'Network.responseReceived' && params?.requestId === targetRequestId) {
-                    console.log(`[import][gpt] CDP responseReceived: status=${params?.response?.status}, mime=${params?.response?.mimeType}`)
+                    L.clog("ipc", `[import][gpt] CDP responseReceived: status=${params?.response?.status}, mime=${params?.response?.mimeType}`)
                   }
                   
                   // ONLY get body on loadingFinished (not responseReceived - body not ready yet)
                   if (method === 'Network.loadingFinished' && params?.requestId === targetRequestId) {
-                    console.log(`[import][gpt] CDP loadingFinished, encodedDataLength=${params?.encodedDataLength}`)
+                    L.clog("ipc", `[import][gpt] CDP loadingFinished, encodedDataLength=${params?.encodedDataLength}`)
                     
                     // Small delay to ensure body is fully buffered
                     setTimeout(() => {
@@ -2909,7 +2910,7 @@ export function registerIpcHandlers(): void {
                           const text = response.base64Encoded
                             ? Buffer.from(response.body, 'base64').toString('utf-8')
                             : response.body
-                          console.log(`[import][gpt] CDP body length: ${text.length}, base64: ${response.base64Encoded}, preview: ${text.slice(0, 200)}`)
+                          L.clog("ipc", `[import][gpt] CDP body length: ${text.length}, base64: ${response.base64Encoded}, preview: ${text.slice(0, 200)}`)
                           clearTimeout(timeout)
                           dbg.removeListener('message', combinedListener)
                           try {
@@ -2921,10 +2922,10 @@ export function registerIpcHandlers(): void {
                               const sampleKeys = mappingKeys.slice(0, 3)
                               for (const sk of sampleKeys) {
                                 const sampleNode = mapping[sk]
-                                console.log(`[import][gpt] mapping node "${sk}": keys=${Object.keys(sampleNode || {}).join(',')}, hasMessage=${!!sampleNode?.message}, authorRole=${sampleNode?.message?.author?.role || 'N/A'}, contentType=${typeof sampleNode?.message?.content}`)
+                                L.clog("ipc", `[import][gpt] mapping node "${sk}": keys=${Object.keys(sampleNode || {}).join(',')}, hasMessage=${!!sampleNode?.message}, authorRole=${sampleNode?.message?.author?.role || 'N/A'}, contentType=${typeof sampleNode?.message?.content}`)
                                 if (sampleNode?.message?.content) {
                                   const ct = sampleNode.message.content
-                                  console.log(`[import][gpt]   content isArray=${Array.isArray(ct)}, keys=${Object.keys(ct || {}).join(',')}`)
+                                  L.clog("ipc", `[import][gpt]   content isArray=${Array.isArray(ct)}, keys=${Object.keys(ct || {}).join(',')}`)
                                 }
                               }
                               const entries: { role: string; content: string; time: number }[] = []
@@ -2960,7 +2961,7 @@ export function registerIpcHandlers(): void {
                           }
                         })
                         .catch((bodyErr: any) => {
-                          console.log(`[import][gpt] CDP getResponseBody error at loadingFinished: ${bodyErr.message}`)
+                          L.clog("ipc", `[import][gpt] CDP getResponseBody error at loadingFinished: ${bodyErr.message}`)
                           // Retry once after 1s
                           setTimeout(() => {
                             dbg.sendCommand('Network.getResponseBody', { requestId: params.requestId })
@@ -2968,7 +2969,7 @@ export function registerIpcHandlers(): void {
                                 const text = response.base64Encoded
                                   ? Buffer.from(response.body, 'base64').toString('utf-8')
                                   : response.body
-                                console.log(`[import][gpt] CDP retry body length: ${text.length}`)
+                                L.clog("ipc", `[import][gpt] CDP retry body length: ${text.length}`)
                                 clearTimeout(timeout)
                                 dbg.removeListener('message', combinedListener)
                                 try {
@@ -3031,7 +3032,7 @@ export function registerIpcHandlers(): void {
               // Detach debugger
               try { if (dbg.isAttached()) dbg.detach() } catch { /* ignore */ }
               
-              console.log(`[import][gpt] CDP result for "${item.title}": ${result.messages.length} msgs, debug: ${result.debug}`)
+              L.clog("ipc", `[import][gpt] CDP result for "${item.title}": ${result.messages.length} msgs, debug: ${result.debug}`)
               
               if (result.messages.length > 0) {
                 messages = result.messages.filter((m) => {
@@ -3047,12 +3048,12 @@ export function registerIpcHandlers(): void {
                   }
                   return true
                 })
-                console.log(`[import][gpt] ${messages.length} msgs after filtering for "${item.title}"`)
+                L.clog("ipc", `[import][gpt] ${messages.length} msgs after filtering for "${item.title}"`)
               } else {
-                console.log(`[import][gpt] CDP 0 msgs for "${item.title}", debug: ${result.debug}`)
+                L.clog("ipc", `[import][gpt] CDP 0 msgs for "${item.title}", debug: ${result.debug}`)
               }
             } catch (err: any) {
-              console.log(`[import][gpt] CDP error: ${err.message}`)
+              L.clog("ipc", `[import][gpt] CDP error: ${err.message}`)
               errors.push(`${item.title}: CDP failed`)
               try { const dbg = view.webContents.debugger; if (dbg.isAttached()) dbg.detach() } catch { /* ignore */ }
               continue
@@ -3093,12 +3094,12 @@ export function registerIpcHandlers(): void {
               
               if (intercepted && intercepted.messages && intercepted.messages.length > 0) {
                 messages = intercepted.messages
-                console.log(`[import][${vendorName}] Intercepted ${messages.length} msgs for "${item.title}"`)
+                L.clog("ipc", `[import][${vendorName}] Intercepted ${messages.length} msgs for "${item.title}"`)
               } else {
-                console.log(`[import][${vendorName}] No intercepted messages for "${item.title}"`)
+                L.clog("ipc", `[import][${vendorName}] No intercepted messages for "${item.title}"`)
               }
             } catch (err: any) {
-              console.log(`[import][${vendorName}] Interception error: ${err.message}`)
+              L.clog("ipc", `[import][${vendorName}] Interception error: ${err.message}`)
             }
           }
 
@@ -3115,7 +3116,7 @@ export function registerIpcHandlers(): void {
               const groupRange = yuanbaoProjectGroupRanges.find(g => i >= g.start && i < g.end)
               if (groupRange) {
                 const groupRemaining = groupRange.end - i
-                console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${groupRemaining} in group "${groupRange.name}"`)
+                L.clog("ipc", `[import][yuanbao] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${groupRemaining} in group "${groupRange.name}"`)
                 for (let j = i + 1; j < groupRange.end; j++) {
                   skipped.push(sidebarItems[j].title)
                 }
@@ -3124,7 +3125,7 @@ export function registerIpcHandlers(): void {
                 continue
               } else {
                 // No group range found, just skip this one
-                console.log(`[import][yuanbao] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" — msg count ${messages.length} matches DB`)
+                L.clog("ipc", `[import][yuanbao] ${i + 1}/${sidebarItems.length}: SKIP "${item.title}" — msg count ${messages.length} matches DB`)
                 skipped.push(item.title)
                 continue
               }
@@ -3139,7 +3140,7 @@ export function registerIpcHandlers(): void {
             const isTitleOnlyForDs = existingForDsCheck && existingForDsCheck.import_stage === 'titles'
             if (!messagesOnly && !isTitleOnlyForDs && existingForDsCheck && existingForDsCheck.message_count > 0 && messages.length === existingForDsCheck.message_count) {
               const remaining = sidebarItems.length - i
-              console.log(`[import][deepseek] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
+              L.clog("ipc", `[import][deepseek] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
               for (let j = i + 1; j < sidebarItems.length; j++) {
                 skipped.push(sidebarItems[j].title)
               }
@@ -3156,7 +3157,7 @@ export function registerIpcHandlers(): void {
             const isTitleOnlyForGpt = existingForGptCheck && existingForGptCheck.import_stage === 'titles'
             if (!messagesOnly && !isTitleOnlyForGpt && existingForGptCheck && existingForGptCheck.message_count > 0 && messages.length === existingForGptCheck.message_count) {
               const remaining = sidebarItems.length - i
-              console.log(`[import][gpt] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
+              L.clog("ipc", `[import][gpt] ${i + 1}/${sidebarItems.length}: BREAK "${item.title}" — msg count ${messages.length} matches DB, skipping remaining ${remaining} conversations`)
               for (let j = i + 1; j < sidebarItems.length; j++) {
                 skipped.push(sidebarItems[j].title)
               }
@@ -3168,7 +3169,7 @@ export function registerIpcHandlers(): void {
           // Never overwrite existing messages with empty results
           const existingForMerge = getConversationByVendorId(vendorName, item.id)
           if (messages.length === 0 && existingForMerge && existingForMerge.message_count > 0) {
-            console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: "${item.title}" - scrape returned 0 msgs, keeping existing ${existingForMerge.message_count} msgs`)
+            L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: "${item.title}" - scrape returned 0 msgs, keeping existing ${existingForMerge.message_count} msgs`)
             if (item.title && item.title !== '未命名对话') {
               updateConversationTimestampsByVendor(vendorName, item.id, {
                 updated_at: item.updated_at || existingForMerge.updated_at,
@@ -3196,9 +3197,9 @@ export function registerIpcHandlers(): void {
             messages
           })
           imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
-          console.log(`[import][${vendorName}] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
+          L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
         } catch (err: any) {
-          console.error(`[import][${vendorName}] Error importing "${item.title}":`, err.message)
+          L.clogError("ipc", `[import][${vendorName}] Error importing "${item.title}":`, err.message)
           errors.push(`${item.title}: ${err.message}`)
         }
       }

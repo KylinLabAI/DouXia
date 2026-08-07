@@ -29,6 +29,8 @@
     "dompurify": "^3.4.8",
     "electron-updater": "^6.3.0",
     "marked": "^15.0.0",
+    "pino": "^9.0.0",
+    "pino-roll": "^1.0.0",
     "uuid": "^11.1.0",
     "vis-data": "^8.0.4",
     "vis-network": "^10.1.0",

@@ -1,3 +1,4 @@
+import * as L from "../shared/logger";
 import { ipcRenderer } from 'electron'
 
 /**
@@ -39,12 +40,12 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
     }
     if (auth && auth.startsWith('Bearer ')) {
       ;(window as any).__gptCapturedToken = auth.substring(7)
-      console.log('[gpt-capture] Captured Bearer token from fetch, length:', auth.length)
+      L.clog("gpt-capture", '[gpt-capture] Captured Bearer token from fetch, length:', auth.length)
     }
   }
 
   const response = await originalFetch.apply(this, args)
-  console.log(`[gpt-capture] fetch: ${url}`)
+  L.clog("gpt-capture", `[gpt-capture] fetch: ${url}`)
 
   try {
     // Capture accessToken from /api/auth/session response
@@ -53,7 +54,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
       const data = await cloned.json()
       if (data?.accessToken && !(window as any).__gptCapturedToken) {
         ;(window as any).__gptCapturedToken = data.accessToken
-        console.log('[gpt-capture] Captured accessToken from session endpoint, length:', data.accessToken.length)
+        L.clog("gpt-capture", '[gpt-capture] Captured accessToken from session endpoint, length:', data.accessToken.length)
       }
     }
 
@@ -61,7 +62,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
     if (url.includes('/backend-api/conversation/')) {
       const cloned = response.clone()
       const data = await cloned.json()
-      console.log(`[gpt-capture] conversation response keys:`, Object.keys(data || {}))
+      L.clog("gpt-capture", `[gpt-capture] conversation response keys:`, Object.keys(data || {}))
       
       // Extract conversation ID from URL
       const urlMatch = url.match(/\/backend-api\/conversation\/([a-f0-9-]+)/i)
@@ -101,11 +102,11 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
         })
         
         interceptedMessages.set(conversationId, messages)
-        console.log(`[gpt-capture] Intercepted ${messages.length} messages for conversation ${conversationId}`)
+        L.clog("gpt-capture", `[gpt-capture] Intercepted ${messages.length} messages for conversation ${conversationId}`)
       }
     }
   } catch (e) {
-    console.log(`[gpt-capture] fetch intercept error: ${e}`)
+    L.clog("gpt-capture", `[gpt-capture] fetch intercept error: ${e}`)
   }
 
   return response
@@ -139,16 +140,16 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
       const auth = this.__gpt_headers['authorization']
       if (auth && auth.startsWith('Bearer ') && !(window as any).__gptCapturedToken) {
         ;(window as any).__gptCapturedToken = auth.substring(7)
-        console.log('[gpt-capture] Captured Bearer token from XHR')
+        L.clog("gpt-capture", '[gpt-capture] Captured Bearer token from XHR')
       }
     }
     
     if (url.includes('/backend-api/conversation/')) {
-      console.log(`[gpt-capture] XHR: ${url}`)
+      L.clog("gpt-capture", `[gpt-capture] XHR: ${url}`)
       this.addEventListener('load', () => {
         try {
           const data = JSON.parse(this.responseText)
-          console.log(`[gpt-capture] XHR conversation response keys:`, Object.keys(data || {}))
+          L.clog("gpt-capture", `[gpt-capture] XHR conversation response keys:`, Object.keys(data || {}))
           
           const urlMatch = url.match(/\/backend-api\/conversation\/([a-f0-9-]+)/i)
           const conversationId = urlMatch ? urlMatch[1] : ''
@@ -186,10 +187,10 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
             })
             
             interceptedMessages.set(conversationId, messages)
-            console.log(`[gpt-capture] XHR Intercepted ${messages.length} messages for conversation ${conversationId}`)
+            L.clog("gpt-capture", `[gpt-capture] XHR Intercepted ${messages.length} messages for conversation ${conversationId}`)
           }
         } catch (e) {
-          console.log(`[gpt-capture] XHR intercept error: ${e}`)
+          L.clog("gpt-capture", `[gpt-capture] XHR intercept error: ${e}`)
         }
       })
     }
@@ -206,7 +207,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
 
   // Look for links with /c/ pattern
   const links = document.querySelectorAll('a[href*="/c/"]')
-  console.log('[gpt-capture] Found', links.length, 'links with /c/')
+  L.clog("gpt-capture", '[gpt-capture] Found', links.length, 'links with /c/')
   for (const link of links) {
     const href = link.getAttribute('href') || ''
     const m = href.match(/\/c\/([a-f0-9-]+)/i)
@@ -216,12 +217,12 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
       if (id && title && title.length < 200 && !seen.has(id)) {
         seen.add(id)
         items.push({ id, title })
-        console.log('[gpt-capture]   Found:', title, '->', id)
+        L.clog("gpt-capture", '[gpt-capture]   Found:', title, '->', id)
       }
     }
   }
 
-  console.log('[gpt-capture] Sidebar scrape found:', items.length, 'conversations')
+  L.clog("gpt-capture", '[gpt-capture] Sidebar scrape found:', items.length, 'conversations')
   return items
 }
 
@@ -236,7 +237,7 @@ function scrapeCurrentConversation(): { id: string; title: string; url: string; 
 
   // Use the correct selector for ChatGPT messages
   const messageEls = document.querySelectorAll('[data-message-author-role]')
-  console.log('[gpt-capture] Found', messageEls.length, 'messages with [data-message-author-role]')
+  L.clog("gpt-capture", '[gpt-capture] Found', messageEls.length, 'messages with [data-message-author-role]')
   
   for (const el of messageEls) {
     const role = el.getAttribute('data-message-author-role') || 'assistant'
@@ -261,48 +262,48 @@ function scrapeCurrentConversation(): { id: string; title: string; url: string; 
       text.startsWith('If you\'re using ChatGPT')
     )
     if (isGreeting) {
-      console.log('[gpt-capture]   Skipping greeting:', text.slice(0, 50))
+      L.clog("gpt-capture", '[gpt-capture]   Skipping greeting:', text.slice(0, 50))
       continue
     }
     
     // Normalize role
     const normalizedRole = role === 'user' ? 'user' : 'assistant'
     messages.push({ role: normalizedRole, content: text.slice(0, 30000) })
-    console.log('[gpt-capture]   Message:', normalizedRole, msgId, text.slice(0, 50))
+    L.clog("gpt-capture", '[gpt-capture]   Message:', normalizedRole, msgId, text.slice(0, 50))
   }
 
-  console.log('[gpt-capture] Scraped', messages.length, 'messages from conversation', id)
+  L.clog("gpt-capture", '[gpt-capture] Scraped', messages.length, 'messages from conversation', id)
   return { id, title, url, messages }
 }
 
 // ── IPC Handlers ────────────────────────────────────
 
 ipcRenderer.on('capture:do-scrape', () => {
-  console.log('[gpt-capture] capture:do-scrape received')
+  L.clog("gpt-capture", '[gpt-capture] capture:do-scrape received')
   const result = scrapeCurrentConversation()
-  console.log('[gpt-capture] scrape result:', result ? `${result.messages.length} msgs` : 'null')
+  L.clog("gpt-capture", '[gpt-capture] scrape result:', result ? `${result.messages.length} msgs` : 'null')
   ipcRenderer.send('capture:scrape-result', result)
 })
 
 ipcRenderer.on('capture:list-sidebar', async () => {
-  console.log('[gpt-capture] capture:list-sidebar received')
+  L.clog("gpt-capture", '[gpt-capture] capture:list-sidebar received')
   const items = scrapeSidebarConversations()
   ipcRenderer.send('capture:sidebar-result', items)
 })
 
 ipcRenderer.on('capture:set-auto', (_e, _enabled: boolean) => {
-  console.log('[gpt-capture] capture:set-auto received')
+  L.clog("gpt-capture", '[gpt-capture] capture:set-auto received')
 })
 
 // Handle request for intercepted/scraped messages
 ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string) => {
-  console.log('[gpt-capture] capture:get-intercepted-messages received for session:', sessionId)
+  L.clog("gpt-capture", '[gpt-capture] capture:get-intercepted-messages received for session:', sessionId)
   
   // Check if we have intercepted messages from preload's fetch/XHR override
   const preloadMessages = interceptedMessages.get(sessionId)
   
   if (preloadMessages && preloadMessages.length > 0) {
-    console.log('[gpt-capture] Using intercepted messages from preload:', preloadMessages.length)
+    L.clog("gpt-capture", '[gpt-capture] Using intercepted messages from preload:', preloadMessages.length)
     
     // Filter out greetings
     const filteredMessages = preloadMessages.filter((m) => {
@@ -315,14 +316,14 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
           m.content.startsWith('I\'m running on') ||
           m.content.startsWith('If you\'re using ChatGPT')
         if (isGreeting) {
-          console.log('[gpt-capture]   Skipping greeting:', m.content.slice(0, 50))
+          L.clog("gpt-capture", '[gpt-capture]   Skipping greeting:', m.content.slice(0, 50))
           return false
         }
       }
       return true
     })
     
-    console.log('[gpt-capture] Returning', filteredMessages.length, 'messages (after filtering)')
+    L.clog("gpt-capture", '[gpt-capture] Returning', filteredMessages.length, 'messages (after filtering)')
     ipcRenderer.send('capture:intercepted-messages-result', {
       sessionId,
       messages: filteredMessages,
@@ -331,7 +332,7 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
     return
   }
   
-  console.log('[gpt-capture] No intercepted messages, falling back to DOM scraping...')
+  L.clog("gpt-capture", '[gpt-capture] No intercepted messages, falling back to DOM scraping...')
   
   // Diagnostic: find scrollable containers
   const allElements = document.querySelectorAll('*')
@@ -342,7 +343,7 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
         style.overflowY === 'auto' || style.overflowY === 'scroll') {
       if (el.scrollHeight > el.clientHeight) {
         scrollableElements.push(el)
-        console.log('[gpt-capture] Scrollable:', el.tagName, el.className?.slice?.(0, 50), 'scrollHeight:', el.scrollHeight, 'clientHeight:', el.clientHeight)
+        L.clog("gpt-capture", '[gpt-capture] Scrollable:', el.tagName, el.className?.slice?.(0, 50), 'scrollHeight:', el.scrollHeight, 'clientHeight:', el.clientHeight)
       }
     }
   }
@@ -353,7 +354,7 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
                           document.querySelector('main') || 
                           document.documentElement
   
-  console.log('[gpt-capture] Using scroll container:', scrollContainer.tagName, scrollContainer.className?.slice?.(0, 50))
+  L.clog("gpt-capture", '[gpt-capture] Using scroll container:', scrollContainer.tagName, scrollContainer.className?.slice?.(0, 50))
   
   // First scroll to top to start from beginning
   scrollContainer.scrollTop = 0
@@ -372,12 +373,12 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
     await new Promise(r => setTimeout(r, 500))
     
     const currentCount = document.querySelectorAll('[data-message-author-role]').length
-    console.log('[gpt-capture] Scroll', i + 1, ':', currentCount, 'messages')
+    L.clog("gpt-capture", '[gpt-capture] Scroll', i + 1, ':', currentCount, 'messages')
     
     if (currentCount === prevCount) {
       stableCount++
       if (stableCount >= 3) {
-        console.log('[gpt-capture] Message count stable at', currentCount)
+        L.clog("gpt-capture", '[gpt-capture] Message count stable at', currentCount)
         break
       }
     } else {
@@ -388,7 +389,7 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
   
   const result = scrapeCurrentConversation()
   const domMessages = result ? result.messages : []
-  console.log('[gpt-capture] Returning', domMessages.length, 'messages for session:', sessionId)
+  L.clog("gpt-capture", '[gpt-capture] Returning', domMessages.length, 'messages for session:', sessionId)
   ipcRenderer.send('capture:intercepted-messages-result', {
     sessionId,
     messages: domMessages,
@@ -399,9 +400,9 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
 // Proactively fetch the session to capture the accessToken
 ;(async () => {
   try {
-    console.log('[gpt-capture] Waiting 2s before proactive token fetch...')
+    L.clog("gpt-capture", '[gpt-capture] Waiting 2s before proactive token fetch...')
     await new Promise(r => setTimeout(r, 2000)) // Wait for page to be ready
-    console.log('[gpt-capture] Current token:', (window as any).__gptCapturedToken ? 'captured' : 'not captured')
+    L.clog("gpt-capture", '[gpt-capture] Current token:', (window as any).__gptCapturedToken ? 'captured' : 'not captured')
     if (!(window as any).__gptCapturedToken) {
       // Try multiple session endpoints
       const endpoints = [
@@ -410,36 +411,36 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
       ]
       for (const endpoint of endpoints) {
         if ((window as any).__gptCapturedToken) break
-        console.log('[gpt-capture] Fetching endpoint:', endpoint)
+        L.clog("gpt-capture", '[gpt-capture] Fetching endpoint:', endpoint)
         try {
           const resp = await originalFetch(endpoint, { credentials: 'include' })
-          console.log('[gpt-capture] Response status:', resp.status, 'for', endpoint)
+          L.clog("gpt-capture", '[gpt-capture] Response status:', resp.status, 'for', endpoint)
           if (resp.ok) {
             const data = await resp.json()
-            console.log('[gpt-capture] Response keys:', Object.keys(data || {}))
+            L.clog("gpt-capture", '[gpt-capture] Response keys:', Object.keys(data || {}))
             if (data?.accessToken) {
               ;(window as any).__gptCapturedToken = data.accessToken
-              console.log('[gpt-capture] Captured accessToken, length:', data.accessToken.length)
+              L.clog("gpt-capture", '[gpt-capture] Captured accessToken, length:', data.accessToken.length)
             } else if (data?.access_token) {
               ;(window as any).__gptCapturedToken = data.access_token
-              console.log('[gpt-capture] Captured access_token, length:', data.access_token.length)
+              L.clog("gpt-capture", '[gpt-capture] Captured access_token, length:', data.access_token.length)
             }
           }
         } catch (e) {
-          console.log('[gpt-capture] Error fetching', endpoint, ':', e)
+          L.clog("gpt-capture", '[gpt-capture] Error fetching', endpoint, ':', e)
         }
       }
       // Also check localStorage
       if (!(window as any).__gptCapturedToken) {
-        console.log('[gpt-capture] Checking localStorage...')
+        L.clog("gpt-capture", '[gpt-capture] Checking localStorage...')
         for (const key of Object.keys(localStorage)) {
           if (key.includes('token') || key.includes('auth') || key.includes('session')) {
             const val = localStorage.getItem(key)
             if (val && val.length > 50 && val.length < 5000) {
-              console.log('[gpt-capture] Found potential token in localStorage:', key, 'length:', val.length)
+              L.clog("gpt-capture", '[gpt-capture] Found potential token in localStorage:', key, 'length:', val.length)
               if (val.startsWith('eyJ')) { // JWT tokens start with eyJ
                 ;(window as any).__gptCapturedToken = val
-                console.log('[gpt-capture] Captured JWT token from localStorage:', key)
+                L.clog("gpt-capture", '[gpt-capture] Captured JWT token from localStorage:', key)
                 break
               }
             }
@@ -447,10 +448,10 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
         }
       }
     }
-    console.log('[gpt-capture] Final token status:', (window as any).__gptCapturedToken ? 'captured' : 'not captured')
+    L.clog("gpt-capture", '[gpt-capture] Final token status:', (window as any).__gptCapturedToken ? 'captured' : 'not captured')
   } catch (e) {
-    console.log('[gpt-capture] Proactive token fetch error:', e)
+    L.clog("gpt-capture", '[gpt-capture] Proactive token fetch error:', e)
   }
 })()
 
-console.log('[gpt-capture] Preload script loaded')
+L.clog("gpt-capture", '[gpt-capture] Preload script loaded')

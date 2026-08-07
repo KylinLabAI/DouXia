@@ -1,3 +1,4 @@
+import * as L from "../shared/logger";
 import { ipcRenderer } from 'electron'
 
 /**
@@ -152,18 +153,18 @@ function scrapeCurrentConversation(): {
 // ─── IPC Communication ──────────────────────────────
 
 ipcRenderer.on('capture:do-scrape', () => {
-  console.log('[yuanbao-capture] capture:do-scrape received, scraping...')
+  L.clog("yuanbao-capture", '[yuanbao-capture] capture:do-scrape received, scraping...')
   const result = scrapeCurrentConversation()
-  console.log('[yuanbao-capture] scrape result:', result ? `${result.messages.length} msgs, title="${result.title}"` : 'null')
+  L.clog("yuanbao-capture", '[yuanbao-capture] scrape result:', result ? `${result.messages.length} msgs, title="${result.title}"` : 'null')
   ipcRenderer.send('capture:scrape-result', result)
 })
 
 // Handle request for intercepted/scraped messages (used by import flow)
 ipcRenderer.on('capture:get-intercepted-messages', (_e, sessionId: string) => {
-  console.log('[yuanbao-capture] capture:get-intercepted-messages received for session:', sessionId)
+  L.clog("yuanbao-capture", '[yuanbao-capture] capture:get-intercepted-messages received for session:', sessionId)
   const result = scrapeCurrentConversation()
   const messages = result?.messages || []
-  console.log('[yuanbao-capture] Returning', messages.length, 'messages for', sessionId)
+  L.clog("yuanbao-capture", '[yuanbao-capture] Returning', messages.length, 'messages for', sessionId)
   ipcRenderer.send('capture:intercepted-messages-result', { sessionId, messages })
 })
 
@@ -401,26 +402,26 @@ async function scrapeGroupConversations(): Promise<{ items: { id: string; title:
   const projectGroups: { name: string; start: number; count: number }[] = []
 
   const projectItems = document.querySelectorAll('.yb-project-list__item')
-  console.log('[yuanbao-capture] Found', projectItems.length, 'project items')
+  L.clog("yuanbao-capture", '[yuanbao-capture] Found', projectItems.length, 'project items')
 
   for (const projectEl of projectItems) {
     const htmlProject = projectEl as HTMLElement
     const projectName = projectEl.textContent?.trim().substring(0, 50) || ''
-    console.log('[yuanbao-capture] Clicking project:', projectName)
+    L.clog("yuanbao-capture", '[yuanbao-capture] Clicking project:', projectName)
 
     // Click to expand the group
     htmlProject.click()
     await new Promise((r) => setTimeout(r, 1500))
 
     // Log current URL after clicking
-    console.log('[yuanbao-capture] After click, URL:', window.location.href)
+    L.clog("yuanbao-capture", '[yuanbao-capture] After click, URL:', window.location.href)
 
     // Wait for project page to render
     await new Promise((r) => setTimeout(r, 1500))
 
     // Project page uses .yb-project-chat-item elements for conversations
     const chatItems = document.querySelectorAll('.yb-project-chat-item')
-    console.log('[yuanbao-capture] Found', chatItems.length, 'yb-project-chat-item elements')
+    L.clog("yuanbao-capture", '[yuanbao-capture] Found', chatItems.length, 'yb-project-chat-item elements')
 
     const groupStart = items.length
     let groupCount = 0
@@ -442,7 +443,7 @@ async function scrapeGroupConversations(): Promise<{ items: { id: string; title:
         seen.add(id)
         items.push({ id, title: title.substring(0, 200) })
         groupCount++
-        console.log('[yuanbao-capture]   Found group conv:', title, '->', id)
+        L.clog("yuanbao-capture", '[yuanbao-capture]   Found group conv:', title, '->', id)
       }
     }
 
@@ -451,7 +452,7 @@ async function scrapeGroupConversations(): Promise<{ items: { id: string; title:
     }
   }
 
-  console.log('[yuanbao-capture] Group scraping found', items.length, 'conversations in', projectGroups.length, 'groups')
+  L.clog("yuanbao-capture", '[yuanbao-capture] Group scraping found', items.length, 'conversations in', projectGroups.length, 'groups')
   return { items, projectGroups }
 }
 
@@ -459,18 +460,18 @@ async function scrapeGroupConversations(): Promise<{ items: { id: string; title:
  * Scroll sidebar to load all lazy items.
  */
 async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]> {
-  console.log('[yuanbao-capture] Starting sidebar scrape...')
+  L.clog("yuanbao-capture", '[yuanbao-capture] Starting sidebar scrape...')
 
   await expandAllSidebarSections()
   await new Promise((r) => setTimeout(r, 1000))
 
   let currentItems = scrapeSidebarConversations()
-  console.log('[yuanbao-capture] Chat section:', currentItems.length, 'conversations')
+  L.clog("yuanbao-capture", '[yuanbao-capture] Chat section:', currentItems.length, 'conversations')
 
   // Also scrape group/project conversations
   const groupResult = await scrapeGroupConversations()
   const groupItems = groupResult.items
-  console.log('[yuanbao-capture] Group sections:', groupItems.length, 'conversations in', groupResult.projectGroups.length, 'groups')
+  L.clog("yuanbao-capture", '[yuanbao-capture] Group sections:', groupItems.length, 'conversations in', groupResult.projectGroups.length, 'groups')
 
   // Merge: group items first (they have their own IDs), then chat items
   const allItems = [...groupItems]
@@ -482,7 +483,7 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
   }
 
   const scrollContainers = findSidebarScrollContainers()
-  console.log('[yuanbao-capture] Found', scrollContainers.length, 'scrollable containers')
+  L.clog("yuanbao-capture", '[yuanbao-capture] Found', scrollContainers.length, 'scrollable containers')
 
   if (scrollContainers.length === 0) return { items: allItems, projectGroups: groupResult.projectGroups } as any
 
@@ -525,7 +526,7 @@ async function scrollAndScrapeSidebar(): Promise<{ id: string; title: string }[]
     container.scrollTop = 0
   }
 
-  console.log('[yuanbao-capture] Sidebar scrape done:', allItems.length)
+  L.clog("yuanbao-capture", '[yuanbao-capture] Sidebar scrape done:', allItems.length)
   return { items: allItems, projectGroups: groupResult.projectGroups } as any
 }
 
@@ -534,9 +535,9 @@ ipcRenderer.on('capture:list-sidebar', async () => {
     const result = await scrollAndScrapeSidebar()
     ipcRenderer.send('capture:sidebar-result', result)
   } catch (err) {
-    console.error('[yuanbao-capture] sidebar error:', err)
+    L.clogError("yuanbao-capture", '[yuanbao-capture] sidebar error:', err)
     ipcRenderer.send('capture:sidebar-result', { items: [], projectGroups: [] })
   }
 })
 
-console.log('[yuanbao-capture] Preload script loaded')
+L.clog("yuanbao-capture", '[yuanbao-capture] Preload script loaded')

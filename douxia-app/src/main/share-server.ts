@@ -1,3 +1,4 @@
+import * as L from "../shared/logger";
 import { createServer, Server, IncomingMessage, ServerResponse } from 'http'
 import { getConversation, listConversations } from './database'
 import { networkInterfaces } from 'os'
@@ -131,7 +132,7 @@ export function startShareServer(port = 8230): { url: string; port: number } {
 
   server = createServer(handleRequest)
   server.listen(port, '0.0.0.0', () => {
-    console.log(`[share] LAN share server started on port ${port}`)
+    L.clog("share-server", `[share] LAN share server started on port ${port}`)
   })
   sharePort = port
   return { url: `http://${getLocalIp()}:${port}`, port }
@@ -142,7 +143,7 @@ export function stopShareServer(): void {
     server.close()
     server = null
     sharePort = 0
-    console.log('[share] LAN share server stopped')
+    L.clog("share-server", '[share] LAN share server stopped')
   }
 }
 

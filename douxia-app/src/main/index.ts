@@ -1,3 +1,4 @@
+import * as L from "../shared/logger";
 import { app, shell, BrowserWindow, BrowserView, Menu, nativeImage } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -42,7 +43,7 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   view.webContents.loadURL(engine.homeUrl)
 
   view.webContents.on('did-fail-load', (_e, code, desc) => {
-    console.log(`[main] BrowserView load failed for ${vendorName}: ${code} ${desc}`)
+    L.clog("main", `[main] BrowserView load failed for ${vendorName}: ${code} ${desc}`)
   })
 
   // Track pending navigation URL for crash recovery
@@ -52,7 +53,7 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   const crashedUrls = new Set<string>()
 
   view.webContents.on('render-process-gone', (_e, details) => {
-    console.log(`[main] BrowserView render process gone: ${vendorName} reason=${details.reason} exitCode=${details.exitCode}`)
+    L.clog("main", `[main] BrowserView render process gone: ${vendorName} reason=${details.reason} exitCode=${details.exitCode}`)
     if (details.reason === 'crashed') {
       const currentUrl = pendingNavUrl || view.webContents.getURL() || engine.homeUrl
       // Track this URL as crashed
@@ -64,7 +65,7 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
         lastCrashUrl = currentUrl
       }
       if (crashCount >= 2) {
-        console.log(`[main] BrowserView repeated crash on ${currentUrl}, falling back to homepage`)
+        L.clog("main", `[main] BrowserView repeated crash on ${currentUrl}, falling back to homepage`)
         crashCount = 0
         lastCrashUrl = ''
         setTimeout(() => {
@@ -73,7 +74,7 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
           }
         }, 1000)
       } else {
-        console.log(`[main] BrowserView crash recovery (${crashCount}/2): reloading ${vendorName} -> ${currentUrl}`)
+        L.clog("main", `[main] BrowserView crash recovery (${crashCount}/2): reloading ${vendorName} -> ${currentUrl}`)
         setTimeout(() => {
           if (!view.webContents.isDestroyed()) {
             view.webContents.loadURL(currentUrl)
@@ -86,14 +87,14 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   view.webContents.on('console-message', (_e, _level, message) => {
     // Log preload and page console messages for debugging
     if (message.includes('[yuanbao-capture]') || message.includes('[doubao-capture]') || message.includes('[deepseek-capture]') || message.includes('[gpt-capture]') || message.includes('[gpt-intercept]') || message.includes('[gpt-api]') || message.includes('[ds-intercept]') || message.includes('[ds-api]') || message.includes('[import]')) {
-      console.log(`[main] ${message}`)
+      L.clog("main", `[main] ${message}`)
     }
   })
 
   // Intercept navigation to crashed URLs — redirect to homepage instead
   view.webContents.on('will-navigate', (e, url) => {
     if (crashedUrls.has(url)) {
-      console.log(`[main] BrowserView blocking crashed URL: ${vendorName} -> ${url}, redirecting to homepage`)
+      L.clog("main", `[main] BrowserView blocking crashed URL: ${vendorName} -> ${url}, redirecting to homepage`)
       e.preventDefault()
       view.webContents.loadURL(engine.homeUrl)
     }
@@ -101,28 +102,28 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
 
   view.webContents.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
     if (isMainFrame) {
-      console.log(`[main] BrowserView navigating: ${vendorName} -> ${url}`)
+      L.clog("main", `[main] BrowserView navigating: ${vendorName} -> ${url}`)
       pendingNavUrl = url
     }
   })
 
   view.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
     if (isMainFrame) {
-      console.log(`[main] BrowserView in-page nav: ${vendorName} -> ${url}`)
+      L.clog("main", `[main] BrowserView in-page nav: ${vendorName} -> ${url}`)
       pendingNavUrl = url
     }
   })
 
   // Prevent new windows — keep navigation inside the BrowserView
   view.webContents.setWindowOpenHandler((details) => {
-    console.log(`[main] BrowserView new-window blocked: ${vendorName} -> ${details.url}`)
+    L.clog("main", `[main] BrowserView new-window blocked: ${vendorName} -> ${details.url}`)
     return { action: 'deny' }
   })
 
   // Auto-capture for all vendors
   view.webContents.on('did-finish-load', () => {
     const loadedUrl = view.webContents.getURL()
-    console.log(`[main] BrowserView loaded for ${vendorName}: ${loadedUrl}`)
+    L.clog("main", `[main] BrowserView loaded for ${vendorName}: ${loadedUrl}`)
     // Reset crash tracking on successful homepage load
     if (loadedUrl.startsWith(engine.homeUrl)) {
       crashCount = 0
@@ -135,7 +136,7 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
     }
   })
 
-  console.log(`[main] Created BrowserView for ${vendorName} (${engine.homeUrl})`)
+  L.clog("main", `[main] Created BrowserView for ${vendorName} (${engine.homeUrl})`)
   return view
 }
 
