@@ -41,7 +41,14 @@ function loadDeviceId(): string {
 }
 
 export function setTraceId(id: string | null): void {
-  traceId = id ?? "no-trace";
+  // Accept null/empty → reset; otherwise only accept well-formed 32-hex ids so they survive
+  // traceFromHeaders() validation downstream (same rule as TRACE_RE).
+  if (!id) {
+    traceId = "no-trace";
+    return;
+  }
+  const v = String(id).trim();
+  traceId = TRACE_RE.test(v) ? v : "no-trace";
 }
 export function getTraceId(): string {
   return traceId;
@@ -52,46 +59,68 @@ export const TRACE_HEADER = "X-Trace-Id";
 
 const TRACE_RE = /^[0-9a-f]{32}$/;
 
-/** Read an incoming trace id from response/request headers. Returns null if absent/invalid. */
+/** Read an incoming trace id from response/request headers. Returns null if absent/invalid.
+ *  Canonical header casing is "X-Trace-Id" (case-insensitive per Fetch spec for Headers;
+ *  plain-object callers must use this exact casing). */
 export function traceFromHeaders(headers: Headers | Record<string, string>): string | null {
-  const raw =
-    headers instanceof Headers
-      ? headers.get(TRACE_HEADER)
-      : headers[TRACE_HEADER] ?? headers[TRACE_HEADER.toLowerCase()];
+  const raw = headers instanceof Headers ? headers.get(TRACE_HEADER) : headers[TRACE_HEADER];
   if (!raw) return null;
   const v = String(raw).trim();
   return TRACE_RE.test(v) ? v : null;
 }
 
-/** Write the current (or a fresh) trace id onto outgoing headers. Returns the id set. */
-export function traceToHeaders(headers: Headers | Record<string, string>): string {
-  let tid = traceId;
-  if (tid === "no-trace") {
-    tid = cryptoRandomTrace();
-    setTraceId(tid);
-  }
+/** Write a trace id onto outgoing headers. Pure helper: does NOT mutate module-global traceId.
+ *  @param id explicit trace id to use; if omitted the current traceId is used, and when that is
+ *            "no-trace" a fresh one is generated locally (without side effects on module state). */
+export function traceToHeaders(headers: Headers | Record<string, string>, id?: string): string {
+  const tid = id ?? (traceId !== "no-trace" ? traceId : cryptoRandomTrace());
   if (headers instanceof Headers) headers.set(TRACE_HEADER, tid);
   else (headers as Record<string, string>)[TRACE_HEADER] = tid;
   return tid;
 }
 
 function cryptoRandomTrace(): string {
-  try {
+  // Prefer Web Crypto (available in browser/renderer and modern Node).
+  const wc: Crypto | undefined = globalThis.crypto;
+  if (wc && typeof wc.getRandomValues === "function") {
     const b = new Uint8Array(16);
-    (globalThis.crypto ?? require("crypto").webcrypto).getRandomValues(b);
+    wc.getRandomValues(b);
     return Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
-  } catch {
-    return require("crypto").randomBytes(16).toString("hex");
   }
+  // Fallback to Node crypto only when require is available (main/preload).
+  if (typeof require === "function") {
+    try {
+      return require("crypto").randomBytes(16).toString("hex");
+    } catch {
+      /* fall through to fallback id below */
+    }
+  }
+  // Last-resort deterministic-ish fallback; never throws to callers.
+  return "00000000000000000000000000000000";
 }
 
 /** fetch wrapper that propagates the active trace id via X-Trace-Id and records it on the response. */
 export async function fetchWithTrace(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  traceToHeaders(headers);
+  // Decide the trace id for THIS request: reuse the active one, else mint a fresh local id.
+  // We do NOT adopt the server's echoed X-Trace-Id — the client owns the trace and sends it
+  // downstream; the server must not reassign our process-level traceId.
+  let outgoing = traceId;
+  let owner = false;
+  if (outgoing === "no-trace") {
+    outgoing = cryptoRandomTrace();
+    setTraceId(outgoing); // explicit bind so this request's logs carry the id
+    owner = true;
+  }
+  traceToHeaders(headers, outgoing);
   const res = await fetch(input as any, { ...init, headers });
-  const incoming = traceFromHeaders(res.headers);
-  if (incoming) setTraceId(incoming);
+  // Read server's id (if echoed) only as an observation, never overwrite our traceId.
+  const serverTid = traceFromHeaders(res.headers);
+  if (serverTid && serverTid !== outgoing) {
+    info("net", `server echoed trace id ${serverTid} for downstream ${outgoing}`, {
+      server_span_id: serverTid,
+    });
+  }
   return res;
 }
 
