@@ -47,6 +47,54 @@ export function getTraceId(): string {
   return traceId;
 }
 
+// Header used to propagate the trace across process / service boundaries.
+export const TRACE_HEADER = "X-Trace-Id";
+
+const TRACE_RE = /^[0-9a-f]{32}$/;
+
+/** Read an incoming trace id from response/request headers. Returns null if absent/invalid. */
+export function traceFromHeaders(headers: Headers | Record<string, string>): string | null {
+  const raw =
+    headers instanceof Headers
+      ? headers.get(TRACE_HEADER)
+      : headers[TRACE_HEADER] ?? headers[TRACE_HEADER.toLowerCase()];
+  if (!raw) return null;
+  const v = String(raw).trim();
+  return TRACE_RE.test(v) ? v : null;
+}
+
+/** Write the current (or a fresh) trace id onto outgoing headers. Returns the id set. */
+export function traceToHeaders(headers: Headers | Record<string, string>): string {
+  let tid = traceId;
+  if (tid === "no-trace") {
+    tid = cryptoRandomTrace();
+    setTraceId(tid);
+  }
+  if (headers instanceof Headers) headers.set(TRACE_HEADER, tid);
+  else (headers as Record<string, string>)[TRACE_HEADER] = tid;
+  return tid;
+}
+
+function cryptoRandomTrace(): string {
+  try {
+    const b = new Uint8Array(16);
+    (globalThis.crypto ?? require("crypto").webcrypto).getRandomValues(b);
+    return Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return require("crypto").randomBytes(16).toString("hex");
+  }
+}
+
+/** fetch wrapper that propagates the active trace id via X-Trace-Id and records it on the response. */
+export async function fetchWithTrace(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  traceToHeaders(headers);
+  const res = await fetch(input as any, { ...init, headers });
+  const incoming = traceFromHeaders(res.headers);
+  if (incoming) setTraceId(incoming);
+  return res;
+}
+
 function redact(fields: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(fields)) out[k] = REDACT_KEYS.has(k.toLowerCase()) ? "***" : fields[k];

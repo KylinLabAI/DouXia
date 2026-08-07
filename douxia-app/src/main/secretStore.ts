@@ -21,6 +21,7 @@
  */
 
 import { safeStorage } from 'electron'
+import { error as L_error } from '../shared/logger'
 
 /** Keys whose values must be encrypted at rest. */
 export const SECRET_KEYS = new Set<string>([
@@ -72,7 +73,8 @@ export function getSecretStorageStatus(): { encryptionActive: boolean; decryptFa
 export function encryptSecret(plain: string): string {
   if (!safeStorageAvailable()) {
     encryptionActive = false
-    console.error(
+    L_error(
+      'secretStore',
       '[secretStore] ⚠️ SECURITY: safeStorage unavailable — secret will be stored in PLAINTEXT. ' +
       'Ensure an OS keychain is present (macOS Keychain / Windows Credential Manager / Linux libsecret).',
     )
@@ -84,7 +86,7 @@ export function encryptSecret(plain: string): string {
     return CIPHER_PREFIX + buf.toString('base64')
   } catch (e: any) {
     encryptionActive = false
-    console.error('[secretStore] ⚠️ SECURITY: encryption failed — storing secret in PLAINTEXT:', e?.message)
+    L_error('secretStore', `[secretStore] ⚠️ SECURITY: encryption failed — storing secret in PLAINTEXT: ${e?.message ?? e}`)
     return plain
   }
 }
@@ -102,7 +104,7 @@ export function decryptSecret(stored: string | null): string | null {
   }
   if (!safeStorageAvailable()) {
     decryptFailed = true
-    console.error('[secretStore] ⚠️ SECURITY: safeStorage unavailable — cannot decrypt stored secret. The saved key is currently unrecoverable; re-enter it.')
+    L_error('secretStore', '[secretStore] ⚠️ SECURITY: safeStorage unavailable — cannot decrypt stored secret. The saved key is currently unrecoverable; re-enter it.')
     return null
   }
   try {
@@ -110,7 +112,7 @@ export function decryptSecret(stored: string | null): string | null {
     return safeStorage.decryptString(buf)
   } catch (e: any) {
     decryptFailed = true
-    console.error('[secretStore] ⚠️ SECURITY: decrypt failed — saved secret unrecoverable:', e?.message)
+    L_error('secretStore', `[secretStore] ⚠️ SECURITY: decrypt failed — saved secret unrecoverable: ${e?.message ?? e}`)
     return null
   }
 }
