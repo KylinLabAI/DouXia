@@ -32,3 +32,7 @@ test-results/
 *.tsbuildinfo
 
 .kylin_config
+
+# Docs symlink (machine-specific absolute path)
+docs/engineering
+docs/production
