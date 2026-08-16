@@ -140,6 +140,7 @@ import {
   Connection, Share, ChatLineSquare, InfoFilled, EditPen
 } from '@element-plus/icons-vue'
 import { useTagStore } from '@/stores/tags'
+import { ElMessage } from 'element-plus'
 import appIcon from './assets/icon.png'
 
 const router = useRouter()
@@ -177,18 +178,30 @@ const sidebarActive = computed(() => {
   return route.path
 })
 
-function goToActiveVendor() {
+async function goToActiveVendor() {
   L.clog("renderer", '[App] goToActiveVendor activeVendor:', activeVendor.value, 'isVendorTab:', isVendorTabActive.value)
   if (!activeVendor.value) return
   if (!isVendorTabActive.value) {
-    window.api.vendor.switch(activeVendor.value)
+    try {
+      const result = await window.api.vendor.switch(activeVendor.value)
+      if (!result.success) {
+        L.clogError("renderer", '[App] goToActiveVendor switch failed:', result)
+        ElMessage.error(`切换到 ${activeVendorLabel.value} 失败：${result.error?.message || result.error?.code || '未知错误'}`)
+        return
+      }
+    } catch (err: any) {
+      L.clogError("renderer", '[App] goToActiveVendor switch threw:', err)
+      ElMessage.error(`切换到 ${activeVendorLabel.value} 出错：${err?.message || err}`)
+    }
     router.push(`/vendor/${activeVendor.value}`)
   }
 }
 
 function goTo(path: string) {
   if (activeVendor.value && isVendorTabActive.value) {
-    window.api.vendor.showView(activeVendor.value, false)
+    window.api.vendor.showView(activeVendor.value, false).catch((err) => {
+      L.clogError("renderer", '[App] goTo showView(false) failed:', err)
+    })
   }
   // Pass active vendor to /manage page so the platform filter defaults correctly
   if (path === '/manage' && activeVendor.value) {
@@ -219,21 +232,39 @@ async function handleMenuSelect(index: string) {
 
     // Hide current vendor view if switching
     if (activeVendor.value && isVendorTabActive.value) {
-      window.api.vendor.showView(activeVendor.value, false)
+      window.api.vendor.showView(activeVendor.value, false).catch((err) => {
+        L.clogError("renderer", '[App] showView(false) failed:', err)
+      })
     }
 
+    const prevVendor = activeVendor.value
     activeVendor.value = vendorName
     isSwitchingVendor.value = true
     try {
-      await window.api.vendor.switch(vendorName)
+      const result = await window.api.vendor.switch(vendorName)
+      if (!result.success) {
+        throw new Error(result.error?.message || result.error?.code || 'unknown error')
+      }
       router.push(index)
+    } catch (err: any) {
+      L.clogError("renderer", '[App] switch to', vendorName, 'failed:', err)
+      ElMessage.error(`切换到 ${vendorName} 失败：${err?.message || err}`)
+      // Revert active vendor and restore the previous view so the UI stays consistent
+      activeVendor.value = prevVendor
+      if (prevVendor) {
+        window.api.vendor.switch(prevVendor).catch((e) => {
+          L.clogError("renderer", '[App] rollback switch to', prevVendor, 'failed:', e)
+        })
+      }
     } finally {
       isSwitchingVendor.value = false
     }
   } else {
     // Navigate to manage pages — hide vendor view if on vendor page
     if (activeVendor.value && isVendorTabActive.value) {
-      window.api.vendor.showView(activeVendor.value, false)
+      window.api.vendor.showView(activeVendor.value, false).catch((err) => {
+        L.clogError("renderer", '[App] handleMenuSelect showView(false) failed:', err)
+      })
     }
     // Pass active vendor to /manage page so the platform filter defaults correctly
     if (index === '/manage' && activeVendor.value) {
@@ -255,6 +286,7 @@ watch(
 )
 
 onMounted(async () => {
+  L.clog("renderer", '[App] onMounted start, window.api keys:', window.api ? Object.keys(window.api).join(',') : 'MISSING')
   try {
     const result = await window.api.vendor.list()
     if (result.success && result.data) {
@@ -279,7 +311,10 @@ onMounted(async () => {
 
   // Show the active vendor's BrowserView on startup
   if (activeVendor.value) {
-    await window.api.vendor.switch(activeVendor.value)
+    const startupResult = await window.api.vendor.switch(activeVendor.value)
+    if (!startupResult.success) {
+      L.clogError("renderer", '[App] startup switch failed:', startupResult)
+    }
     router.push(`/vendor/${activeVendor.value}`)
   }
 

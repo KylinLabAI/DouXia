@@ -40,7 +40,11 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   }
 
   // Load URL but don't add to window — caller controls visibility
-  view.webContents.loadURL(engine.homeUrl)
+  // loadURL rejects on failed/aborted navigation (ERR_ABORTED etc.); without a
+  // catch this becomes an unhandled rejection which Electron may crash on.
+  view.webContents.loadURL(engine.homeUrl).catch((err) => {
+    L.clogWarn("main", `[main] loadURL failed for ${vendorName}:`, err)
+  })
 
   view.webContents.on('did-fail-load', (_e, code, desc) => {
     L.clog("main", `[main] BrowserView load failed for ${vendorName}: ${code} ${desc}`)
@@ -84,8 +88,9 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
     }
   })
 
-  view.webContents.on('console-message', (_e, _level, message) => {
-    // Log preload and page console messages for debugging
+  view.webContents.on('console-message', (event) => {
+    // Log preload and page console messages for debugging (new-style event API)
+    const message = (event as { message: string }).message
     if (message.includes('[yuanbao-capture]') || message.includes('[doubao-capture]') || message.includes('[deepseek-capture]') || message.includes('[gpt-capture]') || message.includes('[gpt-intercept]') || message.includes('[gpt-api]') || message.includes('[ds-intercept]') || message.includes('[ds-api]') || message.includes('[import]')) {
       L.clog("main", `[main] ${message}`)
     }
@@ -181,6 +186,21 @@ function createWindow(): void {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
+  // Main window load diagnostics (new-style console-message event API)
+  mainWindow.webContents.on('did-finish-load', () => {
+    L.info('main', '[main] mainWindow did-finish-load')
+  })
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
+    L.error('main', `[main] mainWindow did-fail-load code=${code} desc=${desc}`)
+  })
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    L.error('main', `[main] mainWindow render-process-gone reason=${details.reason} exitCode=${details.exitCode}`)
+  })
+  mainWindow.webContents.on('console-message', (event) => {
+    const { level, message } = event as { level: string; message: string }
+    L.info('renderer-console', `[renderer] ${level}: ${message}`)
+  })
+
   // Lazy-create only the last-used vendor's BrowserView (or none if first launch)
   const lastVendor = getSetting('active_vendor')
   if (lastVendor) {
@@ -193,7 +213,7 @@ function createWindow(): void {
 
   // Resize BrowserView when window resizes
   const SIDEBAR_WIDTH = 180
-  const TAB_BAR_HEIGHT = 40
+  const TAB_BAR_HEIGHT = 48
   mainWindow.on('resize', () => {
     const [width, height] = mainWindow!.getContentSize()
     for (const view of vendorViews.values()) {

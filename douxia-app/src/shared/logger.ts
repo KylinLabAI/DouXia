@@ -34,11 +34,21 @@ function shortHost(): string {
 function loadDeviceId(): string {
   if (deviceId) return deviceId;
   const raw = shortHost();
-  // Contract: sha256(short hostname)[:16] (matches Python / Rust / Dart).
-  const { createHash } = require("crypto");
-  const id = createHash("sha256").update(raw).digest("hex").slice(0, 16);
-  deviceId = id;
-  return id;
+  // Renderer/browser env has no require() — fall back to a stable placeholder
+  // instead of throwing ReferenceError on every log call (which previously
+  // killed goToActiveVendor / handleMenuSelect at their first L.clog line).
+  if (typeof require !== "function") {
+    deviceId = "unknown";
+    return deviceId;
+  }
+  try {
+    // Contract: sha256(short hostname)[:16] (matches Python / Rust / Dart).
+    const { createHash } = require("crypto");
+    deviceId = createHash("sha256").update(raw).digest("hex").slice(0, 16);
+  } catch {
+    deviceId = "unknown";
+  }
+  return deviceId;
 }
 
 export function setTraceId(id: string | null): void {
@@ -157,13 +167,32 @@ function browserLog(
   message: string,
   fields: Record<string, unknown> = {},
 ): void {
-  const record = buildRecord(level, component, message, fields);
-  const line = JSON.stringify(record);
+  // A logger defect must NEVER break application logic.
+  let line: string;
+  try {
+    line = JSON.stringify(buildRecord(level, component, message, fields));
+  } catch (err) {
+    line = JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: "ERROR",
+      service: SERVICE,
+      trace_id: traceId,
+      span_id: null,
+      device_id: "unknown",
+      logger: "logger",
+      message: `buildRecord failed: ${(err as Error)?.message ?? err}`,
+      fields: {},
+    });
+  }
   ring.push(line);
   if (ring.length > RING_SIZE) ring.shift();
   const fn = level === "ERROR" || level === "FATAL" ? console.error
     : level === "WARN" ? console.warn : console.log;
-  fn(line);
+  try {
+    fn(line);
+  } catch {
+    /* console may be unavailable in exotic environments */
+  }
 }
 
 // ---- Node / main process target (pino-roll rotating JSON) ------------------
@@ -206,15 +235,24 @@ try {
       const rec = redact(fields);
       (logger as any)[level.toLowerCase()]({ component, trace_id: traceId, ...rec }, message);
     };
-  }).catch(() => {
-    /* pino-roll init failed — stay on browserLog fallback */
+    // Surfacing the switch to the file sink so we can SEE it take effect.
+    try {
+      browserLog("INFO", "main", `pino-roll ready: ${path.join(logDir, `${SERVICE}-`)}`);
+    } catch {
+      /* ignore */
+    }
+  }).catch((err: any) => {
+    // Do NOT swallow — surface why the file sink failed so it is diagnosable.
+    try {
+      console.error("[logger] pino-roll init failed:", err?.message ?? err);
+    } catch {
+      /* ignore */
+    }
   });
 } catch {
   // pino / pino-roll not available (renderer / preload) — fall back to ring.
   pinoLog = null;
 }
-
-const sink: typeof browserLog = pinoLog ?? browserLog;
 
 export function log(
   level: "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL",
@@ -222,7 +260,11 @@ export function log(
   message: string,
   fields: Record<string, unknown> = {},
 ): void {
-  sink(level, component, message, fields);
+  // pinoLog is assigned asynchronously (pino-roll v1 returns a Promise), so the sink
+  // must be resolved on EVERY call. Binding it once at module load (the old `sink`
+  // const) pinned us to browserLog forever — logs never reached disk.
+  const activeSink: typeof browserLog = pinoLog ?? browserLog;
+  activeSink(level, component, message, fields);
 }
 
 export const info = (c: string, m: string, f: Record<string, unknown> = {}) => log("INFO", c, m, f);

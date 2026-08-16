@@ -645,7 +645,7 @@ export function registerIpcHandlers(): void {
 
       const sidebarWidth = 180
       const [width, height] = mainWindow.getContentSize()
-      view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
+      view.setBounds({ x: sidebarWidth, y: 48, width: width - sidebarWidth, height: height - 48 })
       mainWindow.addBrowserView(view)
       mainWindow.setTopBrowserView(view)
       L.clog("ipc", `[ipc] vendor:show-view ${vendorName} show=true, url=${view.webContents.getURL()}`)
@@ -665,30 +665,49 @@ export function registerIpcHandlers(): void {
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!mainWindow) return fail('VIEW_NOT_READY', 'Main window not ready')
 
-    L.clog("ipc", `[ipc] vendor:switch to ${vendorName}`)
+    try {
+      L.clog("ipc", `[ipc] vendor:switch to ${vendorName}`)
 
-    // Remove all vendor views from window first
-    if (vendorViews) {
-      for (const [name, view] of vendorViews) {
-        mainWindow.removeBrowserView(view)
+      // Remove all vendor views from window first
+      if (vendorViews) {
+        for (const [name, view] of vendorViews) {
+          try {
+            mainWindow.removeBrowserView(view)
+          } catch (err) {
+            L.clogWarn("ipc", `[ipc] vendor:switch removeBrowserView failed for ${name}:`, err)
+          }
+        }
       }
+
+      // Create/show the target vendor view
+      let view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+      if (!view) return fail('VIEW_NOT_READY', `Cannot create view for ${vendorName}`)
+
+      // If the cached view's webContents died, drop it and recreate from scratch
+      if (view.webContents.isDestroyed()) {
+        L.clogError("ipc", `[ipc] vendor:switch target ${vendorName} webContents DESTROYED, recreating`)
+        vendorViews?.delete(vendorName)
+        view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+        if (!view || view.webContents.isDestroyed()) {
+          return fail('VIEW_NOT_READY', `View for ${vendorName} is destroyed and cannot be recreated`)
+        }
+      }
+
+      const sidebarWidth = 180
+      const [width, height] = mainWindow.getContentSize()
+      view.setBounds({ x: sidebarWidth, y: 48, width: width - sidebarWidth, height: height - 48 })
+      mainWindow.addBrowserView(view)
+      mainWindow.setTopBrowserView(view)
+      L.clog("ipc", `[ipc] vendor:switch added ${vendorName}, url=${view.webContents.getURL()}, destroyed=${view.webContents.isDestroyed()}, attached=${mainWindow.getBrowserViews().length}`)
+
+      // Save as active vendor
+      setSetting('active_vendor', vendorName)
+
+      return ok(null)
+    } catch (err: any) {
+      L.clogError("ipc", `[ipc] vendor:switch FAILED for ${vendorName}:`, err)
+      return fail('SWITCH_ERROR', err?.message ?? String(err))
     }
-
-    // Create/show the target vendor view
-    const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
-    if (!view) return fail('VIEW_NOT_READY', `Cannot create view for ${vendorName}`)
-
-    const sidebarWidth = 180
-    const [width, height] = mainWindow.getContentSize()
-    view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
-    mainWindow.addBrowserView(view)
-    mainWindow.setTopBrowserView(view)
-    L.clog("ipc", `[ipc] vendor:switch added ${vendorName}, url=${view.webContents.getURL()}`)
-
-    // Save as active vendor
-    setSetting('active_vendor', vendorName)
-
-    return ok(null)
   })
 
   // Diagnostic: inspect current Doubao page DOM structure
@@ -908,7 +927,7 @@ export function registerIpcHandlers(): void {
       // Show the view so it renders
       const sidebarWidth = 180
       const [width, height] = mainWindow.getContentSize()
-      view.setBounds({ x: sidebarWidth, y: 40, width: width - sidebarWidth, height: height - 40 })
+      view.setBounds({ x: sidebarWidth, y: 48, width: width - sidebarWidth, height: height - 48 })
       if (!mainWindow.getBrowserViews().includes(view)) {
         mainWindow.addBrowserView(view)
       }
