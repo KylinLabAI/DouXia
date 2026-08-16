@@ -147,12 +147,18 @@ or `process.type` is `undefined` instead of `'browser'`.
 
 **Root cause**: The `ELECTRON_RUN_AS_NODE=1` environment variable is set (commonly inherited from VS Code's extension host or other Electron-based editors). This forces the Electron binary to run in plain Node.js mode, where the Electron API (`app`, `BrowserWindow`, etc.) is unavailable. `require('electron')` resolves to the npm package's path string instead of the built-in Electron module.
 
-**Fix**: The `dev` script in `package.json` already unsets this variable. If running Electron directly, use:
+**Fix**: The `dev`/`preview`/test scripts in `package.json` run Electron through `scripts/no-run-as-node.js`, which `delete`s the variable before spawning. Just use:
 
 ```bash
-ELECTRON_RUN_AS_NODE= npx electron .   # preferred
+npm run dev          # wrapper strips ELECTRON_RUN_AS_NODE automatically
+```
+
+If running Electron directly outside npm, use:
+
+```bash
+ELECTRON_RUN_AS_NODE= npx electron .   # preferred (POSIX shells)
 # or:
-unset ELECTRON_RUN_AS_NODE && npm run dev
+unset ELECTRON_RUN_AS_NODE && npx electron .
 ```
 
 **Verification**: Check if the variable is set in your current shell:
@@ -176,3 +182,5 @@ echo $ELECTRON_RUN_AS_NODE   # should be empty
 | Typecheck | `npm run typecheck` |
 | Lint | `npm run lint` |
 | Package | `npm run dist` |
+| Stop running app | `npm run stop` |
+| Restart (stop + dev) | `npm run restart` |
