@@ -7,8 +7,6 @@
  * Renderer / preload (browser env) use an in-memory ring + console; the
  * envelope shape is identical across both targets.
  */
-import { hostname } from "os";
-
 const SERVICE = "douxia-app";
 
 const REDACT_KEYS = new Set([
@@ -24,7 +22,10 @@ let deviceId: string | null = null;
 
 function shortHost(): string {
   try {
-    return hostname().split(".")[0] || "unknown";
+    // Lazily resolve so the renderer/browser bundle never statically imports "os".
+    const osMod = typeof require === "function" ? require("os") : undefined;
+    const host = osMod?.hostname?.() ?? "unknown";
+    return host.split(".")[0] || "unknown";
   } catch {
     return "unknown";
   }
@@ -180,28 +181,34 @@ try {
   const logDir = path.join(osMod.homedir(), ".douxia", "logs");
   fs.mkdirSync(logDir, { recursive: true });
   const device = loadDeviceId();
-  const stream = require("pino-roll")({
+
+  // pino-roll v1.x is async — returns Promise<SonicBoom>.
+  // We fire-and-forget; early calls fall back to browserLog until ready.
+  require("pino-roll")({
     file: path.join(logDir, `${SERVICE}-`),
     freq: "daily",
     size: "10M",
     maxFiles: 20,
     mkdir: true,
-  });
-  const logger = pino(
-    {
-      level: "debug",
-      base: { service: SERVICE, device_id: device },
-      timestamp: pino.stdTimeFunctions.isoTime,
-      formatters: {
-        level: (label: string) => ({ level: label.toUpperCase() }),
+  }).then((stream: any) => {
+    const logger = pino(
+      {
+        level: "debug",
+        base: { service: SERVICE, device_id: device },
+        timestamp: pino.stdTimeFunctions.isoTime,
+        formatters: {
+          level: (label: string) => ({ level: label.toUpperCase() }),
+        },
       },
-    },
-    stream,
-  );
-  pinoLog = (level, component, message, fields = {}) => {
-    const rec = redact(fields);
-    (logger as any)[level.toLowerCase()]({ component, trace_id: traceId, ...rec }, message);
-  };
+      stream,
+    );
+    pinoLog = (level, component, message, fields = {}) => {
+      const rec = redact(fields);
+      (logger as any)[level.toLowerCase()]({ component, trace_id: traceId, ...rec }, message);
+    };
+  }).catch(() => {
+    /* pino-roll init failed — stay on browserLog fallback */
+  });
 } catch {
   // pino / pino-roll not available (renderer / preload) — fall back to ring.
   pinoLog = null;
