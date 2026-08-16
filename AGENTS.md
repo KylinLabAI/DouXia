@@ -121,6 +121,7 @@ Before making changes, review the relevant doc:
 - Database operations go in `src/main/` — never access better-sqlite3 from the renderer.
 - Use IPC (contextBridge + ipcMain/ipcRenderer) for main–renderer communication.
 - Do not edit `douxia-app/dist/` or `douxia-app/out/` — they are generated.
+- **Never create temporary test/scratch files in the repo folder.** If temp files are needed (scratch scripts, test data, logs), write them to the system temp folder (`os.tmpdir()`, `%TEMP%`) instead, and clean them up afterwards.
 - Keep UI text in Chinese.
 - **Never `git commit` or `git push` without explicit user confirmation.** Stage changes (`git add`) freely, but always ask before committing or pushing.
 - **Do NOT add `Co-Authored-By: Claude ...` to commit messages.** Commits are authored by the human committer only.
