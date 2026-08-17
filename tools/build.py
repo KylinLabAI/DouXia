@@ -2,7 +2,7 @@
 """Local build script for DouXia — mirrors release.yml.
 
 This is a dev tool only (committed to the repo); its build outputs go to
-build/out/ which is gitignored. It reproduces the exact arch matrix and
+out/ which is gitignored. It reproduces the exact arch matrix and
 packaging commands of .github/workflows/release.yml so a locally built
 installer equals what CI ships (same flags, same arch pinning).
 
@@ -12,7 +12,7 @@ Requirements:
       auto-installs it via the OS package manager if AUTO_INSTALL_TOOLCHAIN
       is True (best-effort — falls back to a hint).
 
-This script is generated together with build/README.md (the user-facing usage
+This script is generated together with tools/README.md (the user-facing usage
 doc: platform matrix, CLI flags, CI-parity contract) — never ship the script
 without its README. Keep their documented flags/matrix in sync.
 """
@@ -103,7 +103,7 @@ def repo_root() -> Path:
 
 
 def out_dir() -> Path:
-    d = repo_root() / "build" / "out"
+    d = repo_root() / "out"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -215,7 +215,7 @@ def build_one(target: dict, version: str) -> None:
         run(["npx", "electron-rebuild", "--arch", target["arch"]], cwd=app_dir)
     run(["npx", "electron-builder", target["electron"], "--config", "--publish=never"], cwd=app_dir)
 
-    # Copy + checksum the produced installer into build/out/
+    # Copy + checksum the produced installer into out/
     dist = app_dir / "dist"
     patterns = ("*.exe", "*.dmg", "*.zip", "*.blockmap")
     moved = 0
@@ -276,7 +276,7 @@ def main() -> None:
         run(["npm", "test"], cwd=repo_root() / APP_DIR)
 
     build_matrix(args, version)
-    print(f"\ndone. artifacts in build/out/ (SHA256 written alongside each).")
+    print(f"\ndone. artifacts in out/ (SHA256 written alongside each).")
 
 
 if __name__ == "__main__":

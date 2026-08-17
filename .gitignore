@@ -37,13 +37,14 @@ test-results/
 docs/engineering
 docs/production
 
-# local build script output (build/build.py)
-/build/out/
-# keep the build script + its docs tracked (only the out/ dir is ignored)
-!build/build.py
-!build/README.md
+# local build script output (tools/build.py)
+/out/
 
-# Python (build.py is a local dev tool — its __pycache__ must not be committed)
+# toolchain build intermediates (Flutter/Dart/CMake/Android/Rust Cargo/...)
+# Safe as a bare rule: the local script lives in tools/, not build/.
+build/
+
+# Python (tools/build.py is a local dev tool — its __pycache__ must not be committed)
 __pycache__/
 *.py[cod]
 *.egg-info/

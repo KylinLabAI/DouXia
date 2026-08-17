@@ -1,4 +1,4 @@
-# DouXia — Local Build (`build/build.py`)
+# DouXia — Local Build (`tools/build.py`)
 
 A cross-platform (Python 3.8+, stdlib only) build helper that reproduces the
 exact arch matrix and packaging commands of `.github/workflows/release.yml`,
@@ -31,10 +31,10 @@ thing.
 Examples:
 
 ```bash
-python build/build.py --list
-python build/build.py --all              # host OS only
-python build/build.py --os darwin --arch arm64
-DOUXIA_VERSION=1.0.2 python build/build.py --os darwin --arch x64
+python tools/build.py --list
+python tools/build.py --all              # host OS only
+python tools/build.py --os darwin --arch arm64
+DOUXIA_VERSION=1.0.2 python tools/build.py --os darwin --arch x64
 ```
 
 ## CI-parity contract
@@ -51,6 +51,6 @@ DOUXIA_VERSION=1.0.2 python build/build.py --os darwin --arch x64
 
 ## Output layout
 
-- Artifacts land in `build/out/` (gitignored): `douxia-<os>-<arch>.{exe,dmg,zip}`
+- Artifacts land in `out/` (gitignored): `douxia-<os>-<arch>.{exe,dmg,zip}`
   plus sibling `.sha256` checksums — same as the release assets.
-- `build/build.py` itself is committed as a dev tool.
+- `tools/build.py` itself is committed as a dev tool.
