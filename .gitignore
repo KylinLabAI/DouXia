@@ -36,3 +36,14 @@ test-results/
 # Docs symlink (machine-specific absolute path)
 docs/engineering
 docs/production
+
+# local build script output (build/build.py)
+/build/out/
+# keep the build script + its docs tracked (only the out/ dir is ignored)
+!build/build.py
+!build/README.md
+
+# Python (build.py is a local dev tool — its __pycache__ must not be committed)
+__pycache__/
+*.py[cod]
+*.egg-info/
