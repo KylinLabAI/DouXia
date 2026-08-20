@@ -244,7 +244,11 @@ export default {
     restoreSuccess: 'Database restored, please restart',
     restoreFailed: 'Restore failed',
     language: 'Language',
-    languageSettings: 'Language'
+    languageSettings: 'Language',
+    logSettings: 'Logging',
+    logLevel: 'Log level',
+    logLevelTip: 'Minimum level written to the local log file (applies immediately)',
+    logLevelSaved: 'Log level saved'
   },
   prompts: {
     title: 'Prompt Templates',

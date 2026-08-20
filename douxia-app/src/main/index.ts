@@ -2,9 +2,10 @@ import * as L from "../shared/logger";
 import { app, shell, BrowserWindow, BrowserView, Menu, nativeImage } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import { initDatabase, closeDatabase, runCleanup, getSetting } from './database'
+import { initDatabase, closeDatabase, runCleanup, getSetting, getAllSettings } from './database'
 import { registerIpcHandlers } from './ipc'
 import { getEngine, getAllEngines } from './engines/registry'
+import { logDir as resolveLogDir } from './paths'
 
 let mainWindow: BrowserWindow | null = null
 let doubaoView: BrowserView | null = null
@@ -89,9 +90,10 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   })
 
   view.webContents.on('console-message', (event) => {
-    // Log preload and page console messages for debugging (new-style event API)
+    // Page/preload console is now captured via the logger forwarder (IPC `log:forward`)
+    // with full envelope — a stringified re-log here would duplicate and de-structure it.
     const message = (event as { message: string }).message
-    if (message.includes('[yuanbao-capture]') || message.includes('[doubao-capture]') || message.includes('[deepseek-capture]') || message.includes('[gpt-capture]') || message.includes('[gpt-intercept]') || message.includes('[gpt-api]') || message.includes('[ds-intercept]') || message.includes('[ds-api]') || message.includes('[import]')) {
+    if (message && message.includes('[vendor-page]')) {
       L.clog("main", `[main] ${message}`)
     }
   })
@@ -196,10 +198,6 @@ function createWindow(): void {
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
     L.error('main', `[main] mainWindow render-process-gone reason=${details.reason} exitCode=${details.exitCode}`)
   })
-  mainWindow.webContents.on('console-message', (event) => {
-    const { level, message } = event as { level: string; message: string }
-    L.info('renderer-console', `[renderer] ${level}: ${message}`)
-  })
 
   // Lazy-create only the last-used vendor's BrowserView (or none if first launch)
   const lastVendor = getSetting('active_vendor')
@@ -233,7 +231,16 @@ function createWindow(): void {
 // (running `electron out/main/index.js` defaults to "Electron" app name)
 app.setPath('userData', join(app.getPath('appData'), 'douxia'))
 
-app.whenReady().then(() => {
+/** Resolve the effective log level: env > persisted setting > default (dev=DEBUG, prod=INFO). */
+function resolveLogLevel(): string {
+  const env = process.env.DOUXIA_LOG_LEVEL?.toUpperCase()
+  if (env && ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR'].includes(env)) return env
+  const setting = getSetting('log_level')
+  if (setting && ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR'].includes(setting)) return setting
+  return is.dev ? 'DEBUG' : 'INFO'
+}
+
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.douxia.app')
 
   app.on('browser-window-created', (_, window) => {
@@ -241,6 +248,17 @@ app.whenReady().then(() => {
   })
 
   initDatabase()
+  // L0 file sink (pino-roll rotating JSON) — awaited so the first log lines hit disk (contract §4).
+  await L.initLogger({ logDir: resolveLogDir(), level: resolveLogLevel() })
+  // Startup baseline log (contract §4): version, build info, runtime, mode, config sources — no secret values.
+  L.info('main', 'app startup baseline', {
+    version: app.getVersion(),
+    platform: `${process.platform}/${process.arch}`,
+    runtime: `electron ${process.versions.electron} / node ${process.versions.node}`,
+    mode: is.dev ? 'dev' : 'release',
+    log_level: L.getLogLevel(),
+    config_sources: Object.keys(getAllSettings()),
+  })
   registerIpcHandlers()
   Menu.setApplicationMenu(null)
   createWindow()

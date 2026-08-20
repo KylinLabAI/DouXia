@@ -9,6 +9,15 @@ import App from './App.vue'
 import router from './router'
 import i18n, { getLocale } from './i18n'
 
+// Bridge renderer logs to the main-process L0 file sink (contract §6.6).
+L.setForwarder((rec) => {
+  try {
+    window.api.logger.forward(rec)
+  } catch {
+    /* fall back to ring + console when bridge unavailable */
+  }
+})
+
 const elLocales: Record<string, any> = { 'zh-CN': zhCn, en }
 
 const app = createApp(App)

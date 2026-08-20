@@ -146,6 +146,18 @@
       </el-form>
     </el-card>
 
+    <el-card shadow="never" class="settings-section">
+      <template #header>{{ $t('settings.logSettings') }}</template>
+      <el-form label-width="120px">
+        <el-form-item :label="$t('settings.logLevel')">
+          <el-select v-model="logLevel" style="max-width: 200px" @change="changeLogLevel">
+            <el-option v-for="lv in logLevels" :key="lv.value" :label="lv.label" :value="lv.value" />
+          </el-select>
+          <span class="tip">{{ $t('settings.logLevelTip') }}</span>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
   </div>
 </template>
 
@@ -168,6 +180,14 @@ const shareUrl = ref('')
 const exportDefaultDir = ref('')
 const currentLocale = ref(getLocale())
 const providerDefaults = ref<Record<string, string>>({})
+const logLevel = ref('INFO')
+const logLevels = [
+  { value: 'TRACE', label: 'TRACE' },
+  { value: 'DEBUG', label: 'DEBUG' },
+  { value: 'INFO', label: 'INFO' },
+  { value: 'WARN', label: 'WARN' },
+  { value: 'ERROR', label: 'ERROR' }
+]
 
 const providerOptions = computed(() => [
   { value: 'doubao', label: t('settings.doubao') },
@@ -326,6 +346,19 @@ async function loadProviderDefaults() {
   }
 }
 
+async function loadLogLevel() {
+  const result = await window.api.settings.get('log_level')
+  if (result.success && result.data) {
+    logLevel.value = result.data
+  }
+}
+
+async function changeLogLevel(level: string) {
+  await window.api.settings.set('log_level', level)
+  logLevel.value = level
+  ElMessage.success(t('settings.logLevelSaved'))
+}
+
 onMounted(() => {
   settingsStore.loadSettings()
   loadDbStats()
@@ -334,6 +367,7 @@ onMounted(() => {
   loadShareStatus()
   loadExportDir()
   loadProviderDefaults()
+  loadLogLevel()
 })
 </script>
 
