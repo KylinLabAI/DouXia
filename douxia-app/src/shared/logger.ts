@@ -272,7 +272,7 @@ function toPinoLevel(level: string): string {
  * Logs emitted before the sink is ready are buffered in `pending` and flushed
  * once ready — no startup logs are lost (§4).
  */
-export async function initLogger(opts: { logDir?: string; level?: string } = {}): Promise<void> {
+export async function initLogger(opts: { logDir: string; level?: string }): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     try {
@@ -282,9 +282,10 @@ export async function initLogger(opts: { logDir?: string; level?: string } = {})
       const path = require("path");
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const fs = require("fs");
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const osMod = require("os");
-      const logDir = opts.logDir ?? path.join(osMod.homedir(), ".douxia", "logs");
+      // Log dir must come from the centralized paths module (paths.ts); a missing
+      // value cannot fall back to a hardcoded literal — callers (main/index.ts)
+      // always pass the resolved log dir.
+      const logDir = opts.logDir;
       fs.mkdirSync(logDir, { recursive: true });
       if (opts.level) configureLogLevel(opts.level);
 

@@ -1,6 +1,13 @@
 const path = require('path')
+const fs = require('fs')
 const Database = require('better-sqlite3')
-const dbPath = path.join(process.env.APPDATA, 'Electron', 'douxia.db')
+const { douxiaUserDataDir } = require('./douxia-userdata.cjs')
+
+const dbPath = path.join(douxiaUserDataDir(), 'douxia.db')
+if (!fs.existsSync(dbPath)) {
+  console.error('DB file NOT FOUND at userData:', dbPath, '- Run the DouXia app at least once so the DB is created.')
+  process.exit(1)
+}
 const db = new Database(dbPath, { readonly: true })
 
 console.log('=== 未命名对话 entries ===')
