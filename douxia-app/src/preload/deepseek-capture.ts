@@ -1,6 +1,15 @@
 import * as L from "../shared/logger";
 import { ipcRenderer } from 'electron'
 
+// Bridge preload logs to the main-process L0 file sink (contract §6.6).
+L.setForwarder((rec) => {
+  try {
+    ipcRenderer.send('log:forward', rec)
+  } catch {
+    /* never break capture flow */
+  }
+})
+
 /**
  * DeepSeek Chat BrowserView preload script.
  *

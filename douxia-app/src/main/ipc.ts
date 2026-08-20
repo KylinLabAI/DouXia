@@ -63,6 +63,7 @@ import {
   batchExportMarkdown
 } from './export'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
+import { dbPath as defaultDbPath } from './paths'
 
 function ok<T>(data: T) {
   return { success: true, data }
@@ -73,6 +74,11 @@ function fail(code: string, message: string) {
 }
 
 export function registerIpcHandlers(): void {
+  // Renderer/preload → main log forwarding: lands full envelopes in the L0 file sink.
+  ipcMain.on('log:forward', (_e, rec) => {
+    L.forward(rec)
+  })
+
   // Fix bad titles on startup (one-time repair)
   try {
     const titlesFixed = fixBadTitles()
@@ -114,7 +120,7 @@ export function registerIpcHandlers(): void {
       L.clog("ipc", '[delete] Deleted count:', count)
       return ok({ deletedCount: count })
     } catch (err: any) {
-      L.clogError("ipc", '[delete] Error:', err.message)
+      L.errorWithStack("ipc", '[delete] Error', err, 'DB_ERROR')
       return fail('DB_ERROR', err.message)
     }
   })
@@ -422,7 +428,7 @@ export function registerIpcHandlers(): void {
           failedIds.push(doubaoId)
         }
       } catch (err: any) {
-        L.clogError("ipc", `[sync-delete] Error deleting ${doubaoId}:`, err.message)
+        L.errorWithStack("ipc", `[sync-delete] Error deleting ${doubaoId}`, err, 'SYNC_DELETE_ERROR')
         failedIds.push(doubaoId)
       }
     }
@@ -440,11 +446,24 @@ export function registerIpcHandlers(): void {
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!view || !mainWindow) return fail('VIEW_NOT_READY', `${engine.displayName} view not ready`)
 
+    const sdStart = Date.now()
+    L.scenarioStart('vendor-sync-delete', { scenarioName: 'sync-delete vendor conversations', runId: L.cryptoRandomTrace() })
+    L.scenarioStep('ipc', 'vendor.syncDelete.extract', { vendor: vendorName, count: vendorIds.length })
+
     let successCount = 0
     const failedIds: string[] = []
 
     // Extract query params using engine-specific script
-    const queryStr = await view.webContents.executeJavaScript(engine.getExtractQueryParamsScript())
+    let queryStr: string
+    try {
+      queryStr = await view.webContents.executeJavaScript(engine.getExtractQueryParamsScript())
+    } catch (err: any) {
+      L.scenarioStepEnd('ipc', 'vendor.syncDelete.extract', 'failed', Date.now() - sdStart)
+      L.scenarioError('ipc', 'vendor.syncDelete.extract', err, 'SYNC_DELETE_EXTRACT_ERROR')
+      L.scenarioEnd('ipc', { totalSteps: 1, passed: 0, failed: 1, durationMs: Date.now() - sdStart, failedSteps: ['vendor.syncDelete.extract'] })
+      return fail('EXTRACT_ERROR', err?.message ?? String(err))
+    }
+    L.scenarioStepEnd('ipc', 'vendor.syncDelete.extract', 'success', Date.now() - sdStart)
     L.clog("ipc", `[vendor:sync-delete][${vendorName}] Extracted query params: ${queryStr ? queryStr.substring(0, 100) + '...' : '(empty)'}`)
 
     for (let i = 0; i < vendorIds.length; i++) {
@@ -454,6 +473,8 @@ export function registerIpcHandlers(): void {
         successCount++
         continue
       }
+      const stepStart = Date.now()
+      L.scenarioStep('ipc', 'vendor.syncDelete.call', { vendor: vendorName, vid, attempt: i + 1, max_attempts: 1 })
       try {
         mainWindow.webContents.send('vendor:sync-delete-progress', {
           vendor: vendorName,
@@ -565,13 +586,16 @@ export function registerIpcHandlers(): void {
         const isSuccess = parsed.success || (result.status >= 200 && result.status < 300)
         if (isSuccess) {
           successCount++
+          L.scenarioStepEnd('ipc', 'vendor.syncDelete.call', 'success', Date.now() - stepStart)
           L.clog("ipc", `[vendor:sync-delete][${vendorName}] Successfully deleted ${vid}, response:`, JSON.stringify(result).substring(0, 200))
         } else {
+          L.scenarioStepEnd('ipc', 'vendor.syncDelete.call', 'failed', Date.now() - stepStart)
           L.clog("ipc", `[vendor:sync-delete][${vendorName}] API failed for ${vid}:`, JSON.stringify(result))
           failedIds.push(vid)
         }
       } catch (err: any) {
-        L.clogError("ipc", `[vendor:sync-delete][${vendorName}] Error deleting ${vid}:`, err.message)
+        L.scenarioStepEnd('ipc', 'vendor.syncDelete.call', 'failed', Date.now() - stepStart)
+        L.errorWithStack("ipc", `[vendor:sync-delete][${vendorName}] Error deleting ${vid}`, err, 'VENDOR_SYNC_DELETE_ERROR')
         failedIds.push(vid)
       }
     }
@@ -616,6 +640,13 @@ export function registerIpcHandlers(): void {
       }
     }
 
+    L.scenarioEnd('ipc', {
+      totalSteps: vendorIds.length,
+      passed: successCount,
+      failed: failedIds.length,
+      durationMs: Date.now() - sdStart,
+      failedSteps: failedIds.map((id) => `vendor.syncDelete.${id}`),
+    })
     return ok({ successCount, failedIds })
   })
 
@@ -665,6 +696,10 @@ export function registerIpcHandlers(): void {
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!mainWindow) return fail('VIEW_NOT_READY', 'Main window not ready')
 
+    const swStart = Date.now()
+    L.scenarioStart('vendor-switch', { scenarioName: 'switch active vendor', runId: L.cryptoRandomTrace() })
+    L.scenarioStep('ipc', 'vendor.switch.entry', { vendor: vendorName })
+
     try {
       L.clog("ipc", `[ipc] vendor:switch to ${vendorName}`)
 
@@ -681,7 +716,10 @@ export function registerIpcHandlers(): void {
 
       // Create/show the target vendor view
       let view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
-      if (!view) return fail('VIEW_NOT_READY', `Cannot create view for ${vendorName}`)
+      if (!view) {
+        L.scenarioEnd('ipc', { totalSteps: 1, passed: 0, failed: 1, durationMs: Date.now() - swStart, failedSteps: ['vendor.switch.entry'] })
+        return fail('VIEW_NOT_READY', `Cannot create view for ${vendorName}`)
+      }
 
       // If the cached view's webContents died, drop it and recreate from scratch
       if (view.webContents.isDestroyed()) {
@@ -689,6 +727,7 @@ export function registerIpcHandlers(): void {
         vendorViews?.delete(vendorName)
         view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
         if (!view || view.webContents.isDestroyed()) {
+          L.scenarioEnd('ipc', { totalSteps: 1, passed: 0, failed: 1, durationMs: Date.now() - swStart, failedSteps: ['vendor.switch.entry'] })
           return fail('VIEW_NOT_READY', `View for ${vendorName} is destroyed and cannot be recreated`)
         }
       }
@@ -703,8 +742,12 @@ export function registerIpcHandlers(): void {
       // Save as active vendor
       setSetting('active_vendor', vendorName)
 
+      L.scenarioStepEnd('ipc', 'vendor.switch.entry', 'success', Date.now() - swStart)
+      L.scenarioEnd('ipc', { totalSteps: 1, passed: 1, failed: 0, durationMs: Date.now() - swStart, failedSteps: [] })
       return ok(null)
     } catch (err: any) {
+      L.scenarioError('ipc', 'vendor.switch.entry', err, 'SWITCH_ERROR')
+      L.scenarioEnd('ipc', { totalSteps: 1, passed: 0, failed: 1, durationMs: Date.now() - swStart, failedSteps: ['vendor.switch.entry'] })
       L.clogError("ipc", `[ipc] vendor:switch FAILED for ${vendorName}:`, err)
       return fail('SWITCH_ERROR', err?.message ?? String(err))
     }
@@ -1911,7 +1954,7 @@ export function registerIpcHandlers(): void {
             })
             titleCount++
           } catch (err: any) {
-            L.clogError("ipc", `[import] Error inserting title "${item.title}":`, err.message)
+            L.errorWithStack("ipc", `[import] Error inserting title "${item.title}"`, err, 'IMPORT_TITLE_ERROR')
             errors.push(`${item.title}: ${err.message}`)
           }
         }
@@ -2286,7 +2329,7 @@ export function registerIpcHandlers(): void {
           imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
           L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
         } catch (err: any) {
-          L.clogError("ipc", `[import] Error importing "${item.title}":`, err.message)
+          L.errorWithStack("ipc", `[import] Error importing "${item.title}"`, err, 'IMPORT_ERROR')
           errors.push(`${item.title}: ${err.message}`)
         }
       }
@@ -2338,6 +2381,10 @@ export function registerIpcHandlers(): void {
     const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!view || !mainWindow) return fail('VIEW_NOT_READY', `${engine.displayName} view not ready`)
+
+    const impStart = Date.now()
+    L.scenarioStart(`import-${vendorName}-${importMode}`, { scenarioName: 'import all vendor conversations', runId: L.cryptoRandomTrace() })
+    L.scenarioStep('ipc', 'import.setup', { vendor: vendorName, mode: importMode })
 
     try {
       // Disable auto-capture during import to prevent title overwrites
@@ -2535,6 +2582,7 @@ export function registerIpcHandlers(): void {
       const sidebarItems = Array.from(mergedMap.values())
 
       if (sidebarItems.length === 0) {
+        L.scenarioEnd('ipc', { totalSteps: 0, passed: 0, failed: 0, durationMs: Date.now() - impStart, failedSteps: [] })
         return fail('NO_CONVERSATIONS', `未在${engine.displayName}侧边栏中发现对话。请确保已登录并打开聊天页面。`)
       }
 
@@ -2629,6 +2677,8 @@ export function registerIpcHandlers(): void {
 
       // ═══ STAGE 1 (titles-only): Insert titles only and return ═══
       if (titlesOnly) {
+        L.scenarioStepEnd('ipc', 'import.setup', 'success', Date.now() - impStart)
+        L.scenarioStep('ipc', 'import.titles', { vendor: vendorName, count: sidebarItems.length })
         L.clog("ipc", `[import][${vendorName}] Titles-only mode: importing ${sidebarItems.length} titles`)
         let titleCount = 0
         for (let i = 0; i < sidebarItems.length; i++) {
@@ -2651,10 +2701,18 @@ export function registerIpcHandlers(): void {
             })
             titleCount++
           } catch (err: any) {
-            L.clogError("ipc", `[import][${vendorName}] Error inserting title "${item.title}":`, err.message)
+            L.errorWithStack("ipc", `[import][${vendorName}] Error inserting title "${item.title}"`, err, 'IMPORT_TITLE_ERROR')
             errors.push(`${item.title}: ${err.message}`)
           }
         }
+        L.scenarioStepEnd('ipc', 'import.titles', 'success', Date.now() - impStart)
+        L.scenarioEnd('ipc', {
+          totalSteps: sidebarItems.length,
+          passed: titleCount,
+          failed: errors.length,
+          durationMs: Date.now() - impStart,
+          failedSteps: errors,
+        })
         return ok({
           total: sidebarItems.length,
           imported: titleCount,
@@ -3218,11 +3276,18 @@ export function registerIpcHandlers(): void {
           imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
           L.clog("ipc", `[import][${vendorName}] ${i + 1}/${sidebarItems.length}: "${item.title}" - ${messages.length} msgs${createdAt ? ' @' + createdAt : ''}`)
         } catch (err: any) {
-          L.clogError("ipc", `[import][${vendorName}] Error importing "${item.title}":`, err.message)
+          L.errorWithStack("ipc", `[import][${vendorName}] Error importing "${item.title}"`, err, 'IMPORT_ERROR')
           errors.push(`${item.title}: ${err.message}`)
         }
       }
 
+      L.scenarioEnd('ipc', {
+        totalSteps: sidebarItems.length,
+        passed: imported.length,
+        failed: errors.length,
+        durationMs: Date.now() - impStart,
+        failedSteps: errors,
+      })
       return ok({
         total: sidebarItems.length,
         imported: imported.length,
@@ -3231,6 +3296,8 @@ export function registerIpcHandlers(): void {
         errorDetails: errors
       })
     } catch (err: any) {
+      L.scenarioError('ipc', 'import.run', err, 'IMPORT_ERROR')
+      L.scenarioEnd('ipc', { totalSteps: 1, passed: 0, failed: 1, durationMs: Date.now() - impStart, failedSteps: ['import.run'] })
       return fail('IMPORT_ERROR', err.message)
     } finally {
       if (view && !view.webContents.isDestroyed()) {
@@ -3436,6 +3503,11 @@ export function registerIpcHandlers(): void {
         }
       }
 
+      // Runtime log-level adjustment from the settings panel (contract §2) — takes effect this session.
+      if (key === 'log_level') {
+        L.configureLogLevel(value)
+      }
+
       return ok(null)
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
@@ -3483,7 +3555,7 @@ export function registerIpcHandlers(): void {
       })
       if (result.canceled || !result.filePath) return ok({ filePath: null })
 
-      const srcPath = join(app.getPath('userData'), 'douxia.db')
+      const srcPath = defaultDbPath()
       copyFileSync(srcPath, result.filePath)
       return ok({ filePath: result.filePath })
     } catch (err: any) {
@@ -3506,7 +3578,7 @@ export function registerIpcHandlers(): void {
         }
         srcPath = result.filePaths[0]
       }
-      const destPath = join(app.getPath('userData'), 'douxia.db')
+      const destPath = defaultDbPath()
       copyFileSync(srcPath, destPath)
       return ok({ restored: true, path: srcPath })
     } catch (err: any) {
@@ -3525,7 +3597,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('db:get-path', async () => {
     try {
       const customPath = getSetting('db_path')
-      const defaultPath = join(app.getPath('userData'), 'douxia.db')
+      const defaultPath = defaultDbPath()
       return ok({ path: customPath || defaultPath, isCustom: !!customPath })
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
@@ -3545,7 +3617,7 @@ export function registerIpcHandlers(): void {
       const newDir = result.filePaths[0]
       const newPath = join(newDir, 'douxia.db')
       // Copy current db to new location
-      const currentPath = getSetting('db_path') || join(app.getPath('userData'), 'douxia.db')
+      const currentPath = getSetting('db_path') || defaultDbPath()
       if (existsSync(currentPath) && currentPath !== newPath) {
         copyFileSync(currentPath, newPath)
       }

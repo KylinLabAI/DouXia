@@ -1,12 +1,17 @@
 /**
  * DouXia unified logger (TypeScript, Electron app).
  *
- * Contract: logger-architect — L0 local rotating JSON envelope.
+ * Contract: unified-logging-contract — L0 local rotating JSON envelope.
  *
  * Main process (Node available) writes rotating JSON files via pino + pino-roll.
- * Renderer / preload (browser env) use an in-memory ring + console; the
- * envelope shape is identical across both targets.
+ * Renderer / preload forward full envelopes via IPC (`log:forward`) so every log
+ * line lands in the same file sink with identical envelope shape.
+ *
+ * Level gating (§2 / §6.4): the effective minimum level is configurable at
+ * runtime via configureLogLevel(); production defaults to INFO, debug/detail
+ * closed unless temporarily opened.
  */
+
 const SERVICE = "douxia-app";
 
 const REDACT_KEYS = new Set([
@@ -17,8 +22,43 @@ const REDACT_KEYS = new Set([
 const RING_SIZE = 500;
 const ring: string[] = [];
 
+// ── Level gating (severity ranking, §2.1 / §6.4) ───────────────────────────
+const LEVEL_RANK: Record<string, number> = {
+  TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5,
+};
+let minLevel = "INFO";
+
+/** Envelope shape — must match the unified-logging-contract §3.1. */
+export interface Envelope {
+  timestamp: string;
+  level: string;
+  service: string;
+  trace_id: string;
+  span_id: string | null;
+  device_id: string;
+  logger: string;
+  message: string;
+  fields: Record<string, unknown>;
+  scenario_id?: string;
+  scenario_name?: string;
+  run_id?: string;
+  step_id?: string | null;
+}
+
 let traceId = "no-trace";
 let deviceId: string | null = null;
+
+/** Renderer/preload forwarder — set via setForwarder() to bridge to main. */
+let forwarder: ((rec: Envelope) => void) | null = null;
+
+/** Active scenario context (contract §10). */
+interface ScenarioCtx {
+  scenarioId: string;
+  scenarioName?: string;
+  runId: string;
+  stepId: string | null;
+}
+let scenarioCtx: ScenarioCtx | null = null;
 
 function shortHost(): string {
   try {
@@ -35,8 +75,7 @@ function loadDeviceId(): string {
   if (deviceId) return deviceId;
   const raw = shortHost();
   // Renderer/browser env has no require() — fall back to a stable placeholder
-  // instead of throwing ReferenceError on every log call (which previously
-  // killed goToActiveVendor / handleMenuSelect at their first L.clog line).
+  // instead of throwing ReferenceError on every log call.
   if (typeof require !== "function") {
     deviceId = "unknown";
     return deviceId;
@@ -90,7 +129,7 @@ export function traceToHeaders(headers: Headers | Record<string, string>, id?: s
   return tid;
 }
 
-function cryptoRandomTrace(): string {
+export function cryptoRandomTrace(): string {
   // Prefer Web Crypto (available in browser/renderer and modern Node).
   const wc: Crypto | undefined = globalThis.crypto;
   if (wc && typeof wc.getRandomValues === "function") {
@@ -117,11 +156,9 @@ export async function fetchWithTrace(input: RequestInfo | URL, init: RequestInit
   // We do NOT adopt the server's echoed X-Trace-Id — the client owns the trace and sends it
   // downstream; the server must not reassign our process-level traceId.
   let outgoing = traceId;
-  let owner = false;
   if (outgoing === "no-trace") {
     outgoing = cryptoRandomTrace();
     setTraceId(outgoing); // explicit bind so this request's logs carry the id
-    owner = true;
   }
   traceToHeaders(headers, outgoing);
   const res = await fetch(input as any, { ...init, headers });
@@ -141,13 +178,19 @@ function redact(fields: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/** Sink-layer mandatory redaction (contract §6.3) — always applied, independent of call sites. */
+function redactRecord(rec: Envelope): Envelope {
+  if (rec.fields && typeof rec.fields === "object") rec.fields = redact(rec.fields);
+  return rec;
+}
+
 function buildRecord(
   level: string,
   component: string,
   message: string,
   fields: Record<string, unknown>,
-) {
-  return {
+): Envelope {
+  const rec: Envelope = {
     timestamp: new Date().toISOString(),
     level,
     service: SERVICE,
@@ -158,6 +201,23 @@ function buildRecord(
     message,
     fields: redact(fields),
   };
+  // Scenario metadata enters the envelope (§10.1).
+  if (scenarioCtx) {
+    rec.scenario_id = scenarioCtx.scenarioId;
+    if (scenarioCtx.scenarioName) rec.scenario_name = scenarioCtx.scenarioName;
+    rec.run_id = scenarioCtx.runId;
+    rec.step_id = scenarioCtx.stepId;
+  }
+  return rec;
+}
+
+/** Level gate (§2 / §6.4): skip lines below the current minimum level. */
+function shouldLog(level: string): boolean {
+  return LEVEL_RANK[level] >= LEVEL_RANK[minLevel];
+}
+
+function trimRing(): void {
+  if (ring.length > RING_SIZE) ring.splice(0, ring.length - RING_SIZE);
 }
 
 // ---- Browser / renderer target (no node filesystem) -----------------------
@@ -185,7 +245,7 @@ function browserLog(
     });
   }
   ring.push(line);
-  if (ring.length > RING_SIZE) ring.shift();
+  trimRing();
   const fn = level === "ERROR" || level === "FATAL" ? console.error
     : level === "WARN" ? console.warn : console.log;
   try {
@@ -196,62 +256,147 @@ function browserLog(
 }
 
 // ---- Node / main process target (pino-roll rotating JSON) ------------------
-let pinoLog: typeof browserLog | null = null;
+let pinoLogger: any = null;
+let fileSinkReady = false;
+let fileSinkFailed = false;
+let initPromise: Promise<void> | null = null;
+const pending: Envelope[] = [];
 
-try {
-  // Only resolved when run inside the Electron main process (Node).
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const pino = require("pino");
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const path = require("path");
-  const fs = require("fs");
-  const osMod = require("os");
+function toPinoLevel(level: string): string {
+  return level.toLowerCase();
+}
 
-  const logDir = path.join(osMod.homedir(), ".douxia", "logs");
-  fs.mkdirSync(logDir, { recursive: true });
-  const device = loadDeviceId();
+/**
+ * Initialize the file sink (pino + pino-roll, rotating JSON).
+ * Only meaningful in the Electron main process; renderer/preload never call it.
+ * Logs emitted before the sink is ready are buffered in `pending` and flushed
+ * once ready — no startup logs are lost (§4).
+ */
+export async function initLogger(opts: { logDir?: string; level?: string } = {}): Promise<void> {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const pino = require("pino");
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const path = require("path");
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("fs");
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const osMod = require("os");
+      const logDir = opts.logDir ?? path.join(osMod.homedir(), ".douxia", "logs");
+      fs.mkdirSync(logDir, { recursive: true });
+      if (opts.level) configureLogLevel(opts.level);
 
-  // pino-roll v1.x is async — returns Promise<SonicBoom>.
-  // We fire-and-forget; early calls fall back to browserLog until ready.
-  require("pino-roll")({
-    file: path.join(logDir, `${SERVICE}-`),
-    freq: "daily",
-    size: "10M",
-    maxFiles: 20,
-    mkdir: true,
-  }).then((stream: any) => {
-    const logger = pino(
-      {
-        level: "debug",
-        base: { service: SERVICE, device_id: device },
-        timestamp: pino.stdTimeFunctions.isoTime,
-        formatters: {
-          level: (label: string) => ({ level: label.toUpperCase() }),
+      // pino-roll v1.x is async — returns Promise<SonicBoom>.
+      const stream = await require("pino-roll")({
+        file: path.join(logDir, `${SERVICE}-`),
+        freq: "daily",
+        size: "10M",
+        maxFiles: 20,
+        mkdir: true,
+      });
+      pinoLogger = pino(
+        {
+          level: toPinoLevel(minLevel),
+          // Emit the contract envelope verbatim: no pid/hostname, our own timestamp field.
+          base: undefined,
+          timestamp: false,
+          messageKey: "message",
+          formatters: {
+            level: (label: string) => ({ level: label.toUpperCase() }),
+          },
         },
-      },
-      stream,
-    );
-    pinoLog = (level, component, message, fields = {}) => {
-      const rec = redact(fields);
-      (logger as any)[level.toLowerCase()]({ component, trace_id: traceId, ...rec }, message);
-    };
-    // Surfacing the switch to the file sink so we can SEE it take effect.
-    try {
+        stream,
+      );
+      fileSinkReady = true;
+      // Flush logs buffered during async sink init.
+      const queued = pending.splice(0);
+      for (const rec of queued) writeSink(rec);
       browserLog("INFO", "main", `pino-roll ready: ${path.join(logDir, `${SERVICE}-`)}`);
-    } catch {
-      /* ignore */
+    } catch (err) {
+      // Do NOT swallow — surface why the file sink failed so it is diagnosable.
+      try {
+        console.error("[logger] initLogger failed:", (err as Error)?.message ?? err);
+      } catch {
+        /* ignore */
+      }
+      fileSinkReady = false;
+      fileSinkFailed = true;
+      // Drop buffered entries (no file sink to flush to) — prevents unbounded growth.
+      pending.length = 0;
     }
-  }).catch((err: any) => {
-    // Do NOT swallow — surface why the file sink failed so it is diagnosable.
+  })();
+  return initPromise;
+}
+
+/** Write a full envelope into the pino file sink (no level gating — caller already gated). */
+function writeSink(rec: Envelope): void {
+  if (!pinoLogger) return;
+  const fn = pinoLogger[rec.level.toLowerCase()];
+  if (typeof fn !== "function") return;
+  const { message, ...rest } = redactRecord({ ...rec });
+  fn(rest, message);
+}
+
+/**
+ * Forward an envelope from renderer/preload (via IPC `log:forward`).
+ * Main-process handler: validates, re-redacts at the sink, and writes to file.
+ */
+export function forward(rec: unknown): void {
+  if (!rec || typeof rec !== "object") return;
+  const r = rec as Envelope;
+  const level = LEVEL_RANK[r.level] != null ? r.level : "INFO";
+  if (!shouldLog(level)) return;
+  const safe: Envelope = {
+    timestamp: typeof r.timestamp === "string" ? r.timestamp : new Date().toISOString(),
+    level,
+    service: typeof r.service === "string" ? r.service : SERVICE,
+    trace_id: typeof r.trace_id === "string" ? r.trace_id : "no-trace",
+    span_id: typeof r.span_id === "string" ? r.span_id : null,
+    device_id: typeof r.device_id === "string" ? r.device_id : "unknown",
+    logger: typeof r.logger === "string" ? r.logger : "forwarded",
+    message: typeof r.message === "string" ? r.message : "",
+    fields: r.fields && typeof r.fields === "object" ? r.fields : {},
+  };
+  if (fileSinkReady && pinoLogger) writeSink(safe);
+  else if (fileSinkFailed) {
+    // File sink is broken — drop to console instead of buffering forever.
     try {
-      console.error("[logger] pino-roll init failed:", err?.message ?? err);
+      console.error("[logger] (sink failed, dropping forwarded log)", JSON.stringify(safe));
     } catch {
       /* ignore */
     }
-  });
-} catch {
-  // pino / pino-roll not available (renderer / preload) — fall back to ring.
-  pinoLog = null;
+  } else pending.push(safe);
+}
+
+/** Bridge for renderer/preload logs → main process file sink. */
+export function setForwarder(fn: ((rec: Envelope) => void) | null): void {
+  forwarder = fn;
+}
+
+/**
+ * Runtime level adjustment (§2 / §6.8): updates the module gate AND the pino
+ * sink. Callable from the settings panel / env at any time.
+ */
+export function configureLogLevel(level: string): void {
+  const lvl = String(level).toUpperCase();
+  if (LEVEL_RANK[lvl] == null) return;
+  minLevel = lvl;
+  if (pinoLogger) pinoLogger.level = toPinoLevel(lvl);
+  const rec = buildRecord("INFO", "logger", `log level set to ${lvl}`, {});
+  if (fileSinkReady && pinoLogger) writeSink(rec);
+  else if (fileSinkFailed) {
+    try {
+      console.log(`[logger] log level set to ${lvl} (sink failed)`);
+    } catch {
+      /* ignore */
+    }
+  } else pending.push(rec);
+}
+
+export function getLogLevel(): string {
+  return minLevel;
 }
 
 export function log(
@@ -260,17 +405,138 @@ export function log(
   message: string,
   fields: Record<string, unknown> = {},
 ): void {
-  // pinoLog is assigned asynchronously (pino-roll v1 returns a Promise), so the sink
-  // must be resolved on EVERY call. Binding it once at module load (the old `sink`
-  // const) pinned us to browserLog forever — logs never reached disk.
-  const activeSink: typeof browserLog = pinoLog ?? browserLog;
-  activeSink(level, component, message, fields);
+  // Renderer/preload (forwarder attached): defer level gating to main's forward(),
+  // which re-gates against the main-process configuration. Local gating would
+  // otherwise drop DEBUG/TRACE lines before they ever reach the L0 sink.
+  if (!forwarder && !shouldLog(level)) return;
+  const rec = buildRecord(level, component, message, fields);
+  if (fileSinkReady && pinoLogger) {
+    writeSink(rec);
+    return;
+  }
+  if (initPromise && !fileSinkFailed) {
+    // Node main process, sink still initializing — buffer to avoid loss.
+    pending.push(rec);
+    return;
+  }
+  if (fileSinkFailed) {
+    // File sink is broken — fall back to the browser sink so logs are not lost.
+    browserLog(level, component, message, fields);
+    return;
+  }
+  if (forwarder) {
+    // Renderer / preload — bridge to main; keep local ring as diagnostic buffer.
+    try {
+      forwarder(rec);
+    } catch {
+      /* forwarder must never break app logic */
+    }
+    ring.push(JSON.stringify(rec));
+    trimRing();
+    return;
+  }
+  browserLog(level, component, message, fields);
 }
 
 export const info = (c: string, m: string, f: Record<string, unknown> = {}) => log("INFO", c, m, f);
 export const warn = (c: string, m: string, f: Record<string, unknown> = {}) => log("WARN", c, m, f);
 export const error = (c: string, m: string, f: Record<string, unknown> = {}) => log("ERROR", c, m, f);
 export const debug = (c: string, m: string, f: Record<string, unknown> = {}) => log("DEBUG", c, m, f);
+export const detail = (c: string, m: string, f: Record<string, unknown> = {}) => log("TRACE", c, m, f);
+export const trace = detail;
+export const fatal = (c: string, m: string, f: Record<string, unknown> = {}) => log("FATAL", c, m, f);
+
+/** Error log with full stack + optional error code (contract §6.1). */
+export function errorWithStack(component: string, message: string, err: unknown, code?: string): void {
+  const e = err instanceof Error ? err : new Error(String(err));
+  const fields: Record<string, unknown> = { stack: e.stack ?? e.message };
+  if (code) fields.error_code = code;
+  log("ERROR", component, message, fields);
+}
+
+/**
+ * Structured checkpoint log (contract §5 / §10.2).
+ * enter/exit → TRACE (detail) level; error → ERROR level.
+ */
+export interface CheckpointOpts {
+  step: string;
+  action: "enter" | "exit" | "error";
+  result?: "success" | "failed" | "skipped";
+  durationMs?: number;
+  context?: Record<string, unknown>;
+}
+export function checkpoint(component: string, opts: CheckpointOpts): void {
+  const fields: Record<string, unknown> = { step: opts.step, action: opts.action };
+  if (opts.result) fields.result = opts.result;
+  if (opts.durationMs != null) fields.duration_ms = opts.durationMs;
+  if (opts.context) fields.context = opts.context;
+  const level = opts.action === "error" ? "ERROR" : "TRACE";
+  log(level, component, `[checkpoint] ${opts.action} ${opts.step}`, fields);
+}
+
+// ── Scenario helpers (contract §10) ────────────────────────────────────────
+export function scenarioStart(scenarioId: string, opts?: { scenarioName?: string; runId?: string }): void {
+  scenarioCtx = {
+    scenarioId,
+    scenarioName: opts?.scenarioName,
+    runId: opts?.runId ?? cryptoRandomTrace(),
+    stepId: null,
+  };
+  checkpoint("scenario", {
+    step: "scenario.setup",
+    action: "enter",
+    result: "success",
+    context: { scenario_id: scenarioId, run_id: scenarioCtx.runId, source: "app" },
+  });
+}
+
+export function scenarioStep(component: string, step: string, context?: Record<string, unknown>): void {
+  if (!scenarioCtx) return;
+  scenarioCtx.stepId = step;
+  checkpoint(component, { step, action: "enter", context });
+}
+
+export function scenarioStepEnd(
+  component: string,
+  step: string,
+  result: "success" | "failed" | "skipped" = "success",
+  durationMs?: number,
+): void {
+  if (!scenarioCtx) return;
+  scenarioCtx.stepId = step;
+  checkpoint(component, { step, action: "exit", result, durationMs });
+}
+
+export function scenarioError(component: string, step: string, err: unknown, code?: string): void {
+  if (!scenarioCtx) return;
+  errorWithStack(component, `[scenario] step failed: ${step}`, err, code);
+  checkpoint(component, {
+    step,
+    action: "error",
+    result: "failed",
+    context: { scenario_id: scenarioCtx.scenarioId, run_id: scenarioCtx.runId },
+  });
+}
+
+/** One-line scenario summary (contract §10.5) — single source for aggregation. */
+export function scenarioEnd(
+  component: string,
+  summary?: {
+    totalSteps?: number;
+    passed?: number;
+    failed?: number;
+    durationMs?: number;
+    failedSteps?: string[];
+  },
+): void {
+  if (!scenarioCtx) return;
+  log("INFO", component, "[scenario.result] " + scenarioCtx.scenarioId, {
+    scenario_id: scenarioCtx.scenarioId,
+    run_id: scenarioCtx.runId,
+    ...(summary ?? {}),
+  });
+  scenarioCtx = null;
+}
 
 export function exportRing(): string[] {
   return [...ring];

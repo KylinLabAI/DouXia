@@ -244,7 +244,11 @@ export default {
     restoreSuccess: '数据库已恢复，请重启应用',
     restoreFailed: '恢复失败',
     language: '语言',
-    languageSettings: '语言设置'
+    languageSettings: '语言设置',
+    logSettings: '日志设置',
+    logLevel: '日志级别',
+    logLevelTip: '记录到本地日志文件的级别（更改立即生效）',
+    logLevelSaved: '日志级别已保存'
   },
   prompts: {
     title: '提示词模板',

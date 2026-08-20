@@ -76,6 +76,11 @@ contextBridge.exposeInMainWorld('api', {
     clearDefaultDir: () => ipcRenderer.invoke('export:clear-default-dir')
   },
 
+  // Logger (renderer → main L0 file sink bridge)
+  logger: {
+    forward: (rec: any) => ipcRenderer.send('log:forward', rec)
+  },
+
   // Settings
   settings: {
     get: (key: string) => ipcRenderer.invoke('settings:get', key),

@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
-import { join } from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { isSecretKey, encryptSecret, decryptSecret, getSecretStorageStatus } from './secretStore'
+import { dbPath as defaultDbPath } from './paths'
 
 // db instance stored in globalThis to prevent Rollup module-variable splitting
 function db(): Database.Database { return (globalThis as any).__douxia_db }
@@ -17,9 +17,8 @@ export function initDatabase(dbPath?: string): void {
   if (dbPath) {
     resolvedPath = dbPath
   } else {
-    // Dynamic import to avoid breaking tests that don't have Electron
-    const { app } = require('electron')
-    resolvedPath = join(app.getPath('userData'), 'douxia.db')
+    // Contract §12: path resolved via the centralized paths module (platform conventions).
+    resolvedPath = defaultDbPath()
   }
   const _db = new Database(resolvedPath)
   _db.pragma('journal_mode = WAL')
@@ -860,8 +859,7 @@ export function getDbStats(): { size: number; conversationCount: number; message
   let size = 0
   try {
     const fs = require('fs')
-    const { app } = require('electron')
-    const dbPath = join(app.getPath('userData'), 'douxia.db')
+    const dbPath = defaultDbPath()
     size = fs.statSync(dbPath).size
   } catch {
     // ignore — may fail in tests or custom db path
