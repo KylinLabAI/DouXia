@@ -1,4 +1,5 @@
 import * as L from "../shared/logger";
+import { normalizeConversationTitle } from "../shared/title";
 import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -1914,6 +1915,13 @@ export function registerIpcHandlers(): void {
       }
 
       const sidebarItems = Array.from(mergedMap.values())
+
+      // Normalize scraped titles: doubao sidebar anchors can repeat the
+      // conversation name N times in their textContent ("NameNameName"),
+      // which would otherwise be stored verbatim as a corrupted title.
+      for (const si of sidebarItems) {
+        if (si.title) si.title = normalizeConversationTitle(si.title)
+      }
 
       if (sidebarItems.length === 0) {
         return fail('NO_CONVERSATIONS', '\u672a\u5728\u4fa7\u8fb9\u680f\u4e2d\u53d1\u73b0\u5bf9\u8bdd\u3002\u8bf7\u786e\u4fdd\u5df2\u767b\u5f55\u8c46\u5305\u5e76\u6253\u5f00\u804a\u5929\u9875\u9762\u3002')

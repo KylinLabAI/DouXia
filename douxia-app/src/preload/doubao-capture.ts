@@ -1,4 +1,5 @@
 import * as L from "../shared/logger";
+import { normalizeConversationTitle } from "../shared/title";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -163,7 +164,7 @@ function scrapeCurrentConversation(): {
 
   return {
     id,
-    title: extractTitle(),
+    title: normalizeConversationTitle(extractTitle()),
     url: window.location.href,
     messages
   }
@@ -282,8 +283,8 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
     if (seen.has(id)) return
     // Only accept numeric IDs (doubao conversation IDs are large numbers)
     if (!/^\d+$/.test(id)) return
-    // Filter out known non-conversation IDs
-    const trimmed = title.trim()
+    // Filter out known non-conversation IDs; collapse repeated-title scrape artifacts
+    const trimmed = normalizeConversationTitle(title).trim()
     if (!trimmed || trimmed.length > 200) return
     seen.add(id)
     items.push({ id, title: trimmed })
