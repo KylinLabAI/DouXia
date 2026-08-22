@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import { v4 as uuidv4 } from 'uuid'
 import { isSecretKey, encryptSecret, decryptSecret, getSecretStorageStatus } from './secretStore'
 import { dbPath as defaultDbPath } from './paths'
+import { resolveImportTitle } from '../shared/doubao-import'
 
 // db instance stored in globalThis to prevent Rollup module-variable splitting
 function db(): Database.Database { return (globalThis as any).__douxia_db }
@@ -486,10 +487,9 @@ export function upsertConversationMeta(data: {
   }
 
   if (existing) {
-    // Don't overwrite a good title with a fallback title
-    const newTitle = (data.title === '未命名对话' && existing.title && existing.title !== '未命名对话')
-      ? existing.title
-      : data.title
+    // Don't overwrite a good (real) title with the unnamed fallback — but DO
+    // overwrite a junk/JSON-blob title left by an earlier pre-fix import.
+    const newTitle = resolveImportTitle(existing.title || '', data.title)
     const sets: string[] = ['title = ?', 'import_stage = ?', "status = 'active'"]
     const vals: any[] = [newTitle, existing.import_stage === 'full' ? 'full' : 'titles']
     if (data.updated_at) { sets.push('updated_at = ?'); vals.push(data.updated_at) }
@@ -536,10 +536,9 @@ export function upsertConversation(data: {
     // Update: delete old messages and re-insert
     // Use provided updated_at (doubao's last message time) or fallback to now
     const updatedAt = data.updated_at || null
-    // Don't overwrite a good title with a fallback title
-    const newTitle = (data.title === '未命名对话' && existing.title && existing.title !== '未命名对话')
-      ? existing.title
-      : data.title
+    // Don't overwrite a good (real) title with the unnamed fallback — but DO
+    // overwrite a junk/JSON-blob title left by an earlier pre-fix import.
+    const newTitle = resolveImportTitle(existing.title || '', data.title)
     const maxIdx = data.max_msg_index || 0
     const updateConv = updatedAt
       ? db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, import_stage = 'full', updated_at = ? WHERE id = ?`)

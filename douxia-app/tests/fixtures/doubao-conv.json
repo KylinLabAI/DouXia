@@ -1,0 +1,45 @@
+{
+  "conversations": [
+    {
+      "id": "conv-normal",
+      "description": "Normal conversation: first user message is plain text",
+      "messages": [
+        { "user_type": 2, "role": "assistant", "create_time": 1787000000, "content": "{\"text\":\"你好，我是豆包，有什么可以帮你？\"}" },
+        { "user_type": 1, "role": "user", "create_time": 1787000060, "content": "{\"text\":\"帮我写一个快速排序\"}" },
+        { "user_type": 2, "role": "assistant", "create_time": 1787000120, "content": "{\"text\":\"好的，这是快速排序代码...\"}" }
+      ]
+    },
+    {
+      "id": "conv-json-blob",
+      "description": "First user message is a raw JSON config blob (the bug); should be skipped in favour of the next real message",
+      "messages": [
+        { "user_type": 2, "role": "assistant", "create_time": 1787100000, "content": "{\"text\":\"已收到配置\"}" },
+        { "user_type": 1, "role": "user", "create_time": 1787100060, "content": "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"JINJINXIA_URL=http://localhost:8480\"}]}]}}" },
+        { "user_type": 1, "role": "user", "create_time": 1787100120, "content": "{\"text\":\"上面是我的 hook 配置，请帮我改一下路径\"}" }
+      ]
+    },
+    {
+      "id": "conv-tts",
+      "description": "First user message uses tts_content (already rendered text)",
+      "messages": [
+        { "user_type": 1, "role": "user", "create_time": 1787200000, "tts_content": "用一句话解释量子纠缠" },
+        { "user_type": 2, "role": "assistant", "create_time": 1787200060, "content": "{\"text\":\"...\"}" }
+      ]
+    },
+    {
+      "id": "conv-multimodal",
+      "description": "content is an object with a .text field (not a JSON string)",
+      "messages": [
+        { "user_type": 1, "role": "user", "create_time": 1787300000, "content": { "text": "这张图里有什么？", "image_url": "https://x/y.png" } },
+        { "user_type": 2, "role": "assistant", "create_time": 1787300060, "content": "{\"text\":\"图里是一只猫\"}" }
+      ]
+    },
+    {
+      "id": "conv-only-assistant",
+      "description": "No user message at all; title falls back to first available text",
+      "messages": [
+        { "user_type": 2, "role": "assistant", "create_time": 1787400000, "content": "{\"text\":\"系统欢迎语\"}" }
+      ]
+    }
+  ]
+}

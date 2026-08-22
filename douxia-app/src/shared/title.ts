@@ -18,6 +18,17 @@
 export function normalizeConversationTitle(title: string): string {
   const s = (title ?? '').trim()
   if (!s) return s
+  // A conversation whose title is a raw JSON/config blob is not a usable title.
+  // This covers both a bare `{...}`/`[...]` and a pasted config that arrived
+  // quoted/truncated (e.g. `" { "hooks": ... }`, which can happen when the
+  // first message is a JSON string and the title was truncated to 120 chars
+  // before normalization). Try to recover a human-readable label from common
+  // fields; otherwise fall back to the unnamed placeholder so we never store
+  // the raw blob.
+  if (s[0] === '{' || s[0] === '[' || isQuotedJsonBlob(s)) {
+    const recovered = recoverTitleFromJson(s)
+    return recovered ?? '未命名对话'
+  }
   const len = s.length
   for (let baseLen = 3; baseLen * 2 <= len; baseLen++) {
     if (len % baseLen !== 0) continue
@@ -38,4 +49,66 @@ export function normalizeConversationTitle(title: string): string {
     return base
   }
   return title
+}
+
+/** True when `s` is a JSON/config blob wrapped in a leading quote, e.g. `" { "hooks": ... }`. */
+function isQuotedJsonBlob(s: string): boolean {
+  if (s[0] !== '"') return false
+  const inner = s.slice(1).trimStart()
+  return inner[0] === '{' || inner[0] === '['
+}
+
+/**
+ * Best-effort extraction of a readable label from a JSON/config title blob.
+ * Handles bare objects/arrays, quoted JSON strings, nested JSON strings, and
+ * truncated blobs (via a naming-field regex). Returns null when nothing usable
+ * is found.
+ */
+function recoverTitleFromJson(s: string): string | null {
+  const candidates: string[] = [s]
+  const t = s.trim()
+  // A quoted blob `" {...} "` — the inner value may itself be a JSON string.
+  if (t.startsWith('"') && t.endsWith('"')) {
+    try {
+      const inner = JSON.parse(t)
+      if (typeof inner === 'string') candidates.push(inner)
+    } catch {
+      /* truncated quoted blob — fall through to regex recovery */
+    }
+  }
+  for (const src of candidates) {
+    let o: unknown
+    try {
+      o = JSON.parse(src)
+    } catch {
+      continue
+    }
+    if (typeof o === 'string') {
+      const it = o.trim()
+      if (it && (it[0] === '{' || it[0] === '[')) {
+        try {
+          o = JSON.parse(it)
+        } catch {
+          continue
+        }
+      } else {
+        continue
+      }
+    }
+    if (o && typeof o === 'object') {
+      const obj = o as Record<string, unknown>
+      // Only explicit naming fields are safe to use as a title. Walking arbitrary
+      // values would surface config internals (e.g. a command string) as the title.
+      for (const key of ['name', 'title', 'summary', 'topic', 'description']) {
+        const v = obj[key]
+        if (typeof v === 'string' && v.trim() && v.trim()[0] !== '{' && v.trim()[0] !== '[') {
+          return v.trim()
+        }
+      }
+    }
+  }
+  // Truncated blob (parse failed): rescue a naming field if present.
+  const m = s.match(/"name"\s*:\s*"([^"]+)"/) || s.match(/"title"\s*:\s*"([^"]+)"/)
+  if (m && m[1] && m[1][0] !== '{' && m[1][0] !== '[') return m[1]
+  return null
 }

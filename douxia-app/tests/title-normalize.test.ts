@@ -68,4 +68,36 @@ describe('normalizeConversationTitle', () => {
     expect(normalizeConversationTitle('')).toBe('')
     expect(normalizeConversationTitle('   ')).toBe('')
   })
+
+  it('sanitizes a JSON config blob title to the unnamed placeholder', () => {
+    // A conversation whose first message is a pasted config (e.g. a hooks
+    // config) has no usable title — never store the raw blob.
+    expect(normalizeConversationTitle('{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "JINJINXIA_URL=http://localhost:8480" } ] } ] } }')).toBe('未命名对话')
+    expect(normalizeConversationTitle('[{"type":"command","command":"echo hi"}]')).toBe('未命名对话')
+  })
+
+  it('recovers a readable label from a JSON title with a name field', () => {
+    expect(normalizeConversationTitle('{ "name": "My Custom Hook Config", "hooks": { "Stop": [] } }')).toBe('My Custom Hook Config')
+    expect(normalizeConversationTitle('{ "title": "TRAe hook setup", "raw": { "x": 1 } }')).toBe('TRAe hook setup')
+  })
+
+  it('falls back to unnamed when a JSON title has no naming field', () => {
+    // A config blob with only non-naming fields (e.g. a "note") must not expose
+    // internal strings as the title.
+    expect(normalizeConversationTitle('{ "a": 1, "note": "configure the agent", "b": 2 }')).toBe('未命名对话')
+  })
+
+  it('sanitizes a QUOTED JSON config blob (pasted config wrapped in quotes)', () => {
+    // A first message that is a JSON string like `" { "hooks": ... }"` becomes a
+    // quoted title; even truncated at 120 chars it must not be stored verbatim.
+    expect(normalizeConversationTitle('" { "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "JINJINXIA_URL=http://localhost:8480" } ] } ] } }')).toBe('未命名对话')
+  })
+
+  it('recovers a name field from a quoted JSON title', () => {
+    expect(normalizeConversationTitle('" { \\"name\\": \\"My Hook Config\\", \\"hooks\\": {} }"')).toBe('My Hook Config')
+  })
+
+  it('does not mistake a normally-quoted phrase for a JSON blob', () => {
+    expect(normalizeConversationTitle('"just a normal quoted title"')).toBe('"just a normal quoted title"')
+  })
 })

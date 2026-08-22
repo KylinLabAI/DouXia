@@ -1,9 +1,8 @@
 import * as L from "../shared/logger";
-import { normalizeConversationTitle } from "../shared/title";
+import { normalizeConversationTitle, extractTitleAndCreateTime } from "../shared/doubao-import";
 import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { logDir } from './paths'
 import * as os from 'os'
 import { createHash, randomUUID } from 'crypto'
 import { v4 as uuidv4 } from 'uuid'
@@ -1376,10 +1375,11 @@ export function registerIpcHandlers(): void {
   // works in a detached/hidden view.
   const DOUBAO_QUERY_STR =
     'version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version'
+  let _singleChainProbed = false
   async function fetchDoubaoFirstMessage(
     view: BrowserView,
     id: string
-  ): Promise<string> {
+  ): Promise<{ messages: any[]; info?: unknown }> {
     try {
       const r = await view.webContents.executeJavaScript(`
         (async () => {
@@ -1408,51 +1408,77 @@ export function registerIpcHandlers(): void {
               body: JSON.stringify(body)
             });
             var data = await resp.json();
-            var msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || [];
-            var fallback = '';
-            for (var i = 0; i < msgs.length; i++) {
-              var m = msgs[i];
-              // Clean title text: prefer tts_content (already rendered text); else
-              // the message "content" field is a JSON string like {"text":"..."} (or a
-              // search/multi_reference blob) — parse it and take ".text".
-              var text = '';
-              if (typeof m.tts_content === 'string' && m.tts_content.trim()) {
-                text = m.tts_content;
-              } else if (typeof m.content === 'string') {
-                var c = m.content.trim();
-                if (c.charAt(0) === '{') {
-                  try {
-                    var o = JSON.parse(c);
-                    if (o && typeof o.text === 'string') text = o.text;
-                    else if (o && Array.isArray(o.search_queries) && o.search_queries.length) text = o.search_queries.join(' ');
-                    else text = c;
-                  } catch (e) { text = c; }
-                } else {
-                  text = c;
-                }
-              } else if (m.content && typeof m.content.text === 'string') {
-                text = m.content.text;
-              } else if (typeof m.text === 'string') {
-                text = m.text;
-              }
-              // Collapse newlines/control chars and excess whitespace so the title
-              // is a single clean line (avoids "garbage" multi-line/markdown titles).
-              text = text.replace(/[\\r\\n\\t\\u0000-\\u001f]+/g, ' ').replace(/\\s{2,}/g, ' ').trim();
-              if (!text) continue;
-              // First USER message (user_type 1) is the conversation title in Doubao.
-              var isUser = m.user_type === 1 || m.role === 'user';
-              if (isUser) return text.slice(0, 120);
-              if (!fallback) fallback = text;
-            }
-            return fallback.slice(0, 120);
+            var _dl = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body) || {};
+            var _info = {
+              dlKeys: Object.keys(_dl),
+              convKeys: _dl.conversation ? Object.keys(_dl.conversation) : null,
+              title: _dl.title || _dl.name || null,
+              convTitle: (_dl.conversation && (_dl.conversation.title || _dl.conversation.name)) || null
+            };
+            var msgs = (_dl.messages) || [];
+            // Return raw messages; the main process extracts the title/start-time via
+            // the unit-tested extractTitleAndCreateTime() helper (src/shared/doubao-import.ts).
+            return JSON.stringify({ messages: msgs, info: _info });
+          } catch (e) {
+            return JSON.stringify({ title: '', created: '', info: null });
+          }
+        })()
+      `)
+      try {
+        const o = JSON.parse(r as unknown as string)
+        const info = o.info || null
+        if (info && !_singleChainProbed) {
+          _singleChainProbed = true
+          try {
+            writeFileSync(join(os.tmpdir(), `douxia-single_chain_probe-${Date.now()}.json`), JSON.stringify(info, null, 2))
+          } catch { /* ignore */ }
+        }
+        return { messages: o.messages || [], info }
+      } catch {
+        return { messages: [], info: null }
+      }
+      } catch {
+      return { messages: [], info: null }
+    }
+  }
+
+  /**
+   * Fetch Doubao's canonical conversation title via the `conversation/info` IM
+   * API (cmd 1110). This is the authoritative title Doubao itself stores — it is
+   * never a raw URL or a first-message blob, so it resolves the "title is a URL"
+   * issue for shared-link conversations (e.g. "知乎分享链接"). Runs in-page so it
+   * inherits the session; no navigation / DOM scraping required.
+   */
+  async function fetchDoubaoConversationInfo(view: BrowserView, id: string): Promise<string | null> {
+    try {
+      const info = await view.webContents.executeJavaScript(`
+        (async () => {
+          try {
+            var body = {
+              cmd: 1110,
+              uplink_body: { get_conv_info_uplink_body: { conversation_id: '${id}', ext: {}, bot_id: '', conversation_type: 3, option: { need_bot_info: true } } },
+              sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
+              channel: 2,
+              version: '1'
+            };
+            var resp = await fetch('/im/conversation/info?${DOUBAO_QUERY_STR}', {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json; encoding=utf-8', 'Agw-Js-Conv': 'str' },
+              body: JSON.stringify(body)
+            });
+            var text = await resp.text();
+            var data = JSON.parse(text);
+            var _info = (data.downlink_body && data.downlink_body.get_conv_info_downlink_body && data.downlink_body.get_conv_info_downlink_body.conversation_info) || null;
+            return (_info && _info.name) ? _info.name : '';
           } catch (e) {
             return '';
           }
         })()
       `)
-      return (r || '').toString().trim()
+      return (info && info.trim()) ? info.trim() : null
     } catch {
-      return ''
+      return null
     }
   }
 
@@ -1506,20 +1532,30 @@ export function registerIpcHandlers(): void {
                   return dl || null;
                 } catch (e) { return null; }
               }
-              function pushCell(conv) {
-                if (!conv || !conv.conversation_id) return 0;
-                var cid = String(conv.conversation_id);
-                if (!/^[0-9]+$/.test(cid)) return 0;
-                if (seenIds.has(cid)) return 0;
-                seenIds.add(cid);
-                allConvs.push({
-                  id: cid,
-                  title: conv.name || conv.summary || conv.chat_title || conv.conv_name || conv.title || '',
-                  _create: conv.create_time || conv.created_at || '',
-                  _update: conv.update_time || conv.updated_at || ''
-                });
-                return 1;
-              }
+                function pushCell(conv) {
+                  if (!conv || !conv.conversation_id) return 0;
+                  var cid = String(conv.conversation_id);
+                  if (!/^[0-9]+$/.test(cid)) return 0;
+                  if (seenIds.has(cid)) return 0;
+                  seenIds.add(cid);
+                  // The list API omits conversation-level timestamps, but each message
+                  // carries create_time. Use the newest message's time as the
+                  // conversation's last-activity time (messages are newest-first).
+                  var msgs = conv.messages || [];
+                  var maxCt = -1;
+                  for (var mi = 0; mi < msgs.length; mi++) {
+                    var t = msgs[mi] && msgs[mi].create_time != null ? Number(msgs[mi].create_time) : NaN;
+                    if (!isNaN(t) && t > maxCt) maxCt = t;
+                  }
+                  var lastTime = maxCt >= 0 ? String(maxCt) : '';
+                  allConvs.push({
+                    id: cid,
+                    title: conv.name || conv.summary || conv.chat_title || conv.conv_name || conv.title || '',
+                    _create: conv.create_time || conv.created_at || '',
+                    _update: lastTime || conv.update_time || conv.updated_at || ''
+                  });
+                  return 1;
+                }
 
               while (hasMore && pages < 50) {
                 var dl = await fetchPage(convVersion, direction);
@@ -1608,19 +1644,31 @@ export function registerIpcHandlers(): void {
       `)
       const raw = (result as any) || { list: [], debug: {} }
       const list = raw.list || []
-      // Diagnostics: always dump the real pagination shape so we can confirm the
-      // actual cursor/title field names when the imported count is wrong.
+      // Diagnostics: always dump the real pagination shape to the system temp
+      // folder so we can confirm the actual cursor/title field names offline
+      // (and replay it in unit tests) when the imported count is wrong.
       try {
-        const dir = logDir()
-        mkdirSync(dir, { recursive: true })
-        writeFileSync(join(dir, 'recent_conv_debug.json'), JSON.stringify(raw.debug, null, 2))
+        raw.debug.resolvedSample = list.slice(0, 30).map((c: any) => ({
+          id: c.id,
+          title: c.title,
+          created_at: fmt(c._create) || '',
+          updated_at: fmt(c._update) || ''
+        }))
+        const dumpPath = join(os.tmpdir(), `douxia-recent_conv-${Date.now()}.json`)
+        writeFileSync(dumpPath, JSON.stringify(raw.debug, null, 2))
+        L.trace("ipc", `[import] dumped recent_conv diagnostics -> ${dumpPath}`)
       } catch { /* ignore */ }
-      // Resolve titles for conversations the list API left unnamed: fetch the
-      // first user message (Doubao displays that as the title in the UI).
+      // Resolve titles + create time for conversations the list API left unnamed:
+      // fetch the first (oldest) user message — Doubao displays that as the title
+      // in the UI, and its create_time is the conversation's start time.
       for (const c of list) {
-        if (!c.title) {
+        const apiTitle = await fetchDoubaoConversationInfo(view, c.id)
+        if (apiTitle) c.title = apiTitle
+        if (!c.title || !c._create) {
           const fm = await fetchDoubaoFirstMessage(view, c.id)
-          if (fm) c.title = fm
+          const extracted = extractTitleAndCreateTime(fm.messages || [])
+          if (!c.title && extracted.title) c.title = extracted.title
+          if (extracted.created) c._create = extracted.created
         }
       }
       return list.map((c: any) => ({
@@ -1643,6 +1691,8 @@ export function registerIpcHandlers(): void {
     if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
 
     try {
+      const _vis = mainWindow ? (() => { try { return (mainWindow as any).getBrowserViews().includes(doubaoView as any) } catch { return 'n/a' } })() : 'n/a'
+      L.clog("ipc", `[import][checkpoint] start: mode=${importMode} viewVisible=${_vis}`)
       // Disable auto-capture during import to prevent title overwrites
       doubaoView.webContents.send('capture:set-auto', false)
 
@@ -1654,13 +1704,11 @@ export function registerIpcHandlers(): void {
       }
 
       // ═══ No popup window ═══
-      // The doubao view stays detached (not painted) during import. Virtual-scroll
-      // lazy-loading is driven by synthetic WheelEvents / scrollTop mutation inside
-      // the in-page scrape script (see collectAndScrollScript), which run regardless
-      // of paint — the same mechanism the vendor-agnostic importer uses while
-      // detached. We only disable background throttling so the renderer keeps
-      // executing JS. Progress is surfaced through the main window's Vue progress
-      // bar (capture:import-progress), so no occluding child window is needed.
+      // The doubao view is shown only during the DOM-scrape phase (see below) so
+      // Doubao's virtualized sidebar actually paints and lazy-loads all items; it
+      // is hidden again afterward. No separate occluding child window is used.
+      // Progress is surfaced through the main window's Vue progress bar
+      // (capture:import-progress).
       doubaoView.webContents.setBackgroundThrottling(false)
       // Give the view real dimensions so the page lays out its sidebar scroll
       // container (the scrape script needs clientHeight > 100 to detect it). When
@@ -1675,20 +1723,40 @@ export function registerIpcHandlers(): void {
       // session and needs no visible rendering, so it returns the FULL list with
       // no popup. Mirrors tests/import-pagination.spec.ts. The DOM sidebar scrape
       // below still runs as a secondary source / fallback (merged, deduped by id).
-      L.clog("ipc", '[import] Enumerating conversations via recent_conv API...')
+      L.debug("ipc", '[import] Enumerating conversations via recent_conv API...')
       const apiConversations: { id: string; title: string; created_at?: string; updated_at?: string }[] =
         await fetchDoubaoConversationList(doubaoView)
-      L.clog("ipc", `[import] recent_conv API returned ${apiConversations.length} conversations`)
+      L.debug("ipc", `[import] recent_conv API returned ${apiConversations.length} conversations`)
+      L.clog("ipc", `[import][checkpoint] api-list: count=${apiConversations.length} withUpdatedAt=${apiConversations.filter((c) => c.updated_at).length} withTitle=${apiConversations.filter((c) => c.title).length}`)
+
+      // Show the view during DOM scraping so Doubao's virtualized sidebar actually
+      // paints and lazy-loads all items on scroll. A detached/hidden view only
+      // renders the initial ~21 items, which is why only those got their real
+      // (fiber) titles — the rest fell back to first-message text.
+      // Show the view (add to main window) during DOM scraping so Doubao's
+      // virtualized sidebar paints and lazy-loads all items. BrowserView has no
+      // isVisible/show/hide; visibility is managed via add/removeBrowserView.
+      const mainWin = (global as any).__mainWindow as BrowserWindow | null
+      let _wasAdded = false
+      try { _wasAdded = !!mainWin && mainWin.getBrowserViews().includes(doubaoView as any) } catch { _wasAdded = false }
+      if (mainWin) {
+        const [sw, sh] = mainWin.getContentSize()
+        const sidebarWidth = 180
+        doubaoView.setBounds({ x: sidebarWidth, y: 48, width: sw - sidebarWidth, height: sh - 48 })
+        mainWin.addBrowserView(doubaoView)
+        mainWin.setTopBrowserView(doubaoView)
+      }
+      L.clog("ipc", `[import][checkpoint] view-shown: wasAdded=${_wasAdded}`)
 
       // ═══ PHASE 2: DOM scraping with SCROLL ACCUMULATION ═══
       // Doubao uses virtual scrolling — only ~20 items visible at a time.
       // We scroll the sidebar incrementally and accumulate all discovered IDs.
       // Uses WheelEvent (required for doubao virtual scroll to trigger lazy loading).
-      L.clog("ipc", '[import] Phase 2: DOM scraping with wheel-event scroll accumulation...')
+      L.debug("ipc", '[import] Phase 2: DOM scraping with wheel-event scroll accumulation...')
 
       // Pre-fetch local timestamps for early termination during scroll (full mode only)
       const localTimestamps = getLocalTimestampMap()
-      L.clog("ipc", `[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
+      L.debug("ipc", `[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
 
       // Initialize accumulation store on the page
       await doubaoView.webContents.executeJavaScript(`window.__douxia_collected = {};`)
@@ -1702,12 +1770,13 @@ export function registerIpcHandlers(): void {
             while (p && p !== document.body) {
               var style = window.getComputedStyle(p);
               var oy = style.overflowY;
-              if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
-                  p.clientHeight > 100) {
+              var sh = p.scrollHeight, ch = p.clientHeight;
+              var isScroller = sh > ch + 10 || oy === 'auto' || oy === 'scroll' || oy === 'overlay';
+              if (isScroller && ch > 50) {
                 var chatLinks = p.querySelectorAll('a[href*="/chat/"]');
                 if (chatLinks.length >= 2) {
                   p.setAttribute('data-douxia-sidebar', 'true');
-                  return { found: true, strategy: 'parent-walk', scrollHeight: p.scrollHeight, clientHeight: p.clientHeight, chatLinks: chatLinks.length, overflowY: oy, tag: p.tagName, className: (p.className || '').substring(0, 80) };
+                  return { found: true, strategy: 'parent-walk', scrollHeight: sh, clientHeight: ch, chatLinks: chatLinks.length, overflowY: oy, tag: p.tagName, className: (p.className || '').substring(0, 80) };
                 }
               }
               p = p.parentElement;
@@ -1718,15 +1787,16 @@ export function registerIpcHandlers(): void {
             var rect = el.getBoundingClientRect();
             var style = window.getComputedStyle(el);
             var oy = style.overflowY;
+            var sh = el.scrollHeight, ch = el.clientHeight;
             if (
               rect.left < 400 && rect.width > 50 && rect.width < 600 &&
               rect.height > 100 &&
-              (oy === 'auto' || oy === 'scroll' || oy === 'overlay' || oy === 'hidden')
+              (sh > ch + 10 || oy === 'auto' || oy === 'scroll' || oy === 'overlay' || oy === 'hidden')
             ) {
               var chatLinks = el.querySelectorAll('a[href*="/chat/"]');
               if (chatLinks.length >= 2) {
                 el.setAttribute('data-douxia-sidebar', 'true');
-                return { found: true, strategy: 'brute-force', scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, chatLinks: chatLinks.length };
+                return { found: true, strategy: 'brute-force', scrollHeight: sh, clientHeight: ch, chatLinks: chatLinks.length };
               }
             }
           }
@@ -1933,23 +2003,23 @@ export function registerIpcHandlers(): void {
               await new Promise((r) => setTimeout(r, 1000))
               totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
               if (totalCollected > countBefore) {
-                L.clog("ipc", `[import] Expand attempt ${expandAttempts}: found ${totalCollected - countBefore} new items (total: ${totalCollected})`)
+                L.debug("ipc", `[import] Expand attempt ${expandAttempts}: found ${totalCollected - countBefore} new items (total: ${totalCollected})`)
                 previousCount = totalCollected
                 noChangeRounds = 0
                 continue
               } else {
-                L.clog("ipc", `[import] Expand attempt ${expandAttempts}: no new items`)
+                L.debug("ipc", `[import] Expand attempt ${expandAttempts}: no new items`)
               }
             }
 
             if (noChangeRounds >= (titlesOnly || messagesOnly ? 12 : 8)) {
-              L.clog("ipc", `[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
+              L.debug("ipc", `[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
               break
             }
           } else {
             noChangeRounds = 0
             if (attempt % 10 === 0) {
-              L.clog("ipc", `[import] Scroll #${attempt}: ${totalCollected} items (+${totalCollected - previousCount})`)
+              L.debug("ipc", `[import] Scroll #${attempt}: ${totalCollected} items (+${totalCollected - previousCount})`)
             }
             previousCount = totalCollected
 
@@ -2102,7 +2172,7 @@ export function registerIpcHandlers(): void {
             const ts = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
             // DEBUG: log when fiber overrides API timestamp
             if (entry.updated_at && entry.updated_at !== ts) {
-              L.clog("ipc", `[import] MERGE: "${entry.title}" API_ts=${entry.updated_at} FIBER_ts=${ts} (FIBER OVERRIDES)`)
+              L.debug("ipc", `[import] MERGE: "${entry.title}" API_ts=${entry.updated_at} FIBER_ts=${ts} (FIBER OVERRIDES)`)
             }
             entry.updated_at = ts
             if (!entry.created_at) entry.created_at = ts
@@ -2116,8 +2186,33 @@ export function registerIpcHandlers(): void {
       // conversation name N times in their textContent ("NameNameName"),
       // which would otherwise be stored verbatim as a corrupted title.
       for (const si of sidebarItems) {
-        if (si.title) si.title = normalizeConversationTitle(si.title)
+        si.title = normalizeConversationTitle(si.title || '') || '未命名对话'
       }
+
+      // CHECKPOINT: title + timestamp coverage after merging API / DOM / Fiber.
+      // `fiberRealTitles` is the decisive metric for the "wrong title" issue:
+      // it counts conversations whose REAL title (from the sidebar DOM fiber)
+      // we actually captured. With the view shown during scrape this should
+      // approach the full merged count; if it stays near ~21 the sidebar still
+      // isn't rendering all items. `withUpdatedAt` confirms the time fix.
+      const _withTitle = sidebarItems.filter((s) => s.title).length
+      const _withUpdated = sidebarItems.filter((s) => s.updated_at).length
+      const _fiberReal = fiberData.filter((f) => f.name).length
+      L.clog("ipc", `[import][checkpoint] after-merge: merged=${sidebarItems.length} withTitle=${_withTitle} withUpdatedAt=${_withUpdated} fiberRealTitles=${_fiberReal} domTitled=${domItems.filter((d) => d.title).length}`)
+
+      // Comprehensive offline-analysis dump: full merged list + raw DOM/fiber so
+      // the import can be replayed/verified in unit tests without re-importing.
+      try {
+        const mergedDump = join(os.tmpdir(), `douxia-import-merged-${Date.now()}.json`)
+        writeFileSync(mergedDump, JSON.stringify({
+          capturedAt: new Date().toISOString(),
+          sidebarItems: sidebarItems.map((s: any) => ({ id: s.id, title: s.title, updated_at: s.updated_at, created_at: s.created_at })),
+          domItems: domItems.map((d: any) => ({ id: d.id, title: d.title })),
+          fiberCount: fiberData.length,
+          apiCount: apiConversations.length
+        }, null, 2))
+        L.trace("ipc", `[import] dumped merged import state -> ${mergedDump}`)
+      } catch { /* ignore */ }
 
       if (sidebarItems.length === 0) {
         return fail('NO_CONVERSATIONS', '\u672a\u5728\u4fa7\u8fb9\u680f\u4e2d\u53d1\u73b0\u5bf9\u8bdd\u3002\u8bf7\u786e\u4fdd\u5df2\u767b\u5f55\u8c46\u5305\u5e76\u6253\u5f00\u804a\u5929\u9875\u9762\u3002')
@@ -2128,6 +2223,11 @@ export function registerIpcHandlers(): void {
       // No sort needed — the merge Map preserves insertion order from API.
 
       L.clog("ipc", `[import] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
+
+      // Restore the view's prior visibility — the scrape needed it painted.
+      if (!_wasAdded && mainWin) {
+        try { mainWin.removeBrowserView(doubaoView) } catch { /* ignore */ }
+      }
 
       const imported: string[] = []
       const skipped: string[] = []
@@ -2173,6 +2273,7 @@ export function registerIpcHandlers(): void {
       }
 
       // Step 2: For each conversation, check if unchanged, then navigate and scrape
+      L.clog("ipc", `[import][checkpoint] writes: total=${sidebarItems.length} starting DB write`)
       for (let i = 0; i < sidebarItems.length; i++) {
         const item = sidebarItems[i]
         try {
@@ -2538,6 +2639,7 @@ export function registerIpcHandlers(): void {
         }
       }
 
+      L.clog("ipc", `[import][checkpoint] done: total=${sidebarItems.length} imported=${imported.length} skipped=${skipped.length} errors=${errors.length}`)
       return ok({
         total: sidebarItems.length,
         imported: imported.length,

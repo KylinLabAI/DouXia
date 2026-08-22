@@ -14,7 +14,7 @@
 
 const { spawnSync } = require('node:child_process')
 
-const MATCH = /douxia-app.*electron|electron-vite/i
+const MATCH = /douxia-app.*(electron|electron-vite)/i
 
 function run(cmd, args) {
   return spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true })
@@ -30,10 +30,10 @@ function findPids() {
           [
             '-NoProfile',
             '-Command',
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'douxia-app.*electron|electron-vite' } | Select-Object -ExpandProperty ProcessId"
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'douxia-app.*(electron|electron-vite)' } | Select-Object -ExpandProperty ProcessId"
           ]
         ).stdout
-      : run('pgrep', ['-f', 'douxia-app.*electron|electron-vite']).stdout
+      : run('pgrep', ['-f', 'douxia-app.*(electron|electron-vite)']).stdout
   return out
     .split(/\s+/)
     .map((s) => s.trim())
