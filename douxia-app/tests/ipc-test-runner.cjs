@@ -126,6 +126,12 @@ app.on('ready', async () => {
     assertEqual(saved.deepseek.apiKey, 'sk-d-1', 'apiKey preserved')
   })
 
+  await test('settings:test-ai with a non-existent deepseek key FAILS (per-provider isolation)', async () => {
+    const r = await invokeHandler('settings:test-ai', 'deepseek', 'sk-this-is-fake-not-real-key', '')
+    assertEqual(r.success, true, 'handler returns ok')
+    assertEqual(r.data.success, false, 'fake key must report connection failure')
+  })
+
   // --- Vendor handlers ---
   console.log('\n--- vendor handlers ---')
 
