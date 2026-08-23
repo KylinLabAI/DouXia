@@ -13,30 +13,32 @@ interface ProviderConfig {
   apiFormat: 'openai' | 'anthropic'
 }
 
+// Default models are the latest intended per-provider models. They are fully
+// user-overridable per provider via 设置 → AI 引擎配置 → 模型.
 const PROVIDER_CONFIGS: Record<AiProvider, ProviderConfig> = {
   doubao: {
     defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    defaultModel: 'doubao-seed-1.6-250615',
+    defaultModel: 'doubao-seed-2.1-pro',
     apiFormat: 'openai'
   },
   qwen: {
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen-max',
+    defaultModel: 'qwen3.7-max',
     apiFormat: 'openai'
   },
   deepseek: {
     defaultBaseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
+    defaultModel: 'deepseek-v4-pro',
     apiFormat: 'openai'
   },
   openai: {
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
+    defaultModel: 'gpt-5.5',
     apiFormat: 'openai'
   },
   anthropic: {
     defaultBaseUrl: 'https://api.anthropic.com',
-    defaultModel: 'claude-3-5-sonnet-latest',
+    defaultModel: 'claude-fable-5',
     apiFormat: 'anthropic'
   }
 }
@@ -49,12 +51,12 @@ export function getProviderDefaultModel(provider: AiProvider): string {
   return PROVIDER_CONFIGS[provider]?.defaultModel ?? ''
 }
 
-export function getAiCredentialsMap(): Record<string, { apiKey?: string; baseUrl?: string }> {
+export function getAiCredentialsMap(): Record<string, { apiKey?: string; baseUrl?: string; model?: string }> {
   try {
     const raw = getSetting('ai_credentials')
     if (!raw) return {}
     const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, { apiKey?: string; baseUrl?: string }>) : {}
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, { apiKey?: string; baseUrl?: string; model?: string }>) : {}
   } catch {
     return {}
   }
@@ -68,7 +70,8 @@ export function getProviderConfig(): { provider: AiProvider; apiKey: string; bas
   const apiKey = cred.apiKey || ''
   const storedBaseUrl = cred.baseUrl || ''
   const baseUrl = storedBaseUrl || pConfig.defaultBaseUrl
-  const model = pConfig.defaultModel
+  // User-overridden model wins; otherwise the provider default.
+  const model = cred.model || pConfig.defaultModel
   const apiFormat = pConfig.apiFormat
 
   return { provider, apiKey, baseUrl, model, apiFormat }
@@ -215,12 +218,15 @@ export async function extractKnowledge(
 export async function testConnection(
   provider: AiProvider,
   apiKey: string,
-  baseUrl?: string
+  baseUrl?: string,
+  model?: string
 ): Promise<{ success: boolean; message: string }> {
   const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
   const saved = getAiCredentialsMap()[provider] || {}
   const resolvedBaseUrl = baseUrl && baseUrl.trim() !== '' ? baseUrl : (saved.baseUrl || pConfig.defaultBaseUrl)
-  const model = pConfig.defaultModel
+  // Explicitly passed model (from the settings field) wins, then the stored
+  // per-provider override, then the provider default.
+  const resolvedModel = (model && model.trim() !== '') ? model.trim() : (saved.model || pConfig.defaultModel)
   // When the renderer passes no key (e.g. the field is empty), fall back to the
   // stored per-provider key so "Test Connection" works without the user re-typing it.
   const key = apiKey && apiKey.trim() !== '' ? apiKey : (saved.apiKey || '')
@@ -240,7 +246,7 @@ export async function testConnection(
           'anthropic-version': '2023-06-01'
         },
         body: JSON.stringify({
-          model,
+          model: resolvedModel,
           max_tokens: 5,
           messages: [{ role: 'user', content: 'Hi' }]
         })
@@ -262,7 +268,7 @@ export async function testConnection(
         Authorization: `Bearer ${key}`
       },
       body: JSON.stringify({
-        model,
+        model: resolvedModel,
         messages: [{ role: 'user', content: 'Hi' }],
         max_tokens: 5
       })

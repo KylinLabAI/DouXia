@@ -3945,9 +3945,9 @@ export function registerIpcHandlers(): void {
     return ok(getSecretStorageHealth())
   })
 
-  ipcMain.handle('settings:test-ai', async (_e, provider: string, apiKey: string, baseUrl: string) => {
+  ipcMain.handle('settings:test-ai', async (_e, provider: string, apiKey: string, baseUrl: string, model?: string) => {
     try {
-      const result = await testConnection(provider as any, apiKey, baseUrl)
+      const result = await testConnection(provider as any, apiKey, baseUrl, model)
       return ok(result)
     } catch (err: any) {
       return fail('AI_ERROR', err.message)
@@ -3964,19 +3964,34 @@ export function registerIpcHandlers(): void {
     return ok(result)
   })
 
+  // Build a non-secret preview of an API key: show the first 2 and last 2 chars,
+  // mask everything in between (e.g. "gh*******************9x"). Reveals only a tiny
+  // fraction of the key so the user can recognise which key is configured.
+  function maskApiKeyPreview(key: string): string {
+    if (!key) return ''
+    const n = key.length
+    if (n <= 2) return key
+    if (n <= 4) return key[0] + '*'.repeat(n - 2) + key[n - 1]
+    return key.slice(0, 2) + '*'.repeat(n - 4) + key.slice(-2)
+  }
+
   // Per-provider AI credential status — returns whether each provider has a stored
-  // key (never the key itself) and the base URL to show in the field (non-secret:
-  // the stored value if the user overrode it, otherwise the provider default so the
-  // field can always display the default and let the user rewrite it).
+  // key (never the key itself), a masked preview of it, the base URL, and the model
+  // to show in the fields (non-secret: the stored override if the user set one,
+  // otherwise the provider default, so the fields always display the effective
+  // value and can be rewritten).
   ipcMain.handle('settings:get-ai-status', async () => {
     try {
       const map = getAiCredentialsMap()
       const providers: AiProvider[] = ['doubao', 'qwen', 'deepseek', 'openai', 'anthropic']
-      const status: Record<string, { configured: boolean; baseUrl: string }> = {}
+      const status: Record<string, { configured: boolean; baseUrl: string; model: string; maskedKey: string }> = {}
       for (const p of providers) {
+        const storedKey = (map[p] && map[p].apiKey) || ''
         status[p] = {
-          configured: !!(map[p] && map[p].apiKey),
-          baseUrl: (map[p] && map[p].baseUrl) || getProviderDefaultBaseUrl(p)
+          configured: !!storedKey,
+          baseUrl: (map[p] && map[p].baseUrl) || getProviderDefaultBaseUrl(p),
+          model: (map[p] && map[p].model) || getProviderDefaultModel(p),
+          maskedKey: maskApiKeyPreview(storedKey)
         }
       }
       return ok(status)
@@ -3985,14 +4000,24 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  // Merge a single provider's credentials into the stored map (only updates the
-  // fields that are passed non-empty; empty values preserve what is already stored).
-  ipcMain.handle('settings:set-ai-credential', async (_e, provider: string, apiKey: string, baseUrl: string) => {
+  // Merge a single provider's credentials into the stored map.
+  // apiKey:
+  //   null  → keep the existing stored key (the masked field was untouched)
+  //   ''    → clear the stored key (user emptied the field)
+  //   other → set the stored key to this value
+  // baseUrl: empty values preserve what is already stored (so an untouched Base
+  //   URL doesn't clobber the saved value).
+  // model: empty means "use the provider default" — so clearing the field reverts
+  //   to the default model rather than keeping a stale custom one.
+  ipcMain.handle('settings:set-ai-credential', async (_e, provider: string, apiKey: string | null, baseUrl: string, model?: string) => {
     try {
       const map = getAiCredentialsMap()
-      const cur = map[provider] || { apiKey: '', baseUrl: '' }
-      if (apiKey && apiKey.trim() !== '') cur.apiKey = apiKey.trim()
+      const cur = map[provider] || { apiKey: '', baseUrl: '', model: '' }
+      if (apiKey !== null && apiKey !== undefined) {
+        cur.apiKey = apiKey
+      }
       if (baseUrl && baseUrl.trim() !== '') cur.baseUrl = baseUrl.trim()
+      cur.model = (model && model.trim() !== '') ? model.trim() : ''
       map[provider] = cur
       setSetting('ai_credentials', JSON.stringify(map))
       return ok(null)

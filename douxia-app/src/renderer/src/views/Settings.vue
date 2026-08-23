@@ -35,11 +35,16 @@
             style="max-width: 400px"
           />
         </el-form-item>
+        <el-form-item :label="$t('settings.model')">
+          <el-input
+            v-model="settingsStore.activeModel"
+            :placeholder="modelPlaceholder"
+            style="max-width: 400px"
+          />
+        </el-form-item>
         <el-form-item :label="$t('settings.apiKey')">
           <el-input
             v-model="settingsStore.activeApiKey"
-            type="password"
-            show-password
             :placeholder="$t('settings.apiKeyPlaceholder')"
             style="max-width: 400px"
           />
@@ -228,6 +233,13 @@ const providerOptions = computed(() => [
   { value: 'openai', label: t('settings.openai') },
   { value: 'anthropic', label: t('settings.anthropic') }
 ])
+
+// Placeholder for the Model field: show the provider's default model so the user
+// knows what they get when they leave it blank (the field is user-overridable).
+const modelPlaceholder = computed(() => {
+  const d = settingsStore.providerDefaults[settingsStore.aiProvider]
+  return d ? `默认: ${d.defaultModel}（可自定义）` : '默认模型（可自定义）'
+})
 
 function onProviderChange(provider: string) {
   // Switch the active provider; the store resets the editable field to reflect
