@@ -437,6 +437,31 @@ export function getLocalTitleMap(): Map<string, string> {
 }
 
 /**
+ * Get the content of the newest stored message for a conversation (highest seq_order).
+ * Used by the re-import skip-check to detect changes via content comparison for
+ * conversations whose stored max_msg_index is unavailable (legacy imports created
+ * before that column existed, where it defaults to 0 and would otherwise always
+ * look "changed" and force a full re-scrape).
+ */
+export function getNewestMessageContent(conversationId: string): string | null {
+  try {
+    const row = db().prepare('SELECT content FROM messages WHERE conversation_id = ? ORDER BY seq_order DESC LIMIT 1').get(conversationId) as { content: string } | undefined
+    return row ? row.content : null
+  } catch { return null }
+}
+
+/**
+ * Update the stored maximum message index for a conversation. Used to self-heal
+ * max_msg_index for legacy imports during a re-import so the fast index-based
+ * skip-check works on subsequent re-imports without re-scraping.
+ */
+export function updateMaxMsgIndex(conversationId: string, maxIdx: number): void {
+  try {
+    db().prepare('UPDATE conversations SET max_msg_index = ? WHERE id = ?').run(maxIdx, conversationId)
+  } catch { /* ignore */ }
+}
+
+/**
  * Get a map of vendor_id → updated_at for a specific vendor (used for import early-termination).
  * Only includes fully imported conversations (import_stage = 'full'), not title-only ones.
  */
