@@ -2,6 +2,15 @@
   <div class="settings-page">
     <h3>{{ $t('settings.title') }}</h3>
 
+    <el-alert
+      v-if="secretWarning"
+      :title="secretWarning"
+      type="error"
+      show-icon
+      :closable="false"
+      class="settings-section"
+    />
+
     <el-card shadow="never" class="settings-section">
       <template #header>{{ $t('settings.aiEngine') }}</template>
       <el-form label-width="120px" :model="settingsStore">
@@ -192,6 +201,27 @@ const logLevels = [
   { value: 'ERROR', label: 'ERROR' }
 ]
 
+// Secret-storage health (encryption-at-rest status). Surfaced so a plaintext
+// fallback (or unrecoverable key) is never silent. (Security guideline.)
+const secretHealth = ref<{ encryptionActive: boolean; decryptFailed: boolean } | null>(null)
+
+const secretWarning = computed(() => {
+  const h = secretHealth.value
+  if (!h) return null
+  if (h.decryptFailed) {
+    return '安全警告：已保存的密钥当前无法解密（系统钥匙串缺失或已变更），请重新在「AI 引擎」中填写密钥。'
+  }
+  if (!h.encryptionActive) {
+    return '安全警告：密钥未加密存储（明文）。请在系统中启用钥匙串（macOS 钥匙串 / Windows 凭据管理器 / Linux libsecret）以保护您的 API 密钥。'
+  }
+  return null
+})
+
+async function loadSecretHealth() {
+  const result = await window.api.settings.secretHealth()
+  if (result.success) secretHealth.value = result.data
+}
+
 const providerOptions = computed(() => [
   { value: 'doubao', label: t('settings.doubao') },
   { value: 'qwen', label: t('settings.qwen') },
@@ -375,8 +405,8 @@ async function changeLogLevel(level: string) {
   ElMessage.success(t('settings.logLevelSaved'))
 }
 
-onMounted(() => {
-  settingsStore.loadSettings()
+onMounted(async () => {
+  await settingsStore.loadSettings()
   loadDbStats()
   loadDbPath()
   loadVendors()
@@ -384,8 +414,10 @@ onMounted(() => {
   loadExportDir()
   loadProviderDefaults()
   loadLogLevel()
-})
-</script>
+  // Run after loadSettings() so getAll()/decryptSecret has populated
+  // getSecretStorageStatus().decryptFailed before we read the health signal.
+  await loadSecretHealth()
+})</script>
 
 <style scoped>
 .settings-page {

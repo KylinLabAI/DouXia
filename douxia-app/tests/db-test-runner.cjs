@@ -35,6 +35,7 @@ app.on('ready', async () => {
     getSetting,
     setSetting,
     getAllSettings,
+    getSettingMasked,
     getDb,
     getSecretStorageHealth,
     getDbStats
@@ -473,6 +474,18 @@ app.on('ready', async () => {
     if (all.ai_api_key === 'sk-secret-ABCD1234') throw new Error('secret leaked in getAllSettings')
     if (!all.ai_api_key.startsWith('****')) throw new Error('secret not masked')
     assertEqual(all.ai_api_key, '****1234', 'masked secret')
+  })
+
+  test('getSettingMasked masks secrets but returns non-secrets plainly', () => {
+    setSetting('ai_api_key', 'sk-secret-ABCD1234')
+    setSetting('log_level', 'debug')
+    // Secret keys must never be returned in plaintext to the caller (renderer).
+    if (getSettingMasked('ai_api_key') === 'sk-secret-ABCD1234') throw new Error('secret leaked via getSettingMasked')
+    assertEqual(getSettingMasked('ai_api_key'), '****1234', 'masked secret')
+    // Non-secret keys are returned as-is.
+    assertEqual(getSettingMasked('log_level'), 'debug', 'non-secret plaintext')
+    // Unknown key returns null.
+    if (getSettingMasked('nonexistent_key_xyz') !== null) throw new Error('should be null')
   })
 
   test('non-secret settings remain plaintext', () => {
