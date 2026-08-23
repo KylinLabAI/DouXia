@@ -3926,14 +3926,21 @@ export function registerIpcHandlers(): void {
     return ok(result)
   })
 
-  // Per-provider AI credential status — returns only whether each provider has a
-  // stored key, never the key itself (the renderer must not hold plaintext secrets).
+  // Per-provider AI credential status — returns whether each provider has a stored
+  // key (never the key itself) and the base URL to show in the field (non-secret:
+  // the stored value if the user overrode it, otherwise the provider default so the
+  // field can always display the default and let the user rewrite it).
   ipcMain.handle('settings:get-ai-status', async () => {
     try {
       const map = getAiCredentialsMap()
       const providers: AiProvider[] = ['doubao', 'qwen', 'deepseek', 'openai', 'anthropic']
-      const status: Record<string, boolean> = {}
-      for (const p of providers) status[p] = !!(map[p] && map[p].apiKey)
+      const status: Record<string, { configured: boolean; baseUrl: string }> = {}
+      for (const p of providers) {
+        status[p] = {
+          configured: !!(map[p] && map[p].apiKey),
+          baseUrl: (map[p] && map[p].baseUrl) || getProviderDefaultBaseUrl(p)
+        }
+      }
       return ok(status)
     } catch (err: any) {
       return fail('DB_ERROR', err.message)

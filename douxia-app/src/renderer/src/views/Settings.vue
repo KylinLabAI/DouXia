@@ -28,22 +28,6 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="提供方配置状态">
-          <div class="provider-chips">
-            <span
-              v-for="p in providerOptions"
-              :key="p.value"
-              class="provider-chip"
-              :class="{ active: settingsStore.aiProvider === p.value }"
-              @click="onProviderChange(p.value)"
-            >
-              {{ p.label }}
-              <span class="chip-dot" :class="settingsStore.aiStatus[p.value] ? 'configured' : 'unset'">
-                {{ settingsStore.aiStatus[p.value] ? '已配置' : '未配置' }}
-              </span>
-            </span>
-          </div>
-        </el-form-item>
         <el-form-item :label="$t('settings.baseUrl')">
           <el-input
             v-model="settingsStore.activeBaseUrl"

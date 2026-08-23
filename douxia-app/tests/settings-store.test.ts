@@ -28,7 +28,13 @@ describe('settings store — per-provider AI credentials', () => {
     })
     settingsApi.getAiStatus.mockResolvedValue({
       success: true,
-      data: { deepseek: true, openai: false, doubao: false, qwen: false, anthropic: false },
+      data: {
+        deepseek: { configured: true, baseUrl: 'https://api.deepseek.com' },
+        openai: { configured: false, baseUrl: 'https://api.openai.com/v1' },
+        doubao: { configured: false, baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
+        qwen: { configured: false, baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+        anthropic: { configured: false, baseUrl: 'https://api.anthropic.com' },
+      },
     })
     settingsApi.set.mockResolvedValue({ success: true })
     settingsApi.setAiCredential.mockResolvedValue({ success: true })
@@ -37,7 +43,7 @@ describe('settings store — per-provider AI credentials', () => {
   it('shows a mask (not the real key) for a configured provider, empty for unconfigured', async () => {
     const store = useSettingsStore()
     await store.loadSettings()
-    expect(store.aiStatus.deepseek).toBe(true)
+    expect(store.aiStatus.deepseek.configured).toBe(true)
     expect(store.activeApiKey).toBe('********') // configured → mask
     store.setActiveProvider('openai')
     expect(store.activeApiKey).toBe('') // unconfigured → empty

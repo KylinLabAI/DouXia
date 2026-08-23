@@ -5,18 +5,19 @@ const MASK = '********' // sentinel shown in the API Key field when a provider i
 
 export const useSettingsStore = defineStore('settings', () => {
   const aiProvider = ref<string>('deepseek')
-  const aiStatus = ref<Record<string, boolean>>({}) // 各提供方是否已配置 key
+  const aiStatus = ref<Record<string, { configured: boolean; baseUrl: string }>>({}) // 各提供方是否已配置 key + 默认/已存 baseUrl
   const activeApiKey = ref<string>('') // 当前提供方 API Key（编辑字段，已配置显示掩码）
   const activeBaseUrl = ref<string>('') // 当前提供方 Base URL（留空表示沿用已存值/默认值）
   const autoCapture = ref<boolean>(false)
   const loading = ref(false)
 
-  // Reflect the active provider's configured state into the editable field:
-  // show a mask when configured, empty when not. The stored key is never held
-  // in the renderer, so we cannot show the real value (only the mask).
+  // Reflect the active provider's state into the editable fields: show the API Key
+  // field as a mask when configured (real key is never held in the renderer), and
+  // always show the base URL (stored override, else the provider default).
   function syncActiveField() {
-    activeApiKey.value = aiStatus.value[aiProvider.value] ? MASK : ''
-    activeBaseUrl.value = ''
+    const s = aiStatus.value[aiProvider.value]
+    activeApiKey.value = s && s.configured ? MASK : ''
+    activeBaseUrl.value = (s && s.baseUrl) || ''
   }
 
   async function loadSettings() {

@@ -224,6 +224,11 @@ export async function testConnection(
   // When the renderer passes no key (e.g. the field is empty), fall back to the
   // stored per-provider key so "Test Connection" works without the user re-typing it.
   const key = apiKey && apiKey.trim() !== '' ? apiKey : (saved.apiKey || '')
+  // Per-provider isolation: an unconfigured provider (no key here) must fail,
+  // never silently reuse another provider's credentials.
+  if (!key) {
+    return { success: false, message: '请先配置该提供方的 API Key' }
+  }
 
   try {
     if (pConfig.apiFormat === 'anthropic') {
