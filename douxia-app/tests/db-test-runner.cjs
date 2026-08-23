@@ -400,7 +400,7 @@ app.on('ready', async () => {
 
   test('lists cards with pagination', () => {
     for (let i = 0; i < 5; i++) {
-      createKnowledgeCard('Card ' + i, 'Content ' + i, [])
+      createKnowledgeCard('Card ' + i, 'Content ' + i, ['src-' + i])
     }
     const result = listKnowledgeCards({ page: 1, pageSize: 3 })
     assertEqual(result.items.length, 3, 'page size')

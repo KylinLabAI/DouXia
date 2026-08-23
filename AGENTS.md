@@ -127,7 +127,7 @@ Before making changes, review the relevant doc:
 
 ## Quality Bar
 
-- All tests pass: `npm run test`
+- All tests pass before committing — **never commit code that has failing test cases**. Run `npm run test:unit`, `npm run test:db`, and `npm run test:ipc`; all must be green before any commit.
 - TypeScript checks pass: `npm run typecheck`
 - No lint errors: `npm run lint`
 - E2E tests pass: `npm run test:e2e`

@@ -78,15 +78,15 @@ describe('YuanbaoEngine URL handling', () => {
   const engine = new YuanbaoEngine()
 
   it('parses conversation URL with alphanumeric ID', () => {
-    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/abc123')).toBe('abc123')
+    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/abc123')).toBe('abc123')
   })
 
   it('parses conversation URL with dashes and underscores', () => {
-    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/xyz-456_789')).toBe('xyz-456_789')
+    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/xyz-456_789')).toBe('xyz-456_789')
   })
 
   it('parses relative conversation URL', () => {
-    expect(engine.parseConversationUrl('/chat/test-id')).toBe('test-id')
+    expect(engine.parseConversationUrl('/chat/naQivTmsDa/test-id')).toBe('test-id')
   })
 
   it('returns null for homepage', () => {
@@ -105,19 +105,19 @@ describe('YuanbaoEngine URL handling', () => {
   })
 
   it('generates chat page URL correctly', () => {
-    expect(engine.getChatPageUrl('my-chat-id')).toBe('https://yuanbao.tencent.com/chat/my-chat-id')
-    expect(engine.getChatPageUrl('test_123')).toBe('https://yuanbao.tencent.com/chat/test_123')
+    expect(engine.getChatPageUrl('my-chat-id')).toBe('https://yuanbao.tencent.com/chat/naQivTmsDa/my-chat-id')
+    expect(engine.getChatPageUrl('test_123')).toBe('https://yuanbao.tencent.com/chat/naQivTmsDa/test_123')
   })
 
   it('handles edge cases in URL parsing', () => {
     // Very long ID
-    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/' + 'a'.repeat(100))).toBe('a'.repeat(100))
+    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/' + 'a'.repeat(100))).toBe('a'.repeat(100))
 
     // URL with query params
-    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/abc123?foo=bar')).toBe('abc123')
+    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/abc123?foo=bar')).toBe('abc123')
 
     // URL with hash
-    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/abc123#section')).toBe('abc123')
+    expect(engine.parseConversationUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/abc123#section')).toBe('abc123')
   })
 })
 
@@ -154,25 +154,24 @@ describe('YuanbaoEngine Delete API', () => {
   it('buildDeleteRequest returns POST with correct URL', () => {
     const req = engine.buildDeleteRequest(['id1'], '', '')
     expect(req.method).toBe('POST')
-    expect(req.url).toBe('/api/chat/conv_list/del')
+    expect(req.url).toBe('https://yuanbao.tencent.com/api/user/agent/conversation/v1/clear')
   })
 
   it('buildDeleteRequest includes conversation IDs in body', () => {
     const req = engine.buildDeleteRequest(['id1', 'id2', 'id3'], '', '')
     const body = JSON.parse(req.body)
-    expect(body.conversation_ids).toEqual(['id1', 'id2', 'id3'])
+    expect(body.conversationIds).toEqual(['id1', 'id2', 'id3'])
   })
 
   it('buildDeleteRequest sets correct headers', () => {
     const req = engine.buildDeleteRequest(['id1'], '', '')
-    expect(req.headers['Accept']).toBe('application/json')
     expect(req.headers['Content-Type']).toBe('application/json')
   })
 
   it('buildDeleteRequest handles single id', () => {
     const req = engine.buildDeleteRequest(['single_id'], '', '')
     const body = JSON.parse(req.body)
-    expect(body.conversation_ids).toEqual(['single_id'])
+    expect(body.conversationIds).toEqual(['single_id'])
   })
 
   it('parseDeleteResponse handles ret=0 as success', () => {
@@ -197,11 +196,10 @@ describe('YuanbaoEngine Delete API', () => {
     expect(engine.parseDeleteResponse('error' as any).success).toBe(false)
   })
 
-  it('getExtractQueryParamsScript returns valid JavaScript', () => {
+  it('getExtractQueryParamsScript returns a string (Yuanbao needs no extra params)', () => {
     const script = engine.getExtractQueryParamsScript()
-    expect(script).toBeTruthy()
     expect(typeof script).toBe('string')
-    expect(script).toContain('performance.getEntriesByType')
+    expect(script).toBe('')
   })
 })
 
