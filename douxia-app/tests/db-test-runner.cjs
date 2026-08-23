@@ -454,34 +454,35 @@ app.on('ready', async () => {
     if (cipher.includes('sk-secret-ABCD1234')) throw new Error('encryptSecret leaked plaintext')
   })
 
-  test('ai_api_key stored encrypted at rest (raw DB row), read back plaintext', () => {
-    const realKey = 'sk-secret-ABCD1234'
-    setSetting('ai_api_key', realKey)
+  test('ai_credentials stored encrypted at rest (raw DB row), read back plaintext', () => {
+    const realCreds = JSON.stringify({ deepseek: { apiKey: 'sk-secret-ABCD1234', baseUrl: '' } })
+    setSetting('ai_credentials', realCreds)
     // DIRECT raw-DB assertion: the on-disk row must be ciphertext, NOT plaintext.
-    const raw = getDb().prepare('SELECT value FROM settings WHERE key = ?').get('ai_api_key')
-    if (raw.value === realKey) throw new Error('ai_api_key stored in plaintext at rest!')
-    if (!raw.value.startsWith('enc::')) throw new Error('ai_api_key raw row is not enc:: ciphertext')
-    if (raw.value.includes(realKey)) throw new Error('ai_api_key plaintext leaked in raw row')
+    const raw = getDb().prepare('SELECT value FROM settings WHERE key = ?').get('ai_credentials')
+    if (raw.value === realCreds) throw new Error('ai_credentials stored in plaintext at rest!')
+    if (!raw.value.startsWith('enc::')) throw new Error('ai_credentials raw row is not enc:: ciphertext')
+    if (raw.value.includes('sk-secret-ABCD1234')) throw new Error('ai_credentials plaintext leaked in raw row')
     // getSetting returns the decrypted plaintext to callers.
-    assertEqual(getSetting('ai_api_key'), realKey, 'decrypted api key')
+    assertEqual(getSetting('ai_credentials'), realCreds, 'decrypted credentials')
     // getAllSettings masks secrets for the renderer (no plaintext there either).
-    if (JSON.stringify(getAllSettings()).includes(realKey)) throw new Error('secret leaked via getAllSettings')
+    if (JSON.stringify(getAllSettings()).includes('sk-secret-ABCD1234')) throw new Error('secret leaked via getAllSettings')
   })
 
   test('getAllSettings masks secret keys', () => {
-    setSetting('ai_api_key', 'sk-secret-ABCD1234')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-secret-ABCD1234' } }))
     const all = getAllSettings()
-    if (all.ai_api_key === 'sk-secret-ABCD1234') throw new Error('secret leaked in getAllSettings')
-    if (!all.ai_api_key.startsWith('****')) throw new Error('secret not masked')
-    assertEqual(all.ai_api_key, '****1234', 'masked secret')
+    if (all.ai_credentials === JSON.stringify({ deepseek: { apiKey: 'sk-secret-ABCD1234' } })) throw new Error('secret leaked in getAllSettings')
+    if (!all.ai_credentials.startsWith('****')) throw new Error('secret not masked')
+    if (all.ai_credentials.includes('sk-secret-ABCD1234')) throw new Error('secret leaked in masked value')
   })
 
   test('getSettingMasked masks secrets but returns non-secrets plainly', () => {
-    setSetting('ai_api_key', 'sk-secret-ABCD1234')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-secret-ABCD1234' } }))
     setSetting('log_level', 'debug')
     // Secret keys must never be returned in plaintext to the caller (renderer).
-    if (getSettingMasked('ai_api_key') === 'sk-secret-ABCD1234') throw new Error('secret leaked via getSettingMasked')
-    assertEqual(getSettingMasked('ai_api_key'), '****1234', 'masked secret')
+    if (getSettingMasked('ai_credentials') === JSON.stringify({ deepseek: { apiKey: 'sk-secret-ABCD1234' } })) throw new Error('secret leaked via getSettingMasked')
+    if (!getSettingMasked('ai_credentials').startsWith('****')) throw new Error('secret not masked')
+    if (getSettingMasked('ai_credentials').includes('sk-secret-ABCD1234')) throw new Error('secret leaked in masked value')
     // Non-secret keys are returned as-is.
     assertEqual(getSettingMasked('log_level'), 'debug', 'non-secret plaintext')
     // Unknown key returns null.

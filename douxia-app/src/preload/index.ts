@@ -89,6 +89,8 @@ contextBridge.exposeInMainWorld('api', {
     getAll: () => ipcRenderer.invoke('settings:get-all'),
     testAi: (provider: string, apiKey: string, baseUrl: string) => ipcRenderer.invoke('settings:test-ai', provider, apiKey, baseUrl),
     getProviderDefaults: () => ipcRenderer.invoke('settings:get-provider-defaults'),
+    getAiStatus: () => ipcRenderer.invoke('settings:get-ai-status'),
+    setAiCredential: (provider: string, apiKey: string, baseUrl: string) => ipcRenderer.invoke('settings:set-ai-credential', provider, apiKey, baseUrl),
     secretHealth: () => ipcRenderer.invoke('settings:secret-health')
   },
 
