@@ -57,6 +57,6 @@ export class YuanbaoEngine implements VendorEngine {
 
   getExtractQueryParamsScript(): string {
     // Yuanbao delete API doesn't require extra query params
-    return `''`
+    return ''
   }
 }
