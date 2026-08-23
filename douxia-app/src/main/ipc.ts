@@ -14,6 +14,7 @@ import {
   hasCorruptRoles,
   getLocalTimestampMap,
   getLocalTimestampMapByVendor,
+  getLocalTitleMap,
   searchConversations,
   batchUpdateStatus,
   purgeConversations,
@@ -1497,7 +1498,8 @@ export function registerIpcHandlers(): void {
   }
 
   async function fetchDoubaoConversationList(
-    view: BrowserView
+    view: BrowserView,
+    opts?: { localTitles?: Map<string, string> }
   ): Promise<{ id: string; title: string; created_at?: string; updated_at?: string }[]> {
     const fmt = (v: unknown): string => {
       const s = String(v || '').trim()
@@ -1677,8 +1679,18 @@ export function registerIpcHandlers(): void {
       // Resolve titles + create time for conversations the list API left unnamed:
       // fetch the first (oldest) user message — Doubao displays that as the title
       // in the UI, and its create_time is the conversation's start time.
+      // Skip the expensive in-page fetch for conversations already imported with a
+      // real title (re-import optimization): reuse the stored title. Their
+      // created_at is already carried by the list API, and the sidebar/fiber pass
+      // supplies updated_at, so nothing is lost. (#3 incremental re-import)
+      const localTitles = opts?.localTitles
       for (const c of list) {
         if (importCancelled) break
+        const knownTitle = localTitles?.get(c.id)
+        if (knownTitle) {
+          if (!c.title) c.title = knownTitle
+          continue
+        }
         const apiTitle = await fetchDoubaoConversationInfo(view, c.id)
         if (apiTitle) c.title = apiTitle
         if (!c.title || !c._create) {
@@ -1771,7 +1783,7 @@ export function registerIpcHandlers(): void {
       // below still runs as a secondary source / fallback (merged, deduped by id).
       L.debug("ipc", '[import] Enumerating conversations via recent_conv API...')
       const apiConversations: { id: string; title: string; created_at?: string; updated_at?: string }[] =
-        await fetchDoubaoConversationList(doubaoView)
+        await fetchDoubaoConversationList(doubaoView, { localTitles: getLocalTitleMap() })
       L.debug("ipc", `[import] recent_conv API returned ${apiConversations.length} conversations`)
       L.clog("ipc", `[import][checkpoint] api-list: count=${apiConversations.length} withUpdatedAt=${apiConversations.filter((c) => c.updated_at).length} withTitle=${apiConversations.filter((c) => c.title).length}`)
       if (importCancelled) {

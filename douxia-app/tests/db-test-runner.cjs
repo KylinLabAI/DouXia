@@ -38,7 +38,9 @@ app.on('ready', async () => {
     getSettingMasked,
     getDb,
     getSecretStorageHealth,
-    getDbStats
+    getDbStats,
+    upsertConversationMeta,
+    getLocalTitleMap
   } = require('../src/main/database')
 
   const { encryptSecret } = require('../src/main/secretStore')
@@ -494,6 +496,20 @@ app.on('ready', async () => {
     const raw = getDb().prepare('SELECT value FROM settings WHERE key = ?').get('export_default_dir')
     assertEqual(raw.value, '/tmp/x', 'non-secret stored plaintext')
     assertEqual(getSetting('export_default_dir'), '/tmp/x', 'non-secret read')
+  })
+
+  test('getLocalTitleMap returns only fully-imported conversations with a real title', () => {
+    // upsertConversationMeta always inserts as import_stage='titles'; promote the
+    // two relevant rows to 'full' (as a real message import would) to mirror reality.
+    upsertConversationMeta({ doubao_id: 't_real', vendor: 'doubao', vendor_id: 't_real', title: '真实标题', source_url: 'https://www.doubao.com/chat/t_real' })
+    upsertConversationMeta({ doubao_id: 't_ph', vendor: 'doubao', vendor_id: 't_ph', title: '未命名对话', source_url: 'https://www.doubao.com/chat/t_ph' })
+    upsertConversationMeta({ doubao_id: 't_partial', vendor: 'doubao', vendor_id: 't_partial', title: '部分导入', source_url: 'https://www.doubao.com/chat/t_partial' })
+    getDb().prepare("UPDATE conversations SET import_stage='full' WHERE doubao_id IN ('t_real','t_ph')").run()
+    const map = getLocalTitleMap()
+    if (!map.has('t_real')) throw new Error('should include fully-imported real title')
+    if (map.get('t_real') !== '真实标题') throw new Error('title mismatch')
+    if (map.has('t_ph')) throw new Error('should exclude placeholder 未命名对话')
+    if (map.has('t_partial')) throw new Error('should exclude titles-only stage')
   })
 
   test('secret storage health reports active encryption', () => {
