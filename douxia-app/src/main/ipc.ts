@@ -1514,6 +1514,7 @@ export function registerIpcHandlers(): void {
         (async () => {
             try {
               var allConvs = [];
+              if (window.__douxiaImportCancelled) return { list: [], debug: { cancelled: true } };
               var seenIds = new Set();
               var convVersion = 0;
               var direction = 3;
@@ -1571,6 +1572,7 @@ export function registerIpcHandlers(): void {
                 }
 
               while (hasMore && pages < 50) {
+                if (window.__douxiaImportCancelled) break;
                 var dl = await fetchPage(convVersion, direction);
                 if (!dl) break;
                 if (pages === 0) debug.firstDl = dl;
@@ -1675,6 +1677,7 @@ export function registerIpcHandlers(): void {
       // fetch the first (oldest) user message — Doubao displays that as the title
       // in the UI, and its create_time is the conversation's start time.
       for (const c of list) {
+        if (importCancelled) break
         const apiTitle = await fetchDoubaoConversationInfo(view, c.id)
         if (apiTitle) c.title = apiTitle
         if (!c.title || !c._create) {
@@ -1700,6 +1703,15 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('capture:cancel-import', async () => {
     importCancelled = true
+    // Mirror the flag into the live Doubao page so the in-page enumeration loop
+    // (which runs as a single executeJavaScript call) can break promptly instead
+    // of hanging on a network fetch.
+    try {
+      const v = (global as any).__doubaoView as BrowserView | null
+      if (v && !v.webContents.isDestroyed()) {
+        v.webContents.executeJavaScript('window.__douxiaImportCancelled = true').catch(() => {})
+      }
+    } catch { /* ignore */ }
     return ok({ cancelled: true })
   })
 
@@ -1713,6 +1725,17 @@ export function registerIpcHandlers(): void {
     if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
 
     try {
+      // Surface an initial progress event so the UI progress bar + Stop button
+      // appear immediately (the per-conversation loop only emits progress later).
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('capture:import-progress', { current: 0, total: 0, title: '正在准备导入…' })
+      }
+      // Reset the in-page cancel flag so a previous cancellation doesn't leak in.
+      try {
+        if (doubaoView && !doubaoView.webContents.isDestroyed()) {
+          doubaoView.webContents.executeJavaScript('window.__douxiaImportCancelled = false').catch(() => {})
+        }
+      } catch { /* ignore */ }
       const _vis = mainWindow ? (() => { try { return (mainWindow as any).getBrowserViews().includes(doubaoView as any) } catch { return 'n/a' } })() : 'n/a'
       L.clog("ipc", `[import][checkpoint] start: mode=${importMode} viewVisible=${_vis}`)
       // Disable auto-capture during import to prevent title overwrites
@@ -1750,6 +1773,13 @@ export function registerIpcHandlers(): void {
         await fetchDoubaoConversationList(doubaoView)
       L.debug("ipc", `[import] recent_conv API returned ${apiConversations.length} conversations`)
       L.clog("ipc", `[import][checkpoint] api-list: count=${apiConversations.length} withUpdatedAt=${apiConversations.filter((c) => c.updated_at).length} withTitle=${apiConversations.filter((c) => c.title).length}`)
+      if (importCancelled) {
+        L.clog("ipc", '[import] Cancelled during enumeration; aborting')
+        return ok({ total: apiConversations.length, imported: 0, skipped: 0, errors: 0, cancelled: true, mode: importMode })
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('capture:import-progress', { current: 0, total: apiConversations.length, title: '正在扫描会话列表…' })
+      }
 
       // Show the view during DOM scraping so Doubao's virtualized sidebar actually
       // paints and lazy-loads all items on scroll. A detached/hidden view only
@@ -2251,6 +2281,11 @@ export function registerIpcHandlers(): void {
         try { mainWin.removeBrowserView(doubaoView) } catch { /* ignore */ }
       }
 
+      if (importCancelled) {
+        L.clog("ipc", '[import] Cancelled before writes; aborting')
+        return ok({ total: sidebarItems.length, imported: 0, skipped: 0, errors: 0, cancelled: true, mode: importMode })
+      }
+
       const imported: string[] = []
       const skipped: string[] = []
       const errors: string[] = []
@@ -2710,6 +2745,11 @@ export function registerIpcHandlers(): void {
     L.scenarioStep('ipc', 'import.setup', { vendor: vendorName, mode: importMode })
 
     try {
+      // Surface an initial progress event so the UI progress bar + Stop button
+      // appear immediately (the per-conversation loop only emits progress later).
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('capture:import-progress', { current: 0, total: 0, title: '正在准备导入…' })
+      }
       // Disable auto-capture during import to prevent title overwrites
       view.webContents.send('capture:set-auto', false)
 

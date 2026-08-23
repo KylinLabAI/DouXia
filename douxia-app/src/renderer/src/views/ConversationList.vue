@@ -68,8 +68,8 @@
     <!-- Import Progress -->
     <div v-if="importProgress" class="import-progress-bar">
       <el-progress
-        :percentage="Math.round((importProgress.current / importProgress.total) * 100)"
-        :status="importProgress.current >= importProgress.total ? 'success' : undefined"
+        :percentage="importProgress.total > 0 ? Math.round((importProgress.current / importProgress.total) * 100) : 0"
+        :status="importProgress.total > 0 && importProgress.current >= importProgress.total ? 'success' : undefined"
         :text-inside="true"
         :stroke-width="22"
       />
@@ -521,9 +521,9 @@ async function handleCancelImport() {
     await window.api.capture.cancelImport()
   } catch {
     // ignore — import handler will finish and surface the result
-  } finally {
-    stopping.value = false
   }
+  // NOTE: keep `stopping` true until handleImportAll finishes, so the
+  // "正在停止..." label stays visible while the import winds down.
 }
 
 async function handleImportAll() {
@@ -561,6 +561,7 @@ async function handleImportAll() {
     ElMessage.error(t('conversationList.importError') + ': ' + err.message)
   } finally {
     importing.value = false
+    stopping.value = false
     importProgress.value = null
   }
 }
