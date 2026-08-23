@@ -65,4 +65,14 @@ describe('per-provider credentials', () => {
     const auth = (global as any).fetch.mock.calls[0][1].headers.Authorization
     expect(auth).toBe('Bearer sk-stored-xyz')
   })
+
+  it('testConnection fails when the active provider has no usable key (per-provider isolation)', async () => {
+    // No ai_credentials entry for the active provider → must report failure,
+    // never silently fall through to an HTTP success or reuse another provider's key.
+    const res = await testConnection('deepseek', '', '')
+    expect(res.success).toBe(false)
+    expect(res.message).toContain('请先配置该提供方的 API Key')
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((global as any).fetch).not.toHaveBeenCalled()
+  })
 })
