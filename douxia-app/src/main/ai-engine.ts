@@ -16,27 +16,27 @@ interface ProviderConfig {
 const PROVIDER_CONFIGS: Record<AiProvider, ProviderConfig> = {
   doubao: {
     defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    defaultModel: 'doubao-seed-2.1-pro',
+    defaultModel: 'doubao-seed-1.6-250615',
     apiFormat: 'openai'
   },
   qwen: {
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen3.7-max',
+    defaultModel: 'qwen-max',
     apiFormat: 'openai'
   },
   deepseek: {
     defaultBaseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-v4-pro',
+    defaultModel: 'deepseek-chat',
     apiFormat: 'openai'
   },
   openai: {
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-5.5',
+    defaultModel: 'gpt-4o-mini',
     apiFormat: 'openai'
   },
   anthropic: {
     defaultBaseUrl: 'https://api.anthropic.com',
-    defaultModel: 'claude-fable-5',
+    defaultModel: 'claude-3-5-sonnet-latest',
     apiFormat: 'anthropic'
   }
 }

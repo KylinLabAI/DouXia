@@ -245,11 +245,14 @@ function changeLanguage(locale: string) {
 async function testConnection() {
   testing.value = true
   try {
-    const result = await settingsStore.testAiConnection()
+    const res = await settingsStore.testAiConnection()
+    // The IPC wrapper returns { success, data: { success, message } }.
+    // `res.success` is the transport flag; the actual test outcome lives in `res.data`.
+    const result = res && res.data ? res.data : res
     if (result.success) {
       ElMessage.success(t('settings.connectionSuccess'))
     } else {
-      ElMessage.error(result.error?.message || t('settings.connectionFailed'))
+      ElMessage.error(result.message || t('settings.connectionFailed'))
     }
   } finally {
     testing.value = false
