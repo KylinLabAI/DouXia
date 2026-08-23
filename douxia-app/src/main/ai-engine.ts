@@ -49,12 +49,24 @@ export function getProviderDefaultModel(provider: AiProvider): string {
   return PROVIDER_CONFIGS[provider]?.defaultModel ?? ''
 }
 
-function getProviderConfig(): { provider: AiProvider; apiKey: string; baseUrl: string; model: string; apiFormat: 'openai' | 'anthropic' } {
-  const provider = (getSetting('ai_provider') || 'deepseek') as AiProvider
-  const apiKey = getSetting('ai_api_key') || ''
-  const storedBaseUrl = getSetting('ai_base_url') || ''
-  const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
+export function getAiCredentialsMap(): Record<string, { apiKey?: string; baseUrl?: string }> {
+  try {
+    const raw = getSetting('ai_credentials')
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, { apiKey?: string; baseUrl?: string }>) : {}
+  } catch {
+    return {}
+  }
+}
 
+export function getProviderConfig(): { provider: AiProvider; apiKey: string; baseUrl: string; model: string; apiFormat: 'openai' | 'anthropic' } {
+  const provider = (getSetting('ai_provider') || 'deepseek') as AiProvider
+  const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
+  const cred = getAiCredentialsMap()[provider] || {}
+
+  const apiKey = cred.apiKey || ''
+  const storedBaseUrl = cred.baseUrl || ''
   const baseUrl = storedBaseUrl || pConfig.defaultBaseUrl
   const model = pConfig.defaultModel
   const apiFormat = pConfig.apiFormat
@@ -206,11 +218,12 @@ export async function testConnection(
   baseUrl?: string
 ): Promise<{ success: boolean; message: string }> {
   const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
-  const resolvedBaseUrl = baseUrl || pConfig.defaultBaseUrl
+  const saved = getAiCredentialsMap()[provider] || {}
+  const resolvedBaseUrl = baseUrl && baseUrl.trim() !== '' ? baseUrl : (saved.baseUrl || pConfig.defaultBaseUrl)
   const model = pConfig.defaultModel
   // When the renderer passes no key (e.g. the field is empty), fall back to the
-  // stored key so "Test Connection" works without the user re-typing it.
-  const key = apiKey && apiKey.trim() !== '' ? apiKey : (getSetting('ai_api_key') || '')
+  // stored per-provider key so "Test Connection" works without the user re-typing it.
+  const key = apiKey && apiKey.trim() !== '' ? apiKey : (saved.apiKey || '')
 
   try {
     if (pConfig.apiFormat === 'anthropic') {

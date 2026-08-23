@@ -9,48 +9,58 @@ const settingsApi = {
   get: vi.fn(),
   testAi: vi.fn(),
   getProviderDefaults: vi.fn(),
+  getAiStatus: vi.fn(),
+  setAiCredential: vi.fn(),
   secretHealth: vi.fn(),
 }
 ;(global as any).window = { api: { settings: settingsApi } }
 
-describe('settings store — API key handling', () => {
+describe('settings store — per-provider AI credentials', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     settingsApi.getAll.mockResolvedValue({
       success: true,
       data: {
-        ai_api_key: '****1234', // masked value returned by getAll()
         ai_provider: 'deepseek',
-        ai_base_url: '',
         auto_capture: 'false',
       },
     })
+    settingsApi.getAiStatus.mockResolvedValue({
+      success: true,
+      data: { deepseek: true, openai: false, doubao: false, qwen: false, anthropic: false },
+    })
     settingsApi.set.mockResolvedValue({ success: true })
+    settingsApi.setAiCredential.mockResolvedValue({ success: true })
   })
 
-  it('never loads the mask into the editable field (avoids re-encrypting it)', async () => {
+  it('shows a mask (not the real key) for a configured provider, empty for unconfigured', async () => {
     const store = useSettingsStore()
     await store.loadSettings()
-    expect(store.aiApiKey).toBe('') // mask must NOT be placed in the input
+    expect(store.aiStatus.deepseek).toBe(true)
+    expect(store.activeApiKey).toBe('********') // configured → mask
+    store.setActiveProvider('openai')
+    expect(store.activeApiKey).toBe('') // unconfigured → empty
   })
 
-  it('does NOT overwrite the stored key when the field is empty (corruption fix)', async () => {
+  it('preserves the stored key when the field is untouched (corruption fix)', async () => {
     const store = useSettingsStore()
     await store.loadSettings()
     await store.saveSettings()
-    const keys = settingsApi.set.mock.calls.map((c) => c[0])
-    expect(keys).not.toContain('ai_api_key') // key preserved
-    expect(keys).toContain('ai_provider') // other settings still saved
+    const credCall = settingsApi.setAiCredential.mock.calls[0]
+    expect(credCall[0]).toBe('deepseek')
+    expect(credCall[1]).toBe('') // empty key → keep existing
+    const setKeys = settingsApi.set.mock.calls.map((c) => c[0])
+    expect(setKeys).not.toContain('ai_api_key') // legacy global key never written
   })
 
   it('writes the key when the user actually enters one', async () => {
     const store = useSettingsStore()
     await store.loadSettings()
-    store.aiApiKey = 'sk-new-9999'
+    store.activeApiKey = 'sk-new-9999'
     await store.saveSettings()
-    const keyCall = settingsApi.set.mock.calls.find((c) => c[0] === 'ai_api_key')
-    expect(keyCall).toBeTruthy()
-    expect(keyCall?.[1]).toBe('sk-new-9999')
+    const credCall = settingsApi.setAiCredential.mock.calls.find((c) => c[0] === 'deepseek')
+    expect(credCall).toBeTruthy()
+    expect(credCall?.[1]).toBe('sk-new-9999')
   })
 })

@@ -106,6 +106,26 @@ app.on('ready', async () => {
     assertEqual(result.data.key_b, 'val_b', 'key_b')
   })
 
+  await test('settings:set-ai-credential merges per-provider creds; get-ai-status reports configured', async () => {
+    const r1 = await invokeHandler('settings:set-ai-credential', 'deepseek', 'sk-d-1', '')
+    assertEqual(r1.success, true, 'set success')
+    const r2 = await invokeHandler('settings:set-ai-credential', 'openai', 'sk-o-2', 'https://oa.example.com/v1')
+    assertEqual(r2.success, true, 'set success 2')
+    const status = await invokeHandler('settings:get-ai-status')
+    assertEqual(status.success, true, 'status success')
+    assertEqual(status.data.deepseek, true, 'deepseek configured')
+    assertEqual(status.data.openai, true, 'openai configured')
+    assertEqual(status.data.anthropic, false, 'anthropic unconfigured')
+    // empty key preserves the existing key (does not wipe it)
+    const r3 = await invokeHandler('settings:set-ai-credential', 'deepseek', '', 'https://new.example.com')
+    assertEqual(r3.success, true, 'set success 3')
+    const status2 = await invokeHandler('settings:get-ai-status')
+    assertEqual(status2.data.deepseek, true, 'deepseek still configured after empty key')
+    const saved = JSON.parse(getSetting('ai_credentials'))
+    assertEqual(saved.deepseek.baseUrl, 'https://new.example.com', 'baseUrl updated')
+    assertEqual(saved.deepseek.apiKey, 'sk-d-1', 'apiKey preserved')
+  })
+
   // --- Vendor handlers ---
   console.log('\n--- vendor handlers ---')
 

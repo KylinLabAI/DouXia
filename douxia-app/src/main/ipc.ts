@@ -57,6 +57,7 @@ import {
   clusterTopics,
   getProviderDefaultBaseUrl,
   getProviderDefaultModel,
+  getAiCredentialsMap,
   AiProvider
 } from './ai-engine'
 import {
@@ -3911,6 +3912,36 @@ export function registerIpcHandlers(): void {
       defaultModel: getProviderDefaultModel(p)
     }))
     return ok(result)
+  })
+
+  // Per-provider AI credential status — returns only whether each provider has a
+  // stored key, never the key itself (the renderer must not hold plaintext secrets).
+  ipcMain.handle('settings:get-ai-status', async () => {
+    try {
+      const map = getAiCredentialsMap()
+      const providers: AiProvider[] = ['doubao', 'qwen', 'deepseek', 'openai', 'anthropic']
+      const status: Record<string, boolean> = {}
+      for (const p of providers) status[p] = !!(map[p] && map[p].apiKey)
+      return ok(status)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // Merge a single provider's credentials into the stored map (only updates the
+  // fields that are passed non-empty; empty values preserve what is already stored).
+  ipcMain.handle('settings:set-ai-credential', async (_e, provider: string, apiKey: string, baseUrl: string) => {
+    try {
+      const map = getAiCredentialsMap()
+      const cur = map[provider] || { apiKey: '', baseUrl: '' }
+      if (apiKey && apiKey.trim() !== '') cur.apiKey = apiKey.trim()
+      if (baseUrl && baseUrl.trim() !== '') cur.baseUrl = baseUrl.trim()
+      map[provider] = cur
+      setSetting('ai_credentials', JSON.stringify(map))
+      return ok(null)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
   })
 
   // ─── Database Management ──────────────────────────

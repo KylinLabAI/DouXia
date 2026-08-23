@@ -28,16 +28,32 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="提供方配置状态">
+          <div class="provider-chips">
+            <span
+              v-for="p in providerOptions"
+              :key="p.value"
+              class="provider-chip"
+              :class="{ active: settingsStore.aiProvider === p.value }"
+              @click="onProviderChange(p.value)"
+            >
+              {{ p.label }}
+              <span class="chip-dot" :class="settingsStore.aiStatus[p.value] ? 'configured' : 'unset'">
+                {{ settingsStore.aiStatus[p.value] ? '已配置' : '未配置' }}
+              </span>
+            </span>
+          </div>
+        </el-form-item>
         <el-form-item :label="$t('settings.baseUrl')">
           <el-input
-            v-model="settingsStore.aiBaseUrl"
+            v-model="settingsStore.activeBaseUrl"
             :placeholder="$t('settings.baseUrlPlaceholder')"
             style="max-width: 400px"
           />
         </el-form-item>
         <el-form-item :label="$t('settings.apiKey')">
           <el-input
-            v-model="settingsStore.aiApiKey"
+            v-model="settingsStore.activeApiKey"
             type="password"
             show-password
             :placeholder="$t('settings.apiKeyPlaceholder')"
@@ -191,7 +207,6 @@ const shareUrl = ref('')
 const exportDefaultDir = ref('')
 const exportDirIsCustom = ref(false)
 const currentLocale = ref(getLocale())
-const providerDefaults = ref<Record<string, string>>({})
 const logLevel = ref('INFO')
 const logLevels = [
   { value: 'TRACE', label: 'TRACE' },
@@ -231,10 +246,9 @@ const providerOptions = computed(() => [
 ])
 
 function onProviderChange(provider: string) {
-  const defaultUrl = providerDefaults.value[provider]
-  if (defaultUrl !== undefined) {
-    settingsStore.aiBaseUrl = defaultUrl
-  }
+  // Switch the active provider; the store resets the editable field to reflect
+  // the new provider's configured state (mask if configured, empty if not).
+  settingsStore.setActiveProvider(provider)
 }
 
 function changeLanguage(locale: string) {
@@ -381,17 +395,6 @@ function copyShareUrl() {
   ElMessage.success(t('settings.copy'))
 }
 
-async function loadProviderDefaults() {
-  const result = await window.api.settings.getProviderDefaults()
-  if (result.success) {
-    const map: Record<string, string> = {}
-    for (const p of result.data) {
-      map[p.provider] = p.defaultBaseUrl
-    }
-    providerDefaults.value = map
-  }
-}
-
 async function loadLogLevel() {
   const result = await window.api.settings.get('log_level')
   if (result.success && result.data) {
@@ -412,7 +415,6 @@ onMounted(async () => {
   loadVendors()
   loadShareStatus()
   loadExportDir()
-  loadProviderDefaults()
   loadLogLevel()
   // Run after loadSettings() so getAll()/decryptSecret has populated
   // getSecretStorageStatus().decryptFailed before we read the health signal.
@@ -448,5 +450,47 @@ onMounted(async () => {
   margin-left: 12px;
   font-size: 12px;
   color: #909399;
+}
+
+.provider-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.provider-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #dcdfe6;
+  border-radius: 14px;
+  font-size: 13px;
+  color: #606266;
+  cursor: pointer;
+  user-select: none;
+}
+
+.provider-chip.active {
+  border-color: #409eff;
+  color: #409eff;
+  background: #ecf5ff;
+}
+
+.chip-dot {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 8px;
+  line-height: 16px;
+}
+
+.chip-dot.configured {
+  color: #67c23a;
+  background: #f0f9eb;
+}
+
+.chip-dot.unset {
+  color: #909399;
+  background: #f4f4f5;
 }
 </style>
