@@ -423,6 +423,20 @@ export function getLocalTimestampMap(): Map<string, string> {
 }
 
 /**
+ * Get a map of doubao_id → title for fully-imported conversations that already
+ * have a real (non-placeholder) title. Used to skip the expensive per-conversation
+ * in-page title fetch during re-import — we reuse the stored title instead.
+ */
+export function getLocalTitleMap(): Map<string, string> {
+  const rows = db().prepare("SELECT doubao_id, title FROM conversations WHERE doubao_id IS NOT NULL AND import_stage = 'full' AND title IS NOT NULL AND title != '' AND title != '未命名对话'").all() as { doubao_id: string; title: string }[]
+  const map = new Map<string, string>()
+  for (const row of rows) {
+    if (row.doubao_id && row.title) map.set(row.doubao_id, row.title)
+  }
+  return map
+}
+
+/**
  * Get a map of vendor_id → updated_at for a specific vendor (used for import early-termination).
  * Only includes fully imported conversations (import_stage = 'full'), not title-only ones.
  */
