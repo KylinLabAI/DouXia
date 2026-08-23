@@ -15,7 +15,10 @@ export const useSettingsStore = defineStore('settings', () => {
       if (result.success) {
         const s = result.data
         aiProvider.value = s.ai_provider || 'deepseek'
-        aiApiKey.value = s.ai_api_key || ''
+        // Never load the masked value into the editable field — saving it back
+        // would re-encrypt the mask ("****1234") and destroy the real key.
+        // Leave empty so the user types a new key only when they want to change it.
+        aiApiKey.value = ''
         aiBaseUrl.value = s.ai_base_url || ''
         autoCapture.value = s.auto_capture === 'true'
       }
@@ -26,7 +29,11 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function saveSettings() {
     await window.api.settings.set('ai_provider', aiProvider.value)
-    await window.api.settings.set('ai_api_key', aiApiKey.value)
+    // Only overwrite the stored key when the user actually entered one. Leaving
+    // the field empty preserves the existing key (see loadSettings).
+    if (aiApiKey.value.trim() !== '') {
+      await window.api.settings.set('ai_api_key', aiApiKey.value)
+    }
     await window.api.settings.set('ai_base_url', aiBaseUrl.value)
     await window.api.settings.set('auto_capture', autoCapture.value.toString())
   }

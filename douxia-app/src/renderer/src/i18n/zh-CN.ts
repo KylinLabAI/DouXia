@@ -200,7 +200,7 @@ export default {
     baseUrl: 'Base URL',
     baseUrlPlaceholder: '默认自动填充，可自定义',
     apiKey: 'API Key',
-    apiKeyPlaceholder: '输入 API Key',
+    apiKeyPlaceholder: '输入新 API Key（留空则保留现有密钥）',
     testConnection: '测试连接',
     save: '保存',
     connectionSuccess: '连接成功',

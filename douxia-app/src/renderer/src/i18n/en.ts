@@ -200,7 +200,7 @@ export default {
     baseUrl: 'Base URL',
     baseUrlPlaceholder: 'Auto-filled with default, editable',
     apiKey: 'API Key',
-    apiKeyPlaceholder: 'Enter API Key',
+    apiKeyPlaceholder: 'Enter new API Key (leave empty to keep existing)',
     testConnection: 'Test Connection',
     save: 'Save',
     connectionSuccess: 'Connection successful',
