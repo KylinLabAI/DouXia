@@ -116,14 +116,14 @@ app.on('ready', async () => {
     assertEqual(status.data.deepseek.configured, true, 'deepseek configured')
     assertEqual(status.data.openai.configured, true, 'openai configured')
     assertEqual(status.data.anthropic.configured, false, 'anthropic unconfigured')
-    // empty key preserves the existing key (does not wipe it)
+    // empty key CLEARS the existing key (per Issue A: '' = clear, null = keep)
     const r3 = await invokeHandler('settings:set-ai-credential', 'deepseek', '', 'https://new.example.com')
     assertEqual(r3.success, true, 'set success 3')
     const status2 = await invokeHandler('settings:get-ai-status')
-    assertEqual(status2.data.deepseek.configured, true, 'deepseek still configured after empty key')
+    assertEqual(status2.data.deepseek.configured, false, 'deepseek not configured after empty key cleared')
     const saved = JSON.parse(getSetting('ai_credentials'))
     assertEqual(saved.deepseek.baseUrl, 'https://new.example.com', 'baseUrl updated')
-    assertEqual(saved.deepseek.apiKey, 'sk-d-1', 'apiKey preserved')
+    assertEqual(saved.deepseek.apiKey, '', 'apiKey cleared by empty save')
   })
 
   await test('settings:test-ai with a non-existent deepseek key FAILS (per-provider isolation)', async () => {
