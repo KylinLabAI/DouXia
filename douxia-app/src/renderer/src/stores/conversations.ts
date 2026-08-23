@@ -136,6 +136,15 @@ export const useConversationStore = defineStore('conversations', () => {
     return result
   }
 
+  async function purgeAll() {
+    const result = await window.api.conversations.purgeAll()
+    if (result.success) {
+      await fetchList()
+      selectedIds.value = []
+    }
+    return result
+  }
+
   function toggleSelection(id: string) {
     const idx = selectedIds.value.indexOf(id)
     if (idx >= 0) {
@@ -173,6 +182,7 @@ export const useConversationStore = defineStore('conversations', () => {
     batchStatus,
     restore,
     purge,
+    purgeAll,
     toggleSelection,
     selectAll,
     clearSelection

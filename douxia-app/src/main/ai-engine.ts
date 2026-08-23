@@ -50,7 +50,7 @@ export function getProviderDefaultModel(provider: AiProvider): string {
 }
 
 function getProviderConfig(): { provider: AiProvider; apiKey: string; baseUrl: string; model: string; apiFormat: 'openai' | 'anthropic' } {
-  const provider = (getSetting('ai_provider') || 'doubao') as AiProvider
+  const provider = (getSetting('ai_provider') || 'deepseek') as AiProvider
   const apiKey = getSetting('ai_api_key') || ''
   const storedBaseUrl = getSetting('ai_base_url') || ''
   const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao

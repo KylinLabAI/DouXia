@@ -94,7 +94,13 @@ export default {
     importDoneWithSkipped: '导入完成，新增 {imported} 条，跳过 {skipped} 条',
     importErrors: '{count} 条导入失败',
     importFailed: '导入失败',
-    importError: '导入出错'
+    importError: '导入出错',
+    stopImport: '停止',
+    importStopping: '正在停止...',
+    importCancelled: '导入已取消，已导入 {count} 条',
+    emptyTrash: '清空回收站',
+    confirmEmptyTrash: '确定要彻底删除回收站中的全部对话吗？此操作不可恢复。',
+    emptiedCount: '已清空回收站，共删除 {count} 条对话'
   },
   status: {
     active: '有效',
@@ -222,9 +228,10 @@ export default {
     captureSaved: '采集设置已保存',
     exportSettings: '导出设置',
     defaultExportDir: '默认导出目录',
-    defaultExportDirPlaceholder: '未设置（每次弹出选择框）',
+    defaultExportDirPlaceholder: '未设置（默认保存到桌面）',
     selectDir: '选择目录',
     clearDir: '清除',
+    restoreDefault: '恢复默认',
     exportDirTip: '设置后导出将直接保存到此目录，不再弹出选择框',
     exportDirSet: '默认导出目录已设置',
     exportDirCleared: '已清除默认导出目录',

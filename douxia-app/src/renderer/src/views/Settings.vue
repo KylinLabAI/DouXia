@@ -49,6 +49,7 @@
           <div class="db-path-row">
             <el-input :model-value="dbPath" readonly style="max-width: 400px" />
             <el-button @click="changeDbPath">{{ $t('settings.changePath') }}</el-button>
+            <el-button v-if="dbPathIsCustom" @click="restoreDefaultPath">{{ $t('settings.restoreDefault') }}</el-button>
           </div>
           <div class="tip">{{ $t('settings.changePathTip') }}</div>
         </el-form-item>
@@ -105,7 +106,7 @@
           <div class="db-path-row">
             <el-input :model-value="exportDefaultDir" readonly :placeholder="$t('settings.defaultExportDirPlaceholder')" style="max-width: 400px" />
             <el-button @click="changeExportDir">{{ $t('settings.selectDir') }}</el-button>
-            <el-button v-if="exportDefaultDir" @click="clearExportDir" type="danger" plain>{{ $t('settings.clearDir') }}</el-button>
+            <el-button v-if="exportDirIsCustom" @click="restoreExportDefault" type="danger" plain>{{ $t('settings.restoreDefault') }}</el-button>
           </div>
           <div class="tip">{{ $t('settings.exportDirTip') }}</div>
         </el-form-item>
@@ -174,10 +175,12 @@ const { t } = useI18n()
 const testing = ref(false)
 const dbStats = ref<{ conversations: number; messages: number; tags: number; cards: number } | null>(null)
 const dbPath = ref('')
+const dbPathIsCustom = ref(false)
 const allVendors = ref<{ name: string; displayName: string; enabled: boolean }[]>([])
 const shareRunning = ref(false)
 const shareUrl = ref('')
 const exportDefaultDir = ref('')
+const exportDirIsCustom = ref(false)
 const currentLocale = ref(getLocale())
 const providerDefaults = ref<Record<string, string>>({})
 const logLevel = ref('INFO')
@@ -239,6 +242,7 @@ async function loadExportDir() {
   const result = await window.api.export.getDefaultDir()
   if (result.success) {
     exportDefaultDir.value = result.data.path || ''
+    exportDirIsCustom.value = !!result.data.isCustom
   }
 }
 
@@ -246,13 +250,14 @@ async function changeExportDir() {
   const result = await window.api.export.setDefaultDir()
   if (result.success && result.data.changed) {
     exportDefaultDir.value = result.data.path
+    exportDirIsCustom.value = true
     ElMessage.success(t('settings.exportDirSet'))
   }
 }
 
-async function clearExportDir() {
+async function restoreExportDefault() {
   await window.api.export.clearDefaultDir()
-  exportDefaultDir.value = ''
+  await loadExportDir()
   ElMessage.success(t('settings.exportDirCleared'))
 }
 
@@ -281,6 +286,7 @@ async function loadDbPath() {
   const result = await window.api.db.getPath()
   if (result.success) {
     dbPath.value = result.data.path
+    dbPathIsCustom.value = !!result.data.isCustom
   }
 }
 
@@ -288,6 +294,16 @@ async function changeDbPath() {
   const result = await window.api.db.setPath()
   if (result.success && result.data.changed) {
     dbPath.value = result.data.path
+    dbPathIsCustom.value = true
+    ElMessage.success(t('settings.changePathTip'))
+  }
+}
+
+async function restoreDefaultPath() {
+  const result = await window.api.db.restoreDefaultPath()
+  if (result.success) {
+    dbPath.value = result.data.path
+    dbPathIsCustom.value = false
     ElMessage.success(t('settings.changePathTip'))
   }
 }

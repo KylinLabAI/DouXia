@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 export const useSettingsStore = defineStore('settings', () => {
-  const aiProvider = ref<string>('doubao')
+  const aiProvider = ref<string>('deepseek')
   const aiApiKey = ref<string>('')
   const aiBaseUrl = ref<string>('')
   const autoCapture = ref<boolean>(false)
@@ -14,7 +14,7 @@ export const useSettingsStore = defineStore('settings', () => {
       const result = await window.api.settings.getAll()
       if (result.success) {
         const s = result.data
-        aiProvider.value = s.ai_provider || 'doubao'
+        aiProvider.value = s.ai_provider || 'deepseek'
         aiApiKey.value = s.ai_api_key || ''
         aiBaseUrl.value = s.ai_base_url || ''
         autoCapture.value = s.auto_capture === 'true'

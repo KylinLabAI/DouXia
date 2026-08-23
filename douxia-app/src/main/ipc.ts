@@ -2,7 +2,7 @@ import * as L from "../shared/logger";
 import { normalizeConversationTitle, extractTitleAndCreateTime } from "../shared/doubao-import";
 import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { join, dirname } from 'path'
 import * as os from 'os'
 import { createHash, randomUUID } from 'crypto'
 import { v4 as uuidv4 } from 'uuid'
@@ -41,7 +41,9 @@ import {
   listPromptTemplates,
   updatePromptTemplate,
   resetPromptTemplate,
-  getPrompt
+  getPrompt,
+  purgeAllDeletedConversations,
+  getDb
 } from './database'
 import { getEngine, getAllEngines, getAllVendorInfo } from './engines/registry'
 import {
@@ -64,7 +66,7 @@ import {
   batchExportMarkdown
 } from './export'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
-import { dbPath as defaultDbPath } from './paths'
+import { dbPath as defaultDbPath, desktopPath } from './paths'
 
 function ok<T>(data: T) {
   return { success: true, data }
@@ -156,6 +158,15 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('conversations:purge', async (_e, ids: string[]) => {
     try {
       const count = purgeConversations(ids)
+      return ok({ purgedCount: count })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('conversations:purge-all', async () => {
+    try {
+      const count = purgeAllDeletedConversations()
       return ok({ purgedCount: count })
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
@@ -1682,7 +1693,16 @@ export function registerIpcHandlers(): void {
     }
   }
 
+  // Shared flag to support cancelling an in-progress import (set by capture:cancel-import).
+  let importCancelled = false
+
+  ipcMain.handle('capture:cancel-import', async () => {
+    importCancelled = true
+    return ok({ cancelled: true })
+  })
+
   ipcMain.handle('capture:import-all', async (_e, mode?: 'full' | 'titles' | 'messages') => {
+    importCancelled = false
     const importMode = mode || 'full'
     const titlesOnly = importMode === 'titles'
     const messagesOnly = importMode === 'messages' // messages mode = no skip optimization
@@ -2239,6 +2259,7 @@ export function registerIpcHandlers(): void {
         let titleCount = 0
         for (let i = 0; i < sidebarItems.length; i++) {
           const item = sidebarItems[i]
+          if (importCancelled) break
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('capture:import-progress', {
               current: i + 1,
@@ -2268,6 +2289,7 @@ export function registerIpcHandlers(): void {
           skipped: 0,
           errors: errors.length,
           errorDetails: errors,
+          cancelled: importCancelled,
           mode: 'titles'
         })
       }
@@ -2276,6 +2298,7 @@ export function registerIpcHandlers(): void {
       L.clog("ipc", `[import][checkpoint] writes: total=${sidebarItems.length} starting DB write`)
       for (let i = 0; i < sidebarItems.length; i++) {
         const item = sidebarItems[i]
+        if (importCancelled) break
         try {
           if (doubaoView.webContents.isDestroyed()) {
             L.clogError("ipc", '[import] BrowserView was destroyed, aborting')
@@ -2645,7 +2668,8 @@ export function registerIpcHandlers(): void {
         imported: imported.length,
         skipped: skipped.length,
         errors: errors.length,
-        errorDetails: errors
+        errorDetails: errors,
+        cancelled: importCancelled
       })
     } catch (err: any) {
       return fail('IMPORT_ERROR', err.message)
@@ -2667,6 +2691,7 @@ export function registerIpcHandlers(): void {
    * Uses the vendor's preload script for DOM/API specifics.
    */
   ipcMain.handle('capture:import-all-vendor', async (_e, vendorName: string, mode?: 'full' | 'titles' | 'messages') => {
+    importCancelled = false
     const importMode = mode || 'full'
     const titlesOnly = importMode === 'titles'
     const messagesOnly = importMode === 'messages'
@@ -2981,6 +3006,7 @@ export function registerIpcHandlers(): void {
         let titleCount = 0
         for (let i = 0; i < sidebarItems.length; i++) {
           const item = sidebarItems[i]
+          if (importCancelled) break
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('capture:import-progress', {
               current: i + 1,
@@ -3045,6 +3071,7 @@ export function registerIpcHandlers(): void {
       // Step 2: For each conversation, check if unchanged, then navigate and scrape
       for (let i = 0; i < sidebarItems.length; i++) {
         const item = sidebarItems[i]
+        if (importCancelled) break
         try {
           if (view.webContents.isDestroyed()) {
             L.clogError("ipc", `[import][${vendorName}] BrowserView was destroyed, aborting`)
@@ -3591,7 +3618,8 @@ export function registerIpcHandlers(): void {
         imported: imported.length,
         skipped: skipped.length,
         errors: errors.length,
-        errorDetails: errors
+        errorDetails: errors,
+        cancelled: importCancelled
       })
     } catch (err: any) {
       L.scenarioError('ipc', 'import.run', err, 'IMPORT_ERROR')
@@ -3701,7 +3729,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('export:markdown', async (_e, conversationId: string) => {
     try {
-      const defaultDir = getSetting('export_default_dir') || undefined
+      const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePath = await exportMarkdown(conversationId, defaultDir)
       return ok({ filePath })
     } catch (err: any) {
@@ -3711,7 +3739,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('export:html', async (_e, conversationId: string) => {
     try {
-      const defaultDir = getSetting('export_default_dir') || undefined
+      const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePath = await exportHtml(conversationId, defaultDir)
       return ok({ filePath })
     } catch (err: any) {
@@ -3721,7 +3749,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('export:pdf', async (_e, conversationId: string) => {
     try {
-      const defaultDir = getSetting('export_default_dir') || undefined
+      const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePath = await exportPdf(conversationId, defaultDir)
       return ok({ filePath })
     } catch (err: any) {
@@ -3740,7 +3768,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('export:card-markdown', async (_e, cardId: number) => {
     try {
-      const defaultDir = getSetting('export_default_dir') || undefined
+      const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePath = await exportCardMarkdown(cardId, defaultDir)
       return ok({ filePath })
     } catch (err: any) {
@@ -3750,7 +3778,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('export:batch-markdown', async (_e, conversationIds: string[]) => {
     try {
-      const defaultDir = getSetting('export_default_dir') || undefined
+      const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePaths = await batchExportMarkdown(conversationIds, defaultDir)
       return ok({ filePaths })
     } catch (err: any) {
@@ -3775,7 +3803,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:get-default-dir', async () => {
-    return ok({ path: getSetting('export_default_dir') || '' })
+    const dir = getSetting('export_default_dir')
+    return ok({ path: dir || desktopPath(), isCustom: !!dir })
   })
 
   ipcMain.handle('export:clear-default-dir', async () => {
@@ -3921,6 +3950,30 @@ export function registerIpcHandlers(): void {
       }
       setSetting('db_path', newPath)
       return ok({ changed: true, path: newPath })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('db:restore-default-path', async () => {
+    try {
+      const customPath = getSetting('db_path')
+      const defaultPath = defaultDbPath()
+      // If a custom path was set, migrate the current db file back to the default location.
+      // The DB runs in WAL mode, so checkpoint first to fold the -wal/-shm into the main
+      // file before copying — otherwise committed-but-uncheckpointed transactions would be lost.
+      if (customPath && customPath !== defaultPath && existsSync(customPath)) {
+        try {
+          getDb().prepare('PRAGMA wal_checkpoint(TRUNCATE)').run()
+        } catch (e: any) {
+          L.clogError('ipc', `[db] restore-default-path checkpoint failed: ${e.message}`)
+        }
+        const defaultDir = dirname(defaultPath)
+        if (!existsSync(defaultDir)) mkdirSync(defaultDir, { recursive: true })
+        copyFileSync(customPath, defaultPath)
+      }
+      setSetting('db_path', '')
+      return ok({ changed: true, path: defaultPath })
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
     }

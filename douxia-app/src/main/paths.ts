@@ -30,3 +30,8 @@ export function cacheDir(): string {
 export function dbPath(): string {
   return join(configDir(), 'douxia.db')
 }
+
+/** User's Desktop directory (cross-platform: macOS ~/Desktop, Windows %USERPROFILE%/Desktop, Linux $XDG_DESKTOP_DIR). */
+export function desktopPath(): string {
+  return app.getPath('desktop')
+}

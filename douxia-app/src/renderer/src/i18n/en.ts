@@ -94,7 +94,13 @@ export default {
     importDoneWithSkipped: 'Import complete, {imported} added, {skipped} skipped',
     importErrors: '{count} imports failed',
     importFailed: 'Import failed',
-    importError: 'Import error'
+    importError: 'Import error',
+    stopImport: 'Stop',
+    importStopping: 'Stopping...',
+    importCancelled: 'Import cancelled, {count} conversations imported',
+    emptyTrash: 'Empty Trash',
+    confirmEmptyTrash: 'Permanently delete all conversations in the trash? This cannot be undone.',
+    emptiedCount: 'Trash emptied, {count} conversations deleted'
   },
   status: {
     active: 'Active',
@@ -222,9 +228,10 @@ export default {
     captureSaved: 'Capture settings saved',
     exportSettings: 'Export Settings',
     defaultExportDir: 'Default Export Directory',
-    defaultExportDirPlaceholder: 'Not set (dialog will prompt each time)',
+    defaultExportDirPlaceholder: 'Not set (defaults to Desktop)',
     selectDir: 'Select Folder',
     clearDir: 'Clear',
+    restoreDefault: 'Restore Default',
     exportDirTip: 'Exports will save directly to this folder without prompting',
     exportDirSet: 'Default export directory set',
     exportDirCleared: 'Default export directory cleared',

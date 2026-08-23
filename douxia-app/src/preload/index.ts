@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
     batchStatus: (ids: string[], status: string) => ipcRenderer.invoke('conversations:batch-status', ids, status),
     restore: (ids: string[]) => ipcRenderer.invoke('conversations:restore', ids),
     purge: (ids: string[]) => ipcRenderer.invoke('conversations:purge', ids),
+    purgeAll: () => ipcRenderer.invoke('conversations:purge-all'),
     search: (params: any) => ipcRenderer.invoke('conversations:search', params)
   },
 
@@ -96,7 +97,8 @@ contextBridge.exposeInMainWorld('api', {
     restore: (backupPath?: string) => ipcRenderer.invoke('db:restore', backupPath),
     stats: () => ipcRenderer.invoke('db:stats'),
     getPath: () => ipcRenderer.invoke('db:get-path'),
-    setPath: () => ipcRenderer.invoke('db:set-path')
+    setPath: () => ipcRenderer.invoke('db:set-path'),
+    restoreDefaultPath: () => ipcRenderer.invoke('db:restore-default-path')
   },
 
   // Debug
@@ -114,6 +116,7 @@ contextBridge.exposeInMainWorld('api', {
   capture: {
     manual: () => ipcRenderer.invoke('capture:manual'),
     importAll: (mode?: 'full' | 'titles' | 'messages') => ipcRenderer.invoke('capture:import-all', mode),
+    cancelImport: () => ipcRenderer.invoke('capture:cancel-import'),
     importAllVendor: (vendorName: string, mode?: 'full' | 'titles' | 'messages') =>
       ipcRenderer.invoke('capture:import-all-vendor', vendorName, mode),
     status: () => ipcRenderer.invoke('capture:status'),

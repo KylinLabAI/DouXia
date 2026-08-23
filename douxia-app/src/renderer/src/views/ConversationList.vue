@@ -76,6 +76,9 @@
       <div class="import-progress-detail">
         {{ $t('conversationList.importingDetail', { current: importProgress.current, total: importProgress.total, title: importProgress.title }) }}
       </div>
+      <el-button size="small" type="danger" :disabled="stopping" @click="handleCancelImport">
+        {{ stopping ? $t('conversationList.importStopping') : $t('conversationList.stopImport') }}
+      </el-button>
     </div>
 
     <!-- Action Bar (always visible) -->
@@ -83,6 +86,7 @@
       <template v-if="store.filterStatus === 'deleted'">
         <el-button size="small" @click="handleSelectAll">{{ $t('conversationList.selectAll') }}</el-button>
         <el-button size="small" @click="handleClearSelection">{{ $t('conversationList.cancel') }}</el-button>
+        <el-button size="small" type="warning" @click="handlePurgeAll">{{ $t('conversationList.emptyTrash') }}</el-button>
         <el-divider direction="vertical" />
         <el-button size="small" type="danger" :disabled="store.selectedIds.length === 0" @click="handleBatchDelete">{{ $t('conversationList.delete') }}</el-button>
         <el-button size="small" type="success" :disabled="store.selectedIds.length === 0" @click="handleRestore">{{ $t('conversationList.restore') }}</el-button>
@@ -248,6 +252,7 @@ import { ref } from 'vue'
 
 // Module-level state: survives tab navigation but resets on app restart
 const importing = ref(false)
+const stopping = ref(false)
 const importProgress = ref<{ current: number; total: number; title: string } | null>(null)
 const importMode = ref<'full' | 'titles' | 'messages'>('full')
 </script>
@@ -256,7 +261,7 @@ const importMode = ref<'full' | 'titles' | 'messages'>('full')
 import { onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useConversationStore } from '@/stores/conversations'
 import { useTagStore } from '@/stores/tags'
 import { useI18n } from 'vue-i18n'
@@ -381,6 +386,24 @@ async function handleSinglePurge(row: any) {
   }
 }
 
+async function handlePurgeAll() {
+  try {
+    await ElMessageBox.confirm(
+      t('conversationList.confirmEmptyTrash'),
+      t('conversationList.emptyTrash'),
+      { type: 'warning', confirmButtonText: t('conversationList.confirmBtn'), cancelButtonText: t('conversationList.cancelBtn') }
+    )
+  } catch {
+    return
+  }
+  const result = await store.purgeAll()
+  if (result.success) {
+    ElMessage.success(t('conversationList.emptiedCount', { count: result.data.purgedCount }))
+  } else {
+    ElMessage.error(t('conversationList.purgeFailed'))
+  }
+}
+
 async function confirmDelete() {
   showDeleteDialog.value = false
 
@@ -492,6 +515,17 @@ async function handleExtractKnowledge() {
   }
 }
 
+async function handleCancelImport() {
+  stopping.value = true
+  try {
+    await window.api.capture.cancelImport()
+  } catch {
+    // ignore — import handler will finish and surface the result
+  } finally {
+    stopping.value = false
+  }
+}
+
 async function handleImportAll() {
   importing.value = true
   importProgress.value = null
@@ -504,8 +538,10 @@ async function handleImportAll() {
       ? await window.api.capture.importAll(mode)
       : await window.api.capture.importAllVendor(vendorName, mode)
     if (result.success) {
-      const { imported, skipped, errors } = result.data
-      if (mode === 'titles') {
+      const { imported, skipped, errors, cancelled } = result.data
+      if (cancelled) {
+        ElMessage.warning(t('conversationList.importCancelled', { count: imported }))
+      } else if (mode === 'titles') {
         ElMessage.success(t('conversationList.importTitlesDone', { count: imported }))
       } else if (skipped > 0 && imported === 0) {
         ElMessage.info(t('conversationList.importDoneWithSkipped', { imported, skipped }))
@@ -514,7 +550,7 @@ async function handleImportAll() {
       } else {
         ElMessage.success(t('conversationList.importDone', { count: imported }))
       }
-      if (errors > 0) {
+      if (errors > 0 && !cancelled) {
         ElMessage.warning(t('conversationList.importErrors', { count: errors }))
       }
       store.fetchList()

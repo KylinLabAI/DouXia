@@ -26,6 +26,7 @@ export function initDatabase(dbPath?: string): void {
   _db.pragma('foreign_keys = ON')
   ;(globalThis as any).__douxia_db = _db
   runMigrations()
+  applySettingMigrations()
 }
 
 export function closeDatabase(): void {
@@ -609,6 +610,10 @@ export function purgeConversations(ids: string[]): number {
   return db().prepare(`DELETE FROM conversations WHERE id IN (${placeholders})`).run(...ids).changes
 }
 
+export function purgeAllDeletedConversations(): number {
+  return db().prepare(`DELETE FROM conversations WHERE status = 'deleted'`).run().changes
+}
+
 // ─── Tag Queries & Mutations ──────────────────────────
 
 export function listTags(): Tag[] {
@@ -763,6 +768,25 @@ export function getAllSettings(): Record<string, string> {
     }
   }
   return result
+}
+
+/**
+ * One-time settings migration. New installs (no conversations yet) keep the
+ * unset `ai_provider`, which the app resolves to the new DeepSeek default.
+ * Existing users who relied on the legacy implicit Doubao default (provider
+ * never configured) keep Doubao so AI features don't silently break.
+ */
+export function applySettingMigrations(): void {
+  const provider = getSetting('ai_provider')
+  if (provider) return
+  let hasData = false
+  try {
+    const row = db().prepare('SELECT COUNT(*) AS c FROM conversations').get() as { c: number }
+    hasData = row.c > 0
+  } catch {
+    hasData = false
+  }
+  if (hasData) setSetting('ai_provider', 'doubao')
 }
 
 /** Mask a secret for display, keeping only the last 4 chars visible. */
