@@ -208,6 +208,9 @@ export async function testConnection(
   const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
   const resolvedBaseUrl = baseUrl || pConfig.defaultBaseUrl
   const model = pConfig.defaultModel
+  // When the renderer passes no key (e.g. the field is empty), fall back to the
+  // stored key so "Test Connection" works without the user re-typing it.
+  const key = apiKey && apiKey.trim() !== '' ? apiKey : (getSetting('ai_api_key') || '')
 
   try {
     if (pConfig.apiFormat === 'anthropic') {
@@ -215,7 +218,7 @@ export async function testConnection(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': apiKey,
+          'x-api-key': key,
           'anthropic-version': '2023-06-01'
         },
         body: JSON.stringify({
@@ -238,7 +241,7 @@ export async function testConnection(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
+        Authorization: `Bearer ${key}`
       },
       body: JSON.stringify({
         model,
