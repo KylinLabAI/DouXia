@@ -12,7 +12,6 @@ import {
   getConversationByDoubaoId,
   getConversationByVendorId,
   hasCorruptRoles,
-  getLocalTimestampMap,
   getLocalTimestampMapByVendor,
   getLocalTitleMap,
   searchConversations,
@@ -1393,68 +1392,80 @@ export function registerIpcHandlers(): void {
   const DOUBAO_QUERY_STR =
     'version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version'
   let _singleChainProbed = false
+
+  const DOUBAO_ORIGIN = 'https://www.doubao.com'
+  const DOUBAO_API_HEADERS = {
+    'Content-Type': 'application/json; encoding=utf-8',
+    'Agw-Js-Conv': 'str',
+    Origin: DOUBAO_ORIGIN,
+    Referer: `${DOUBAO_ORIGIN}/`,
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+  } as const
+
+  function formatDoubaoTime(v: unknown): string {
+    const s = String(v || '').trim()
+    if (!/^\d{10,13}(\.\d+)?$/.test(s)) return ''
+    const num = Math.floor(Number(s))
+    const ms = s.split('.')[0].length <= 10 ? num * 1000 : num
+    const d = new Date(ms)
+    if (isNaN(d.getTime())) return ''
+    const p = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  }
+
+  // Main-process Doubao IM API call. Replaces in-page executeJavaScript(fetch(...))
+  // so import no longer depends on the BrowserView renderer being visible/rendered
+  // (a detached/off-screen renderer froze and hung import, and forced a UI switch).
+  async function doubaoApiFetch(view: BrowserView, path: string, body: object): Promise<any> {
+    const cookies = await view.webContents.session.cookies.get({ url: DOUBAO_ORIGIN })
+    const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ')
+    const resp = await fetch(`${DOUBAO_ORIGIN}${path}`, {
+      method: 'POST',
+      headers: { ...DOUBAO_API_HEADERS, Cookie: cookieHeader },
+      body: JSON.stringify(body)
+    })
+    return resp.json()
+  }
+
   async function fetchDoubaoFirstMessage(
     view: BrowserView,
     id: string
   ): Promise<{ messages: any[]; info?: unknown }> {
     try {
-      const r = await view.webContents.executeJavaScript(`
-        (async () => {
-          try {
-            var body = {
-              cmd: 3100,
-              uplink_body: {
-                pull_singe_chain_uplink_body: {
-                  conversation_id: '${id}',
-                  anchor_index: 0,
-                  conversation_type: 3,
-                  direction: 1,
-                  limit: 10,
-                  ext: {},
-                  filter: { index_list: [] }
-                }
-              },
-              sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
-              channel: 2,
-              version: '1'
-            };
-            var resp = await fetch('/im/chain/single?${DOUBAO_QUERY_STR}', {
-              method: 'POST',
-              credentials: 'include',
-              headers: { 'Content-Type': 'application/json; encoding=utf-8', 'Agw-Js-Conv': 'str' },
-              body: JSON.stringify(body)
-            });
-            var data = await resp.json();
-            var _dl = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body) || {};
-            var _info = {
-              dlKeys: Object.keys(_dl),
-              convKeys: _dl.conversation ? Object.keys(_dl.conversation) : null,
-              title: _dl.title || _dl.name || null,
-              convTitle: (_dl.conversation && (_dl.conversation.title || _dl.conversation.name)) || null
-            };
-            var msgs = (_dl.messages) || [];
-            // Return raw messages; the main process extracts the title/start-time via
-            // the unit-tested extractTitleAndCreateTime() helper (src/shared/doubao-import.ts).
-            return JSON.stringify({ messages: msgs, info: _info });
-          } catch (e) {
-            return JSON.stringify({ title: '', created: '', info: null });
+      const body = {
+        cmd: 3100,
+        uplink_body: {
+          pull_singe_chain_uplink_body: {
+            conversation_id: id,
+            anchor_index: 0,
+            conversation_type: 3,
+            direction: 1,
+            limit: 10,
+            ext: {},
+            filter: { index_list: [] }
           }
-        })()
-      `)
-      try {
-        const o = JSON.parse(r as unknown as string)
-        const info = o.info || null
-        if (info && !_singleChainProbed) {
-          _singleChainProbed = true
-          try {
-            writeFileSync(join(os.tmpdir(), `douxia-single_chain_probe-${Date.now()}.json`), JSON.stringify(info, null, 2))
-          } catch { /* ignore */ }
-        }
-        return { messages: o.messages || [], info }
-      } catch {
-        return { messages: [], info: null }
+        },
+        sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
+        channel: 2,
+        version: '1'
       }
-      } catch {
+      const data = await doubaoApiFetch(view, `/im/chain/single?${DOUBAO_QUERY_STR}`, body)
+      const dl = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body) || {}
+      const info = {
+        dlKeys: Object.keys(dl),
+        convKeys: dl.conversation ? Object.keys(dl.conversation) : null,
+        title: dl.title || dl.name || null,
+        convTitle: (dl.conversation && (dl.conversation.title || dl.conversation.name)) || null
+      }
+      if (!_singleChainProbed) {
+        _singleChainProbed = true
+        try {
+          writeFileSync(join(os.tmpdir(), `douxia-single_chain_probe-${Date.now()}.json`), JSON.stringify(info, null, 2))
+        } catch { /* ignore */ }
+      }
+      const msgs = dl.messages || []
+      return { messages: msgs, info }
+    } catch (e) {
       return { messages: [], info: null }
     }
   }
@@ -1468,32 +1479,16 @@ export function registerIpcHandlers(): void {
    */
   async function fetchDoubaoConversationInfo(view: BrowserView, id: string): Promise<string | null> {
     try {
-      const info = await view.webContents.executeJavaScript(`
-        (async () => {
-          try {
-            var body = {
-              cmd: 1110,
-              uplink_body: { get_conv_info_uplink_body: { conversation_id: '${id}', ext: {}, bot_id: '', conversation_type: 3, option: { need_bot_info: true } } },
-              sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
-              channel: 2,
-              version: '1'
-            };
-            var resp = await fetch('/im/conversation/info?${DOUBAO_QUERY_STR}', {
-              method: 'POST',
-              credentials: 'include',
-              headers: { 'Content-Type': 'application/json; encoding=utf-8', 'Agw-Js-Conv': 'str' },
-              body: JSON.stringify(body)
-            });
-            var text = await resp.text();
-            var data = JSON.parse(text);
-            var _info = (data.downlink_body && data.downlink_body.get_conv_info_downlink_body && data.downlink_body.get_conv_info_downlink_body.conversation_info) || null;
-            return (_info && _info.name) ? _info.name : '';
-          } catch (e) {
-            return '';
-          }
-        })()
-      `)
-      return (info && info.trim()) ? info.trim() : null
+      const body = {
+        cmd: 1110,
+        uplink_body: { get_conv_info_uplink_body: { conversation_id: id, ext: {}, bot_id: '', conversation_type: 3, option: { need_bot_info: true } } },
+        sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
+        channel: 2,
+        version: '1'
+      }
+      const data = await doubaoApiFetch(view, `/im/conversation/info?${DOUBAO_QUERY_STR}`, body)
+      const info = (data.downlink_body && data.downlink_body.get_conv_info_downlink_body && data.downlink_body.get_conv_info_downlink_body.conversation_info) || null
+      return (info && info.name) ? info.name : null
     } catch {
       return null
     }
@@ -1503,188 +1498,164 @@ export function registerIpcHandlers(): void {
     view: BrowserView,
     opts?: { localTitles?: Map<string, string> }
   ): Promise<{ id: string; title: string; created_at?: string; updated_at?: string }[]> {
-    const fmt = (v: unknown): string => {
-      const s = String(v || '').trim()
-      if (!/^\d{10,13}(\.\d+)?$/.test(s)) return ''
-      const num = Math.floor(Number(s))
-      const ms = s.split('.')[0].length <= 10 ? num * 1000 : num
-      const d = new Date(ms)
-      if (isNaN(d.getTime())) return ''
-      const p = (n: number) => String(n).padStart(2, '0')
-      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-    }
+    const fmt = formatDoubaoTime
 
     try {
-      const result = await view.webContents.executeJavaScript(`
-        (async () => {
-            try {
-              var allConvs = [];
-              if (window.__douxiaImportCancelled) return { list: [], debug: { cancelled: true } };
-              var seenIds = new Set();
-              var convVersion = 0;
-              var direction = 3;
-              var goodDir = null;
-              var hasMore = true;
-              var pages = 0;
-              var debug = { pages: [], firstDl: null, page1Probes: null };
+      if (importCancelled) return []
+      const allConvs: { id: string; title: string; _create: string; _update: string }[] = []
+      const seenIds = new Set<string>()
+      let convVersion = 0
+      let direction = 3
+      let goodDir: number | null = null
+      let hasMore = true
+      let pages = 0
+      const debug: any = { pages: [], firstDl: null, page1Probes: null }
 
-              function buildBody(cv, dir) {
-                return {
-                  cmd: 3200,
-                  uplink_body: { pull_recent_conv_chain_uplink_body: { limit: 50, message_count_per_conv: 0, api_version: 1, conv_version: cv, direction: dir } },
-                  sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
-                  channel: 2,
-                  version: '1'
-                };
-              }
-              async function fetchPage(cv, dir) {
-                try {
-                  var resp = await fetch('/im/chain/recent_conv?${DOUBAO_QUERY_STR}', {
-                    method: 'POST',
-                    credentials: 'include',
-                    headers: { 'Content-Type': 'application/json; encoding=utf-8', 'Agw-Js-Conv': 'str' },
-                    body: JSON.stringify(buildBody(cv, dir))
-                  });
-                  var data = await resp.json();
-                  if (data.status_code && data.status_code !== 0) return null;
-                  var dl = data.downlink_body && data.downlink_body.pull_recent_conv_chain_downlink_body;
-                  return dl || null;
-                } catch (e) { return null; }
-              }
-                function pushCell(conv) {
-                  if (!conv || !conv.conversation_id) return 0;
-                  var cid = String(conv.conversation_id);
-                  if (!/^[0-9]+$/.test(cid)) return 0;
-                  if (seenIds.has(cid)) return 0;
-                  seenIds.add(cid);
-                  // The list API omits conversation-level timestamps, but each message
-                  // carries create_time. Use the newest message's time as the
-                  // conversation's last-activity time (messages are newest-first).
-                  var msgs = conv.messages || [];
-                  var maxCt = -1;
-                  for (var mi = 0; mi < msgs.length; mi++) {
-                    var t = msgs[mi] && msgs[mi].create_time != null ? Number(msgs[mi].create_time) : NaN;
-                    if (!isNaN(t) && t > maxCt) maxCt = t;
-                  }
-                  var lastTime = maxCt >= 0 ? String(maxCt) : '';
-                  allConvs.push({
-                    id: cid,
-                    title: conv.name || conv.summary || conv.chat_title || conv.conv_name || conv.title || '',
-                    _create: conv.create_time || conv.created_at || '',
-                    _update: lastTime || conv.update_time || conv.updated_at || ''
-                  });
-                  return 1;
-                }
+      const buildBody = (cv: any, dir: any) => ({
+        cmd: 3200,
+        uplink_body: { pull_recent_conv_chain_uplink_body: { limit: 50, message_count_per_conv: 0, api_version: 1, conv_version: cv, direction: dir } },
+        sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
+        channel: 2,
+        version: '1'
+      })
 
-              while (hasMore && pages < 50) {
-                if (window.__douxiaImportCancelled) break;
-                var dl = await fetchPage(convVersion, direction);
-                if (!dl) break;
-                if (pages === 0) debug.firstDl = dl;
-                var cells = dl.cells || [];
-                if (cells.length === 0) break;
+      const fetchPage = async (cv: any, dir: any): Promise<any> => {
+        try {
+          const data = await doubaoApiFetch(view, `/im/chain/recent_conv?${DOUBAO_QUERY_STR}`, buildBody(cv, dir))
+          if (data.status_code && data.status_code !== 0) return null
+          return (data.downlink_body && data.downlink_body.pull_recent_conv_chain_downlink_body) || null
+        } catch (e) {
+          return null
+        }
+      }
 
-                var nextConv = dl.next_conv_version != null ? dl.next_conv_version : null;
-                var cvs = [];
-                for (var vi = 0; vi < cells.length; vi++) {
-                  var cvv = cells[vi].conversation && cells[vi].conversation.conv_version;
-                  if (cvv != null) cvs.push(Number(cvv));
-                }
-                var minCell = cvs.length ? Math.min.apply(null, cvs) : null;
+      const pushCell = (conv: any): number => {
+        if (!conv || !conv.conversation_id) return 0
+        const cid = String(conv.conversation_id)
+        if (!/^[0-9]+$/.test(cid)) return 0
+        if (seenIds.has(cid)) return 0
+        seenIds.add(cid)
+        // The list API omits conversation-level timestamps, but each message
+        // carries create_time. Use the newest message's time as the
+        // conversation's last-activity time (messages are newest-first).
+        const msgs = conv.messages || []
+        let maxCt = -1
+        for (const m of msgs) {
+          const t = m && m.create_time != null ? Number(m.create_time) : NaN
+          if (!isNaN(t) && t > maxCt) maxCt = t
+        }
+        const lastTime = maxCt >= 0 ? String(maxCt) : ''
+        allConvs.push({
+          id: cid,
+          title: conv.name || conv.summary || conv.chat_title || conv.conv_name || conv.title || '',
+          _create: conv.create_time || conv.created_at || '',
+          _update: lastTime || conv.update_time || conv.updated_at || ''
+        })
+        return 1
+      }
 
-                var pageCount = 0;
-                for (var ci = 0; ci < cells.length; ci++) pageCount += pushCell(cells[ci].conversation);
+      while (hasMore && pages < 50) {
+        if (importCancelled) break
+        let dl = await fetchPage(convVersion, direction)
+        if (!dl) break
+        if (pages === 0) debug.firstDl = dl
+        let cells = dl.cells || []
+        if (cells.length === 0) break
 
-                debug.pages.push({
-                  page: pages, direction: direction, conv_version: convVersion,
-                  cellCount: cells.length, newCount: pageCount, has_more: dl.has_more, next_conv_version: nextConv
-                });
+        let nextConv = dl.next_conv_version != null ? dl.next_conv_version : null
+        const cvs: number[] = []
+        for (const c of cells) {
+          const cvv = c.conversation && c.conversation.conv_version
+          if (cvv != null) cvs.push(Number(cvv))
+        }
+        let minCell = cvs.length ? Math.min(...cvs) : null
 
-                if (pageCount === 0 && pages > 0) {
-                  // Same ids returned -> the cursor was ignored. Probe (conv_version, direction)
-                  // combinations to find one that actually advances, then adopt it.
-                  var cands = [
-                    [minCell, 2], [nextConv, 2], [String(nextConv), 2], [nextConv, 1], [minCell, 1], [String(minCell), 2]
-                  ];
-                  var probes = [];
-                  var advanced = false;
-                  for (var p = 0; p < cands.length; p++) {
-                    var pdl = await fetchPage(cands[p][0], cands[p][1]);
-                    var pcells = pdl && pdl.cells ? pdl.cells : [];
-                    var pnew = 0, pfirst = null;
-                    for (var q = 0; q < pcells.length; q++) {
-                      var pc = pcells[q].conversation;
-                      if (!pc || !pc.conversation_id) continue;
-                      var pid = String(pc.conversation_id);
-                      if (!seenIds.has(pid)) pnew++;
-                      if (!pfirst) pfirst = pid;
-                    }
-                    probes.push({ conv_version: cands[p][0], direction: cands[p][1], cellCount: pcells.length, newCount: pnew, firstId: pfirst });
-                    if (pnew > 0 && !advanced) {
-                      advanced = true;
-                      goodDir = cands[p][1];
-                      direction = goodDir;
-                      dl = pdl;
-                      cells = pcells;
-                      nextConv = pdl.next_conv_version != null ? pdl.next_conv_version : null;
-                      var cvs2 = [];
-                      for (var v2 = 0; v2 < pcells.length; v2++) {
-                        var c2 = pcells[v2].conversation && pcells[v2].conversation.conv_version;
-                        if (c2 != null) cvs2.push(Number(c2));
-                      }
-                      minCell = cvs2.length ? Math.min.apply(null, cvs2) : null;
-                      for (var rc = 0; rc < pcells.length; rc++) pushCell(pcells[rc].conversation);
-                      debug.pages.push({ page: pages, direction: direction, conv_version: cands[p][0], cellCount: pcells.length, note: 'probe-adopted' });
-                    }
-                  }
-                  debug.page1Probes = probes;
-                  if (!advanced) break;
-                }
+        let pageCount = 0
+        for (const c of cells) pageCount += pushCell(c.conversation)
 
-                var hm = dl.has_more;
-                hasMore = hm === true || hm === 'true' || hm === 1 || hm === '1';
-                if (!hasMore && cells.length >= 50) hasMore = true;
-                if (hasMore) {
-                  var useCv = (minCell != null) ? minCell : nextConv;
-                  if (useCv == null && cells.length < 50) hasMore = false;
-                  else if (useCv != null) {
-                    convVersion = useCv;
-                    direction = (goodDir != null) ? goodDir : 2;
-                  } else {
-                    hasMore = false;
-                  }
-                }
-                pages++;
-              }
-              return { list: allConvs, debug: debug };
-            } catch (e) {
-              return { list: [], debug: { error: String(e) } };
+        debug.pages.push({
+          page: pages, direction: direction, conv_version: convVersion,
+          cellCount: cells.length, newCount: pageCount, has_more: dl.has_more, next_conv_version: nextConv
+        })
+
+        if (pageCount === 0 && pages > 0) {
+          // Same ids returned -> the cursor was ignored. Probe (conv_version, direction)
+          // combinations to find one that actually advances, then adopt it.
+          const cands: [any, any][] = [
+            [minCell, 2], [nextConv, 2], [String(nextConv), 2], [nextConv, 1], [minCell, 1], [String(minCell), 2]
+          ]
+          const probes: any[] = []
+          let advanced = false
+          for (const [pcv, pdir] of cands) {
+            const pdl = await fetchPage(pcv, pdir)
+            const pcells = pdl && pdl.cells ? pdl.cells : []
+            let pnew = 0
+            let pfirst: string | null = null
+            for (const pc of pcells) {
+              const pconv = pc.conversation
+              if (!pconv || !pconv.conversation_id) continue
+              const pid = String(pconv.conversation_id)
+              if (!seenIds.has(pid)) pnew++
+              if (!pfirst) pfirst = pid
             }
-        })()
-      `)
-      const raw = (result as any) || { list: [], debug: {} }
-      const list = raw.list || []
+            probes.push({ conv_version: pcv, direction: pdir, cellCount: pcells.length, newCount: pnew, firstId: pfirst })
+            if (pnew > 0 && !advanced) {
+              advanced = true
+              goodDir = pdir
+              direction = pdir
+              dl = pdl
+              cells = pcells
+              nextConv = pdl.next_conv_version != null ? pdl.next_conv_version : null
+              const cvs2: number[] = []
+              for (const c2 of pcells) {
+                const cv2 = c2.conversation && c2.conversation.conv_version
+                if (cv2 != null) cvs2.push(Number(cv2))
+              }
+              minCell = cvs2.length ? Math.min(...cvs2) : null
+              for (const rc of pcells) pushCell(rc.conversation)
+              debug.pages.push({ page: pages, direction: direction, conv_version: pcv, cellCount: pcells.length, note: 'probe-adopted' })
+            }
+          }
+          debug.page1Probes = probes
+          if (!advanced) break
+        }
+
+        const hm = dl.has_more
+        hasMore = hm === true || hm === 'true' || hm === 1 || hm === '1'
+        if (!hasMore && cells.length >= 50) hasMore = true
+        if (hasMore) {
+          const useCv = (minCell != null) ? minCell : nextConv
+          if (useCv == null && cells.length < 50) hasMore = false
+          else if (useCv != null) {
+            convVersion = useCv
+            direction = (goodDir != null) ? goodDir : 2
+          } else {
+            hasMore = false
+          }
+        }
+        pages++
+      }
+
+      const list = allConvs
       // Diagnostics: always dump the real pagination shape to the system temp
-      // folder so we can confirm the actual cursor/title field names offline
-      // (and replay it in unit tests) when the imported count is wrong.
+      // folder so we can confirm the actual cursor/title field names offline.
       try {
-        raw.debug.resolvedSample = list.slice(0, 30).map((c: any) => ({
+        debug.resolvedSample = list.slice(0, 30).map((c: any) => ({
           id: c.id,
           title: c.title,
           created_at: fmt(c._create) || '',
           updated_at: fmt(c._update) || ''
         }))
         const dumpPath = join(os.tmpdir(), `douxia-recent_conv-${Date.now()}.json`)
-        writeFileSync(dumpPath, JSON.stringify(raw.debug, null, 2))
+        writeFileSync(dumpPath, JSON.stringify(debug, null, 2))
         L.trace("ipc", `[import] dumped recent_conv diagnostics -> ${dumpPath}`)
       } catch { /* ignore */ }
+
       // Resolve titles + create time for conversations the list API left unnamed:
       // fetch the first (oldest) user message — Doubao displays that as the title
       // in the UI, and its create_time is the conversation's start time.
-      // Skip the expensive in-page fetch for conversations already imported with a
-      // real title (re-import optimization): reuse the stored title. Their
-      // created_at is already carried by the list API, and the sidebar/fiber pass
-      // supplies updated_at, so nothing is lost. (#3 incremental re-import)
+      // Skip the expensive fetch for conversations already imported with a
+      // real title (re-import optimization): reuse the stored title.
       const localTitles = opts?.localTitles
       for (const c of list) {
         if (importCancelled) break
@@ -1713,20 +1684,85 @@ export function registerIpcHandlers(): void {
     }
   }
 
+  // Fetch ALL messages of a conversation via the paginated /im/chain/single API
+  // (main process). This is the sole message source — it replaces the DOM scrape
+  // (Phase A), so import no longer needs a visible renderer.
+  async function fetchDoubaoMessages(
+    view: BrowserView,
+    id: string
+  ): Promise<{ messages: { role: 'user' | 'assistant'; content: string }[]; maxIdx: number; firstTime: string; lastTime: string }> {
+    const all: { idx: number; role: 'user' | 'assistant'; content: string; createTime: number }[] = []
+    const seen = new Set<string>()
+    let anchor = 9007199254740991
+    let hasMore = true
+    let pages = 0
+    let globalMaxIdx = 0
+    let firstCreate = 0
+    let lastCreate = 0
+    while (hasMore && pages < 50) {
+      const body = {
+        cmd: 3100,
+        uplink_body: {
+          pull_singe_chain_uplink_body: {
+            conversation_id: id,
+            anchor_index: anchor,
+            conversation_type: 3,
+            direction: 1,
+            limit: 20,
+            ext: {},
+            filter: { index_list: [] }
+          }
+        },
+        sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
+        channel: 2,
+        version: '1'
+      }
+      const data = await doubaoApiFetch(view, `/im/chain/single?${DOUBAO_QUERY_STR}`, body)
+      if (data.status_code && data.status_code !== 0) break
+      const msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || []
+      if (msgs.length === 0) break
+      for (const m of msgs) {
+        const mid = m.message_id
+        if (seen.has(mid)) continue
+        seen.add(mid)
+        let text = ''
+        try {
+          const c = JSON.parse(m.content || '{}')
+          text = c.text || ''
+        } catch (e) {
+          text = m.content || ''
+        }
+        if (!text) continue
+        const idx = parseInt(m.index_in_conv) || 0
+        const role = m.user_type === 1 ? 'user' : 'assistant'
+        const ct = m.create_time != null ? Number(m.create_time) : 0
+        all.push({ idx, role, content: text, createTime: ct })
+        if (idx > globalMaxIdx) globalMaxIdx = idx
+        if (firstCreate === 0 || (ct > 0 && ct < firstCreate)) firstCreate = ct
+        if (ct > lastCreate) lastCreate = ct
+      }
+      const minIdx = Math.min(...msgs.map((m: any) => parseInt(m.index_in_conv) || 0))
+      anchor = minIdx
+      const dl = data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body
+      hasMore = (dl && dl.has_more) !== false && msgs.length >= 20
+      pages++
+    }
+    all.sort((a, b) => a.idx - b.idx)
+    return {
+      messages: all.map((m) => ({ role: m.role, content: m.content })),
+      maxIdx: globalMaxIdx,
+      firstTime: firstCreate ? formatDoubaoTime(String(firstCreate)) : '',
+      lastTime: lastCreate ? formatDoubaoTime(String(lastCreate)) : ''
+    }
+  }
+
   // Shared flag to support cancelling an in-progress import (set by capture:cancel-import).
   let importCancelled = false
 
   ipcMain.handle('capture:cancel-import', async () => {
+    // Enumeration now runs in the main process (fetchDoubaoConversationList), so a
+    // single module flag is enough — there is no in-page loop to mirror into.
     importCancelled = true
-    // Mirror the flag into the live Doubao page so the in-page enumeration loop
-    // (which runs as a single executeJavaScript call) can break promptly instead
-    // of hanging on a network fetch.
-    try {
-      const v = (global as any).__doubaoView as BrowserView | null
-      if (v && !v.webContents.isDestroyed()) {
-        v.webContents.executeJavaScript('window.__douxiaImportCancelled = true').catch(() => {})
-      }
-    } catch { /* ignore */ }
     return ok({ cancelled: true })
   })
 
@@ -1745,44 +1781,24 @@ export function registerIpcHandlers(): void {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('capture:import-progress', { current: 0, total: 0, title: '正在准备导入…' })
       }
-      // Reset the in-page cancel flag so a previous cancellation doesn't leak in.
-      try {
-        if (doubaoView && !doubaoView.webContents.isDestroyed()) {
-          doubaoView.webContents.executeJavaScript('window.__douxiaImportCancelled = false').catch(() => {})
-        }
-      } catch { /* ignore */ }
       const _vis = mainWindow ? (() => { try { return (mainWindow as any).getBrowserViews().includes(doubaoView as any) } catch { return 'n/a' } })() : 'n/a'
       L.clog("ipc", `[import][checkpoint] start: mode=${importMode} viewVisible=${_vis}`)
       // Disable auto-capture during import to prevent title overwrites
       doubaoView.webContents.send('capture:set-auto', false)
 
-      // Ensure we're on doubao.com chat page
+      // Ensure we're on doubao.com so the session cookies are present and fresh
+      // (doubaoApiFetch reads them from the view's session).
       const currentUrl = doubaoView.webContents.getURL()
       if (!currentUrl.includes('doubao.com')) {
         await doubaoView.webContents.loadURL('https://www.doubao.com/chat/')
         await new Promise((r) => setTimeout(r, 3000))
       }
 
-      // ═══ No popup window ═══
-      // The doubao view is shown only during the DOM-scrape phase (see below) so
-      // Doubao's virtualized sidebar actually paints and lazy-loads all items; it
-      // is hidden again afterward. No separate occluding child window is used.
-      // Progress is surfaced through the main window's Vue progress bar
-      // (capture:import-progress).
-      doubaoView.webContents.setBackgroundThrottling(false)
-      // Give the view real dimensions so the page lays out its sidebar scroll
-      // container (the scrape script needs clientHeight > 100 to detect it). When
-      // the user is on another tab the view may have zero-size bounds, which would
-      // break virtual-scroll lazy loading; a non-zero size lets it work detached.
-      doubaoView.setBounds({ x: 0, y: 0, width: 900, height: 700 })
-
       // ═══ Enumerate ALL conversations via Doubao's `recent_conv` list API ═══
-      // Doubao's sidebar is virtualized, so DOM-scraping it in a hidden view only
-      // yields the initially-rendered items (~21). We paginate the `recent_conv`
-      // endpoint (the same one Doubao's web app uses) in-page — it inherits the
-      // session and needs no visible rendering, so it returns the FULL list with
-      // no popup. Mirrors tests/import-pagination.spec.ts. The DOM sidebar scrape
-      // below still runs as a secondary source / fallback (merged, deduped by id).
+      // Paginate the `recent_conv` endpoint (the same one Doubao's web app uses)
+      // via main-process Node fetch (doubaoApiFetch) using the view's session
+      // cookies. No visible rendering is required; the DOM sidebar scrape that used
+      // to run as a fallback is removed — this API list is the sole source.
       L.debug("ipc", '[import] Enumerating conversations via recent_conv API...')
       const apiConversations: { id: string; title: string; created_at?: string; updated_at?: string }[] =
         await fetchDoubaoConversationList(doubaoView, { localTitles: getLocalTitleMap() })
@@ -1796,458 +1812,12 @@ export function registerIpcHandlers(): void {
         mainWindow.webContents.send('capture:import-progress', { current: 0, total: apiConversations.length, title: '正在扫描会话列表…' })
       }
 
-      // Show the view during DOM scraping so Doubao's virtualized sidebar actually
-      // paints and lazy-loads all items on scroll. A detached/hidden view only
-      // renders the initial ~21 items, which is why only those got their real
-      // (fiber) titles — the rest fell back to first-message text.
-      // Show the view (add to main window) during DOM scraping so Doubao's
-      // virtualized sidebar paints and lazy-loads all items. BrowserView has no
-      // isVisible/show/hide; visibility is managed via add/removeBrowserView.
-      const mainWin = (global as any).__mainWindow as BrowserWindow | null
-      let _wasAdded = false
-      try { _wasAdded = !!mainWin && mainWin.getBrowserViews().includes(doubaoView as any) } catch { _wasAdded = false }
-      if (mainWin) {
-        const [sw, sh] = mainWin.getContentSize()
-        const sidebarWidth = 180
-        doubaoView.setBounds({ x: sidebarWidth, y: 48, width: sw - sidebarWidth, height: sh - 48 })
-        mainWin.addBrowserView(doubaoView)
-        mainWin.setTopBrowserView(doubaoView)
-      }
-      L.clog("ipc", `[import][checkpoint] view-shown: wasAdded=${_wasAdded}`)
-
-      // ═══ PHASE 2: DOM scraping with SCROLL ACCUMULATION ═══
-      // Doubao uses virtual scrolling — only ~20 items visible at a time.
-      // We scroll the sidebar incrementally and accumulate all discovered IDs.
-      // Uses WheelEvent (required for doubao virtual scroll to trigger lazy loading).
-      L.debug("ipc", '[import] Phase 2: DOM scraping with wheel-event scroll accumulation...')
-
-      // Pre-fetch local timestamps for early termination during scroll (full mode only)
-      const localTimestamps = getLocalTimestampMap()
-      L.debug("ipc", `[import] Local DB has ${localTimestamps.size} conversations with timestamps`)
-
-      // Initialize accumulation store on the page
-      await doubaoView.webContents.executeJavaScript(`window.__douxia_collected = {};`)
-
-      // Find scrollable sidebar container
-      const containerInfo = await doubaoView.webContents.executeJavaScript(`
-        (() => {
-          var anyLink = document.querySelector('a[href*="/chat/"]');
-          if (anyLink) {
-            var p = anyLink.parentElement;
-            while (p && p !== document.body) {
-              var style = window.getComputedStyle(p);
-              var oy = style.overflowY;
-              var sh = p.scrollHeight, ch = p.clientHeight;
-              var isScroller = sh > ch + 10 || oy === 'auto' || oy === 'scroll' || oy === 'overlay';
-              if (isScroller && ch > 50) {
-                var chatLinks = p.querySelectorAll('a[href*="/chat/"]');
-                if (chatLinks.length >= 2) {
-                  p.setAttribute('data-douxia-sidebar', 'true');
-                  return { found: true, strategy: 'parent-walk', scrollHeight: sh, clientHeight: ch, chatLinks: chatLinks.length, overflowY: oy, tag: p.tagName, className: (p.className || '').substring(0, 80) };
-                }
-              }
-              p = p.parentElement;
-            }
-          }
-          var allEls = document.querySelectorAll('div, nav, aside');
-          for (var el of allEls) {
-            var rect = el.getBoundingClientRect();
-            var style = window.getComputedStyle(el);
-            var oy = style.overflowY;
-            var sh = el.scrollHeight, ch = el.clientHeight;
-            if (
-              rect.left < 400 && rect.width > 50 && rect.width < 600 &&
-              rect.height > 100 &&
-              (sh > ch + 10 || oy === 'auto' || oy === 'scroll' || oy === 'overlay' || oy === 'hidden')
-            ) {
-              var chatLinks = el.querySelectorAll('a[href*="/chat/"]');
-              if (chatLinks.length >= 2) {
-                el.setAttribute('data-douxia-sidebar', 'true');
-                return { found: true, strategy: 'brute-force', scrollHeight: sh, clientHeight: ch, chatLinks: chatLinks.length };
-              }
-            }
-          }
-          // Fallback: if no scroll container found, use body
-          var bodyLinks = document.querySelectorAll('a[href*="/chat/"]');
-          if (bodyLinks.length >= 2) {
-            document.body.setAttribute('data-douxia-sidebar', 'true');
-            return { found: true, strategy: 'body-fallback', scrollHeight: document.documentElement.scrollHeight, clientHeight: window.innerHeight, chatLinks: bodyLinks.length };
-          }
-          return { found: false };
-        })()
-      `)
-      L.clog("ipc", '[import] Sidebar container:', JSON.stringify(containerInfo))
-
-      // Collect + scroll script using WheelEvent (required for doubao virtual scroll)
-      const collectAndScrollScript = `
-        (() => {
-          document.querySelectorAll('a[href*="/chat/"]').forEach(function(link) {
-            var href = link.getAttribute('href') || '';
-            var match = href.match(/\\/chat\\/(\\d+)/);
-            if (match) {
-              var id = match[1];
-              if (!window.__douxia_collected[id]) {
-                var title = (link.textContent || '').trim();
-                if (title && title.length < 200) {
-                  window.__douxia_collected[id] = { title: title };
-                }
-              }
-            }
-          });
-          var container = document.querySelector('[data-douxia-sidebar="true"]');
-          if (container) {
-            var step = Math.max(200, container.clientHeight * 0.5);
-            container.dispatchEvent(new WheelEvent('wheel', {
-              deltaY: step, deltaMode: 0, bubbles: true, cancelable: true
-            }));
-            container.scrollTop += step;
-            container.dispatchEvent(new Event('scroll', { bubbles: true }));
-          }
-          return Object.keys(window.__douxia_collected).length;
-        })()
-      `
-
-      // Scroll to top first
-      if (containerInfo.found) {
-        await doubaoView.webContents.executeJavaScript(`
-          void (() => {
-            var c = document.querySelector('[data-douxia-sidebar="true"]');
-            if (c && c !== document.body) {
-              c.scrollTop = 0;
-              c.dispatchEvent(new WheelEvent('wheel', { deltaY: -9999, deltaMode: 0, bubbles: true }));
-            } else {
-              window.scrollTo(0, 0);
-            }
-          })()
-        `)
-        await new Promise((r) => setTimeout(r, 800))
-      }
-
-      // Collect from initial position
-      let totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
-      L.clog("ipc", `[import] Initial collection: ${totalCollected} conversations`)
-
-      // Check if we can skip scrolling (full mode only)
-      let scrollEarlyStop = false
-      if (!titlesOnly && !messagesOnly && totalCollected > 0 && localTimestamps.size > 0) {
-        // Full mode: early stop check
-        const localTsJson = JSON.stringify(Object.fromEntries(localTimestamps))
-        const canStop = await doubaoView.webContents.executeJavaScript(`
-          (() => {
-            var localTs = ${localTsJson};
-            var links = document.querySelectorAll('a[href*="/chat/"]');
-            for (var link of links) {
-              var href = link.getAttribute('href') || '';
-              var m = href.match(/\\/chat\\/(\\d+)/);
-              if (!m) continue;
-              if (!localTs[m[1]]) return -1;
-            }
-            var lastLinks = Array.from(links).slice(-5);
-            var matched = 0;
-            for (var link of lastLinks) {
-              var href = link.getAttribute('href') || '';
-              var m = href.match(/\\/chat\\/(\\d+)/);
-              if (!m) continue;
-              var convId = m[1];
-              if (!localTs[convId]) continue;
-              var fiberKey = Object.keys(link).find(function(k) { return k.startsWith('__reactFiber'); });
-              if (!fiberKey) continue;
-              try {
-                var fiber = link[fiberKey];
-                var f = fiber;
-                for (var d = 0; d < 15 && f; d++) {
-                  if (f.memoizedProps) {
-                    var data = f.memoizedProps.conversation || f.memoizedProps.item || f.memoizedProps.data;
-                    if (data && data.conversation_id && data.update_time) {
-                      var ut = String(data.update_time);
-                      var ms = ut.length <= 10 ? Number(ut) * 1000 : Number(ut);
-                      var dt = new Date(ms);
-                      var pad = function(n) { return n.toString().padStart(2, '0'); };
-                      var ts = dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) + ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes()) + ':' + pad(dt.getSeconds());
-                      if (localTs[convId] === ts) matched++;
-                      break;
-                    }
-                  }
-                  f = f.return;
-                }
-              } catch(e) {}
-            }
-            return matched;
-          })()
-        `)
-        scrollEarlyStop = canStop >= 2
-        if (scrollEarlyStop) {
-          L.clog("ipc", `[import] Early stop: last visible items match local DB, skipping scroll`)
-        }
-      }
-
-      if (containerInfo.found && !scrollEarlyStop) {
-        let noChangeRounds = 0
-        let previousCount = totalCollected
-        let expandAttempts = 0
-        const MAX_EXPAND = 5
-        const MAX_ROUNDS = titlesOnly || messagesOnly ? 500 : 500
-
-        for (let attempt = 0; attempt < MAX_ROUNDS; attempt++) {
-          await new Promise((r) => setTimeout(r, 400))
-          totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
-
-          if (totalCollected === previousCount) {
-            noChangeRounds++
-
-            if (noChangeRounds === 1) {
-              const scrollInfo = await doubaoView.webContents.executeJavaScript(`
-                (() => {
-                  var c = document.querySelector('[data-douxia-sidebar="true"]');
-                  if (!c || c === document.body) return 'body scroll, links=' + document.querySelectorAll('a[href*="/chat/"]').length;
-                  return 'scrollTop=' + c.scrollTop + ' scrollHeight=' + c.scrollHeight + ' clientHeight=' + c.clientHeight + ' links=' + document.querySelectorAll('a[href*="/chat/"]').length;
-                })()
-              `)
-              L.clog("ipc", `[import] Scroll stalled: ${scrollInfo}, collected: ${totalCollected}`)
-
-              // Aggressive wheel burst to trigger virtual scroll
-              await doubaoView.webContents.executeJavaScript(`
-                void (() => {
-                  var c = document.querySelector('[data-douxia-sidebar="true"]');
-                  if (!c) return;
-                  for (var i = 0; i < 10; i++) {
-                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, deltaMode: 0, bubbles: true, cancelable: true }));
-                  }
-                  if (c !== document.body) {
-                    c.scrollTop = c.scrollHeight;
-                  } else {
-                    window.scrollTo(0, document.documentElement.scrollHeight);
-                  }
-                  c.dispatchEvent(new Event('scroll', { bubbles: true }));
-                })()
-              `)
-              await new Promise((r) => setTimeout(r, 1500))
-              totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
-              if (totalCollected > previousCount) {
-                previousCount = totalCollected
-                noChangeRounds = 0
-                continue
-              }
-            }
-
-            // Try expanding collapsed sections when scroll stalls
-            if (noChangeRounds === 4 && expandAttempts < MAX_EXPAND) {
-              expandAttempts++
-              const countBefore = totalCollected
-              await doubaoView.webContents.executeJavaScript(`
-                (() => {
-                  var container = document.querySelector('[data-douxia-sidebar="true"]') || document.body;
-                  var btns = container.querySelectorAll('button, [role="button"]');
-                  for (var btn of btns) {
-                    var text = (btn.textContent || '').trim();
-                    var rect = btn.getBoundingClientRect();
-                    if (rect.left > 500 || rect.width > 300 || rect.height > 50 || text.length > 20) continue;
-                    var lc = text.toLowerCase();
-                    if (lc === '\\u52a0\\u8f7d\\u66f4\\u591a' || lc === '\\u67e5\\u770b\\u66f4\\u591a' ||
-                        lc === '\\u5c55\\u5f00' || lc === '\\u66f4\\u591a' ||
-                        lc === 'load more' || lc === 'show more') {
-                      btn.click();
-                    }
-                  }
-                })()
-              `)
-              await new Promise((r) => setTimeout(r, 2000))
-              // Scroll to bottom with wheel burst
-              await doubaoView.webContents.executeJavaScript(`
-                void (() => {
-                  var c = document.querySelector('[data-douxia-sidebar="true"]');
-                  if (!c) return;
-                  for (var i = 0; i < 5; i++) {
-                    c.dispatchEvent(new WheelEvent('wheel', { deltaY: 500, deltaMode: 0, bubbles: true }));
-                  }
-                  if (c !== document.body) {
-                    c.scrollTop = c.scrollHeight;
-                  } else {
-                    window.scrollTo(0, document.documentElement.scrollHeight);
-                  }
-                })()
-              `)
-              await new Promise((r) => setTimeout(r, 1000))
-              totalCollected = await doubaoView.webContents.executeJavaScript(collectAndScrollScript)
-              if (totalCollected > countBefore) {
-                L.debug("ipc", `[import] Expand attempt ${expandAttempts}: found ${totalCollected - countBefore} new items (total: ${totalCollected})`)
-                previousCount = totalCollected
-                noChangeRounds = 0
-                continue
-              } else {
-                L.debug("ipc", `[import] Expand attempt ${expandAttempts}: no new items`)
-              }
-            }
-
-            if (noChangeRounds >= (titlesOnly || messagesOnly ? 12 : 8)) {
-              L.debug("ipc", `[import] Scroll complete after ${attempt} rounds. Total: ${totalCollected}`)
-              break
-            }
-          } else {
-            noChangeRounds = 0
-            if (attempt % 10 === 0) {
-              L.debug("ipc", `[import] Scroll #${attempt}: ${totalCollected} items (+${totalCollected - previousCount})`)
-            }
-            previousCount = totalCollected
-
-            // Full mode early stop: check if bottom items match local DB
-            if (!titlesOnly && !messagesOnly && localTimestamps.size > 0 && attempt > 5) {
-              const localTsJson = JSON.stringify(Object.fromEntries(localTimestamps))
-              const canStop = await doubaoView.webContents.executeJavaScript(`
-                (() => {
-                  var localTs = ${localTsJson};
-                  var links = document.querySelectorAll('a[href*="/chat/"]');
-                  for (var link of links) {
-                    var href = link.getAttribute('href') || '';
-                    var m = href.match(/\\/chat\\/(\\d+)/);
-                    if (!m) continue;
-                    if (!localTs[m[1]]) return -1;
-                  }
-                  var lastLinks = Array.from(links).slice(-5);
-                  var matched = 0;
-                  for (var link of lastLinks) {
-                    var href = link.getAttribute('href') || '';
-                    var m = href.match(/\\/chat\\/(\\d+)/);
-                    if (!m) continue;
-                    var convId = m[1];
-                    if (!localTs[convId]) continue;
-                    var fiberKey = Object.keys(link).find(function(k) { return k.startsWith('__reactFiber'); });
-                    if (!fiberKey) continue;
-                    try {
-                      var fiber = link[fiberKey];
-                      var f = fiber;
-                      for (var d = 0; d < 15 && f; d++) {
-                        if (f.memoizedProps) {
-                          var data = f.memoizedProps.conversation || f.memoizedProps.item || f.memoizedProps.data;
-                          if (data && data.conversation_id && data.update_time) {
-                            var ut = String(data.update_time);
-                            var ms = ut.length <= 10 ? Number(ut) * 1000 : Number(ut);
-                            var dt = new Date(ms);
-                            var pad = function(n) { return n.toString().padStart(2, '0'); };
-                            var ts = dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) + ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes()) + ':' + pad(dt.getSeconds());
-                            if (localTs[convId] === ts) matched++;
-                            break;
-                          }
-                        }
-                        f = f.return;
-                      }
-                    } catch(e) {}
-                  }
-                  return matched;
-                })()
-              `)
-              if (canStop >= 2) {
-                L.clog("ipc", `[import] Scroll early stop at ${totalCollected} items: bottom items match local DB`)
-                break
-              }
-            }
-          }
-        }
-      }
-
-      // Get final accumulated results
-      const domItems: { id: string; title: string }[] = await doubaoView.webContents.executeJavaScript(`
-        (() => {
-          var result = Object.entries(window.__douxia_collected).map(function(e) {
-            var val = e[1];
-            if (typeof val === 'string') return { id: e[0], title: val };
-            return { id: e[0], title: val.title || '' };
-          });
-          delete window.__douxia_collected;
-          return result;
-        })()
-      `)
-      L.clog("ipc", `[import] DOM scraping found ${domItems.length} conversations (after scroll)`)
-
-      // ═══ PHASE 2.5: Extract React Fiber data from chat links ═══
-      // Each sidebar link's React Fiber contains conversation metadata including update_time
-      L.clog("ipc", '[import] Phase 2.5: Extracting React Fiber metadata...')
-      const fiberData: { id: string; name: string; update_time: string; bot_id: string; pinned: boolean; conversation_type: number }[] =
-        await doubaoView.webContents.executeJavaScript(`
-          (() => {
-            var results = [];
-            var links = document.querySelectorAll('a[href*="/chat/"]');
-            for (var i = 0; i < links.length; i++) {
-              var link = links[i];
-              var href = link.getAttribute('href') || '';
-              var m = href.match(/\\/chat\\/(\\d+)/);
-              if (!m) continue;
-              // Find React fiber key on the element
-              var fiberKey = Object.keys(link).find(function(k) {
-                return k.startsWith('__reactFiber');
-              });
-              if (!fiberKey) continue;
-              try {
-                var fiber = link[fiberKey];
-                // Walk up fiber tree to find parent with conversation/item/data prop
-                var f = fiber;
-                for (var d = 0; d < 15 && f; d++) {
-                  if (f.memoizedProps) {
-                    var data = f.memoizedProps.conversation || f.memoizedProps.item || f.memoizedProps.data;
-                    if (data && data.conversation_id) {
-                      results.push({
-                        id: String(data.conversation_id),
-                        name: data.name || '',
-                        update_time: String(data.update_time || ''),
-                        bot_id: String(data.bot_id || ''),
-                        pinned: !!data.pinned,
-                        conversation_type: data.conversation_type || 0
-                      });
-                      break;
-                    }
-                  }
-                  f = f.return;
-                }
-              } catch(e) {}
-            }
-            return results;
-          })()
-        `)
-      L.clog("ipc", `[import] React Fiber extracted metadata for ${fiberData.length} conversations`)
-
-      // Build fiber lookup map by conversation ID
-      const fiberMap = new Map<string, typeof fiberData[0]>()
-      for (const fd of fiberData) {
-        fiberMap.set(fd.id, fd)
-      }
-
-      // ═══ MERGE: API results + DOM results + Fiber data ═══
-      const mergedMap = new Map<string, { id: string; title: string; created_at?: string; updated_at?: string }>()
-
-      for (const item of apiConversations) {
-        mergedMap.set(item.id, item)
-      }
-      for (const item of domItems) {
-        const existing = mergedMap.get(item.id)
-        if (existing) {
-          // Don't let an empty DOM title blank a title already resolved from the
-          // API (API now derives unnamed-conversation titles from the first message).
-          if (item.title) existing.title = item.title
-        } else {
-          mergedMap.set(item.id, { id: item.id, title: item.title })
-        }
-      }
-      // Enrich with fiber data (update_time is a unix timestamp in seconds)
-      for (const [id, entry] of mergedMap) {
-        const fiber = fiberMap.get(id)
-        if (fiber) {
-          if (fiber.name) entry.title = fiber.name
-          if (fiber.update_time && /^\d{10,13}$/.test(fiber.update_time)) {
-            const ms = fiber.update_time.length <= 10 ? Number(fiber.update_time) * 1000 : Number(fiber.update_time)
-            const dt = new Date(ms)
-            const pad = (n: number) => n.toString().padStart(2, '0')
-            const ts = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`
-            // DEBUG: log when fiber overrides API timestamp
-            if (entry.updated_at && entry.updated_at !== ts) {
-              L.debug("ipc", `[import] MERGE: "${entry.title}" API_ts=${entry.updated_at} FIBER_ts=${ts} (FIBER OVERRIDES)`)
-            }
-            entry.updated_at = ts
-            if (!entry.created_at) entry.created_at = ts
-          }
-        }
-      }
-
-      const sidebarItems = Array.from(mergedMap.values())
+      // ═══ ENUMERATION (sole source) ═══
+      // The Doubao IM recent_conv API (paginated in fetchDoubaoConversationList) is
+      // the only source of conversations now. The old DOM sidebar scroll + React
+      // Fiber extraction required the view on-screen (UI switch) and slow scrolling;
+      // both are removed.
+      const sidebarItems = apiConversations
 
       // Normalize scraped titles: doubao sidebar anchors can repeat the
       // conversation name N times in their textContent ("NameNameName"),
@@ -2256,26 +1826,17 @@ export function registerIpcHandlers(): void {
         si.title = normalizeConversationTitle(si.title || '') || '未命名对话'
       }
 
-      // CHECKPOINT: title + timestamp coverage after merging API / DOM / Fiber.
-      // `fiberRealTitles` is the decisive metric for the "wrong title" issue:
-      // it counts conversations whose REAL title (from the sidebar DOM fiber)
-      // we actually captured. With the view shown during scrape this should
-      // approach the full merged count; if it stays near ~21 the sidebar still
-      // isn't rendering all items. `withUpdatedAt` confirms the time fix.
+      // CHECKPOINT: title + timestamp coverage after API enumeration.
       const _withTitle = sidebarItems.filter((s) => s.title).length
       const _withUpdated = sidebarItems.filter((s) => s.updated_at).length
-      const _fiberReal = fiberData.filter((f) => f.name).length
-      L.clog("ipc", `[import][checkpoint] after-merge: merged=${sidebarItems.length} withTitle=${_withTitle} withUpdatedAt=${_withUpdated} fiberRealTitles=${_fiberReal} domTitled=${domItems.filter((d) => d.title).length}`)
+      L.clog("ipc", `[import][checkpoint] after-merge: merged=${sidebarItems.length} withTitle=${_withTitle} withUpdatedAt=${_withUpdated}`)
 
-      // Comprehensive offline-analysis dump: full merged list + raw DOM/fiber so
-      // the import can be replayed/verified in unit tests without re-importing.
+      // Comprehensive offline-analysis dump so the import can be replayed/verified.
       try {
         const mergedDump = join(os.tmpdir(), `douxia-import-merged-${Date.now()}.json`)
         writeFileSync(mergedDump, JSON.stringify({
           capturedAt: new Date().toISOString(),
           sidebarItems: sidebarItems.map((s: any) => ({ id: s.id, title: s.title, updated_at: s.updated_at, created_at: s.created_at })),
-          domItems: domItems.map((d: any) => ({ id: d.id, title: d.title })),
-          fiberCount: fiberData.length,
           apiCount: apiConversations.length
         }, null, 2))
         L.trace("ipc", `[import] dumped merged import state -> ${mergedDump}`)
@@ -2285,16 +1846,9 @@ export function registerIpcHandlers(): void {
         return fail('NO_CONVERSATIONS', '\u672a\u5728\u4fa7\u8fb9\u680f\u4e2d\u53d1\u73b0\u5bf9\u8bdd\u3002\u8bf7\u786e\u4fdd\u5df2\u767b\u5f55\u8c46\u5305\u5e76\u6253\u5f00\u804a\u5929\u9875\u9762\u3002')
       }
 
-      // Keep API/sidebar natural order — Doubao's sidebar is newest-first,
+      // Keep API natural order — Doubao's sidebar is newest-first,
       // so we can break early when we find the first unchanged conversation.
-      // No sort needed — the merge Map preserves insertion order from API.
-
-      L.clog("ipc", `[import] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
-
-      // Restore the view's prior visibility — the scrape needed it painted.
-      if (!_wasAdded && mainWin) {
-        try { mainWin.removeBrowserView(doubaoView) } catch { /* ignore */ }
-      }
+      L.clog("ipc", `[import] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length})`)
 
       if (importCancelled) {
         L.clog("ipc", '[import] Cancelled before writes; aborting')
@@ -2398,56 +1952,50 @@ export function registerIpcHandlers(): void {
             const largeConv = skipLimit === 200 && existingConv.message_count >= 200
             if (!largeConv) {
               try {
-                const apiResult = await doubaoView.webContents.executeJavaScript(`
-                  (async () => {
-                    try {
-                      var body = {
-                        cmd: 3100,
-                        uplink_body: {
-                          pull_singe_chain_uplink_body: {
-                            conversation_id: '${item.id}',
-                            anchor_index: 9007199254740991,
-                            conversation_type: 3,
-                            direction: 1,
-                            limit: ${skipLimit},
-                            ext: {},
-                            filter: { index_list: [] }
-                          }
-                        },
-                        sequence_id: crypto.randomUUID(),
-                        channel: 2,
-                        version: '1'
-                      };
-                      var resp = await fetch('/im/chain/single?version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version', {
-                        method: 'POST',
-                        credentials: 'include',
-                        headers: {
-                          'Content-Type': 'application/json; encoding=utf-8',
-                          'Agw-Js-Conv': 'str'
-                        },
-                        body: JSON.stringify(body)
-                      });
-                      var data = await resp.json();
-                      var msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || [];
-                      if (msgs.length === 0) return JSON.stringify({ maxIdx: 0, count: 0, content: '' });
-                      var maxIdx = 0;
-                      var newestContent = '';
-                      for (var i = 0; i < msgs.length; i++) {
-                        var idx = parseInt(msgs[i].index_in_conv) || 0;
-                        if (idx > maxIdx) {
-                          maxIdx = idx;
-                          var c = msgs[i].content;
-                          newestContent = (typeof c === 'string') ? c : JSON.stringify(c || '');
-                        }
-                      }
-                      return JSON.stringify({ maxIdx: maxIdx, count: msgs.length, content: newestContent });
-                    } catch(e) { return JSON.stringify({ maxIdx: -1, count: -1, content: '' }); }
-                  })()
-                `)
-                const parsed = JSON.parse(apiResult)
-                apiMaxIdx = parsed.maxIdx
-                apiCount = parsed.count
-                apiNewestContent = parsed.content
+                const data = await doubaoApiFetch(doubaoView, `/im/chain/single?${DOUBAO_QUERY_STR}`, {
+                  cmd: 3100,
+                  uplink_body: {
+                    pull_singe_chain_uplink_body: {
+                      conversation_id: item.id,
+                      anchor_index: 9007199254740991,
+                      conversation_type: 3,
+                      direction: 1,
+                      limit: skipLimit,
+                      ext: {},
+                      filter: { index_list: [] }
+                    }
+                  },
+                  sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
+                  channel: 2,
+                  version: '1'
+                })
+                const msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || []
+                if (data.status_code && data.status_code !== 0) {
+                  // Error envelope (e.g. session expired): treat as UNKNOWN rather
+                  // than "unchanged" — otherwise a transient failure would mark the
+                  // first conversation unchanged and silently skip the whole import.
+                  apiMaxIdx = -1
+                  apiCount = -1
+                  apiNewestContent = ''
+                } else if (msgs.length === 0) {
+                  apiMaxIdx = 0
+                  apiCount = 0
+                  apiNewestContent = ''
+                } else {
+                  let maxIdx = 0
+                  let newestContent = ''
+                  for (const m of msgs) {
+                    const idx = parseInt(m.index_in_conv) || 0
+                    if (idx > maxIdx) {
+                      maxIdx = idx
+                      const c = m.content
+                      newestContent = (typeof c === 'string') ? c : JSON.stringify(c || '')
+                    }
+                  }
+                  apiMaxIdx = maxIdx
+                  apiCount = msgs.length
+                  apiNewestContent = newestContent
+                }
               } catch { apiMaxIdx = -1; apiCount = -1; apiNewestContent = '' }
             }
 
@@ -2488,235 +2036,29 @@ export function registerIpcHandlers(): void {
           }
 
           const convUrl = `https://www.doubao.com/chat/${item.id}`
-          try {
-            // Use loadURL for reliable navigation — sidebar click doesn't work
-            // when BrowserView is hidden (Doubao's SPA router ignores clicks)
-            await doubaoView.webContents.loadURL(convUrl)
-            L.clog("ipc", `[import] Nav to "${item.title}": loadURL`)
-          } catch (e) {
-            L.clog("ipc", `[import] Nav error for "${item.title}": ${e}`)
-            errors.push(`${item.title}: navigation failed`)
-            continue
-          }
-
-          // Wait for page to load after full navigation
-          await new Promise((r) => setTimeout(r, 3000))
-
-          // Wait for content to render — poll for message elements
-          // Use stabilization: wait until message count stops changing
+          // Fetch ALL messages via the Doubao IM API (main process). No navigation,
+          // no DOM scraping, no renderer dependency — this replaces the old
+          // loadURL + 3s wait + DOM Phase A + in-page Phase B pipeline entirely.
           let messages: { role: 'user' | 'assistant'; content: string }[] = []
           let maxMsgIndex = 0
-          let pageTimestamp = ''
-          let prevMsgCount = 0
-          let stableRounds = 0
-
-          // Script to scrape currently visible messages from virtual list
-          const scrapeVisibleMsgs = `
-            (() => {
-              var msgs = [];
-
-              // Use .list_items as readiness signal (not URL — Doubao may not update URL)
-              var listItems = document.querySelector('.list_items');
-              if (!listItems) return { msgs: [], timestamp: '', ready: false, debug: 'no .list_items' };
-
-              var rows = listItems.children;
-              var totalChildren = rows.length;
-              var skippedIndicators = 0;
-              var skippedShort = 0;
-              for (var i = 0; i < rows.length; i++) {
-                var row = rows[i];
-                var text = (row.textContent || '').trim();
-                if (text.length < 2) { skippedShort++; continue; }
-                if (row.innerHTML.indexOf('v_list_top_indicator') !== -1) { skippedIndicators++; continue; }
-                if (row.innerHTML.indexOf('v_list_bottom_indicator') !== -1) { skippedIndicators++; continue; }
-                var role = 'user';
-                if (row.querySelector('[data-copy-telemetry]')) role = 'assistant';
-                msgs.push({ role: role, content: text.slice(0, 30000) });
-              }
-
-              // Fallback: scrollable container approach
-              if (msgs.length === 0) {
-                var mainArea = document.querySelector('main') || document.body;
-                var allDivs = mainArea.querySelectorAll('div');
-                for (var ci = 0; ci < allDivs.length; ci++) {
-                  var c = allDivs[ci];
-                  var style = window.getComputedStyle(c);
-                  if (c.scrollHeight > c.clientHeight + 50 &&
-                      (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay') &&
-                      c.clientHeight > 200) {
-                    var chatLinks = c.querySelectorAll('a[href*="/chat/"]');
-                    if (chatLinks.length === 0) {
-                      var li = c.querySelector('.list_items');
-                      if (li) {
-                        var rs = li.children;
-                        for (var ri = 0; ri < rs.length; ri++) {
-                          var r = rs[ri];
-                          var t = (r.textContent || '').trim();
-                          if (t.length < 2) continue;
-                          if (r.innerHTML.indexOf('v_list_top_indicator') !== -1) continue;
-                          if (r.innerHTML.indexOf('v_list_bottom_indicator') !== -1) continue;
-                          var rl = 'user';
-                          if (r.querySelector('[data-copy-telemetry]')) rl = 'assistant';
-                          msgs.push({ role: rl, content: t.slice(0, 30000) });
-                        }
-                      }
-                      break;
-                    }
-                  }
-                }
-              }
-
-              var timestamp = '';
-              var mainArea2 = document.querySelector('main') || document.body;
-              var timeEls = mainArea2.querySelectorAll('time, [class*="time"], [class*="date"], [class*="timestamp"], [data-time]');
-              for (var te = 0; te < timeEls.length; te++) {
-                var dt = timeEls[te].getAttribute('datetime') || timeEls[te].getAttribute('data-time') || timeEls[te].textContent || '';
-                if (dt && dt.trim()) { timestamp = dt.trim(); }
-              }
-
-              return { msgs: msgs, timestamp: timestamp, debug: 'children=' + totalChildren + ' indicators=' + skippedIndicators + ' short=' + skippedShort };
-            })()
-          `
-
-          // Phase A: Wait for initial content to appear
-          let listItemsFound = false
-          for (let wait = 0; wait < 15; wait++) {
-            await new Promise((r) => setTimeout(r, 2000))
-            try {
-              const scrapeResult = await doubaoView.webContents.executeJavaScript(scrapeVisibleMsgs)
-              messages = scrapeResult.msgs || []
-              pageTimestamp = scrapeResult.timestamp || ''
-              if (scrapeResult.ready !== false) listItemsFound = true
-              L.clog("ipc", `[import] Phase A round ${wait}: msgs=${messages.length}, ${scrapeResult.debug || ''}, listItems=${listItemsFound}`)
-            } catch (e) {
-              L.clog("ipc", `[import] Phase A round ${wait}: error=${e}`)
-              messages = []
-            }
-            if (messages.length > 0) {
-              if (messages.length === prevMsgCount) {
-                stableRounds++
-                if (stableRounds >= 2) break
-              } else {
-                stableRounds = 0
-                prevMsgCount = messages.length
-              }
-            }
-            // If list_items found but no messages yet, keep waiting (virtual list still loading)
+          let apiFirstTime = ''
+          let apiLastTime = ''
+          try {
+            const apiResult = await fetchDoubaoMessages(doubaoView, item.id)
+            messages = apiResult.messages
+            maxMsgIndex = apiResult.maxIdx
+            apiFirstTime = apiResult.firstTime
+            apiLastTime = apiResult.lastTime
+            L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: API msgs=${messages.length} maxIdx=${apiResult.maxIdx} for "${item.title}"`)
+          } catch (e) {
+            L.clog("ipc", `[import] API message fetch failed for "${item.title}": ${e}`)
           }
 
-          L.clog("ipc", `[import] Phase A done: "${item.title}" msgs=${messages.length}, listItemsFound=${listItemsFound}`)
-
-          // Phase B: Direct API call for complete message history
-          // Doubao virtualizes chat messages so DOM scraping only gets a few.
-          // Instead, call /im/chain/single API directly from page context
-          // (inherits session cookies), paginating to collect all messages.
-          // Key header: Agw-Js-Conv: str — tells server to accept/return JSON.
-          if (messages.length > 0 || listItemsFound) {
-            try {
-              const apiResult: { messages: { role: string; content: string }[]; maxIdx: number } = await doubaoView.webContents.executeJavaScript(`
-                (async () => {
-                  try {
-                    var all = [];
-                    var seen = new Set();
-                    var anchor = 9007199254740991;
-                    var hasMore = true;
-                    var pages = 0;
-                    var globalMaxIdx = 0;
-
-                    while (hasMore && pages < 50) {
-                      var body = {
-                        cmd: 3100,
-                        uplink_body: {
-                          pull_singe_chain_uplink_body: {
-                            conversation_id: '${item.id}',
-                            anchor_index: anchor,
-                            conversation_type: 3,
-                            direction: 1,
-                            limit: 20,
-                            ext: {},
-                            filter: { index_list: [] }
-                          }
-                        },
-                        sequence_id: crypto.randomUUID(),
-                        channel: 2,
-                        version: '1'
-                      };
-
-                      var resp = await fetch('/im/chain/single?version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version', {
-                        method: 'POST',
-                        credentials: 'include',
-                        headers: {
-                          'Content-Type': 'application/json; encoding=utf-8',
-                          'Agw-Js-Conv': 'str'
-                        },
-                        body: JSON.stringify(body)
-                      });
-
-                      var data = await resp.json();
-                      if (data.status_code && data.status_code !== 0) break;
-
-                      var msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || [];
-                      if (msgs.length === 0) break;
-
-                      for (var mi = 0; mi < msgs.length; mi++) {
-                        var m = msgs[mi];
-                        if (seen.has(m.message_id)) continue;
-                        seen.add(m.message_id);
-
-                        var text = '';
-                        try {
-                          var c = JSON.parse(m.content || '{}');
-                          text = c.text || '';
-                        } catch(e) {
-                          text = m.content || '';
-                        }
-                        if (!text) continue;
-
-                        all.push({
-                          idx: parseInt(m.index_in_conv) || 0,
-                          role: m.user_type === 1 ? 'user' : 'assistant',
-                          content: text
-                        });
-                        if (all[all.length - 1].idx > globalMaxIdx) globalMaxIdx = all[all.length - 1].idx;
-                      }
-
-                      var minIdx = Math.min.apply(null, msgs.map(function(m) { return parseInt(m.index_in_conv) || 0; }));
-                      anchor = minIdx;
-                      hasMore = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.has_more) !== false && msgs.length >= 20;
-                      pages++;
-                    }
-
-                    all.sort(function(a, b) { return a.idx - b.idx; });
-                    return { messages: all.map(function(m) { return { role: m.role, content: m.content }; }), maxIdx: globalMaxIdx };
-                  } catch(e) {
-                    return { messages: [], maxIdx: 0 };
-                  }
-                })()
-              `)
-
-              if (apiResult.messages.length > messages.length) {
-                L.clog("ipc", `[import] API fetch: ${messages.length} → ${apiResult.messages.length} messages for "${item.title}" (maxIdx=${apiResult.maxIdx})`)
-                messages = apiResult.messages.map((m: any) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
-                maxMsgIndex = apiResult.maxIdx
-              }
-              L.clog("ipc", `[import] Phase B: "${item.title}" api_msgs=${apiResult.messages.length} maxIdx=${apiResult.maxIdx}`)
-            } catch (e) {
-              L.clog("ipc", `[import] API fetch failed for "${item.title}": ${e}, keeping Phase A results`)
-            }
-          }
-
-          // Determine timestamps: prefer fiber update_time (already parsed in merge step) > page timestamp
+          // Determine timestamps: prefer item times from enumeration > message API
           let createdAt: string | undefined = item.created_at
           let updatedAt: string | undefined = item.updated_at
-
-          if (!updatedAt && pageTimestamp) {
-            try {
-              const parsed = new Date(pageTimestamp)
-              if (!isNaN(parsed.getTime())) {
-                updatedAt = parsed.toISOString().replace('T', ' ').slice(0, 19)
-              }
-            } catch { /* ignore */ }
-          }
+          if (!createdAt && apiFirstTime) createdAt = apiFirstTime
+          if (!updatedAt && apiLastTime) updatedAt = apiLastTime
           if (!createdAt && updatedAt) createdAt = updatedAt
           if (!updatedAt && createdAt) updatedAt = createdAt
 
