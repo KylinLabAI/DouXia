@@ -46,7 +46,9 @@ import {
   resetPromptTemplate,
   getPrompt,
   purgeAllDeletedConversations,
-  getDb
+  getDb,
+  getNewestMessageContent,
+  updateMaxMsgIndex
 } from './database'
 import { getEngine, getAllEngines, getAllVendorInfo } from './engines/registry'
 import {
@@ -2377,59 +2379,95 @@ export function registerIpcHandlers(): void {
               L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: TITLE FIX "${existingConv.title}" → "${item.title}"`)
             }
 
-            // Quick API check: get max message index to detect new messages.
-            // Doubao's update_time from Fiber/API is unreliable — it doesn't
-            // always update when new messages are added. So we compare actual
-            // message count instead. Only requests 1 message (limit:1) per conversation.
+            // Quick API check to detect new messages. Doubao's update_time from
+            // Fiber/API is unreliable, so we compare actual message data.
+            //  - Fast path: if the conversation already has a stored max_msg_index,
+            //    compare it against the server's max index (reliable, cheap — 1 message).
+            //  - Legacy fallback: imports created before the max_msg_index column existed
+            //    have max_msg_index = 0 and would always look "changed". For those we fetch
+            //    message_count + 1 messages and compare BOTH the count (more than we have ⇒
+            //    new messages) AND the newest message content. Requiring the count to match
+            //    before trusting content means we never silently skip a conversation that
+            //    merely gained a new — even identical-text — trailing message.
+            // Very large conversations (≥200 messages) are re-scraped unconditionally; they
+            // self-heal max_msg_index on that pass and use the fast index path afterwards.
             let apiMaxIdx = -1
-            try {
-              apiMaxIdx = await doubaoView.webContents.executeJavaScript(`
-                (async () => {
-                  try {
-                    var body = {
-                      cmd: 3100,
-                      uplink_body: {
-                        pull_singe_chain_uplink_body: {
-                          conversation_id: '${item.id}',
-                          anchor_index: 9007199254740991,
-                          conversation_type: 3,
-                          direction: 1,
-                          limit: 1,
-                          ext: {},
-                          filter: { index_list: [] }
+            let apiCount = -1
+            let apiNewestContent = ''
+            const skipLimit = Math.min(existingConv.message_count + 1, 200)
+            const largeConv = skipLimit === 200 && existingConv.message_count >= 200
+            if (!largeConv) {
+              try {
+                const apiResult = await doubaoView.webContents.executeJavaScript(`
+                  (async () => {
+                    try {
+                      var body = {
+                        cmd: 3100,
+                        uplink_body: {
+                          pull_singe_chain_uplink_body: {
+                            conversation_id: '${item.id}',
+                            anchor_index: 9007199254740991,
+                            conversation_type: 3,
+                            direction: 1,
+                            limit: ${skipLimit},
+                            ext: {},
+                            filter: { index_list: [] }
+                          }
+                        },
+                        sequence_id: crypto.randomUUID(),
+                        channel: 2,
+                        version: '1'
+                      };
+                      var resp = await fetch('/im/chain/single?version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                          'Content-Type': 'application/json; encoding=utf-8',
+                          'Agw-Js-Conv': 'str'
+                        },
+                        body: JSON.stringify(body)
+                      });
+                      var data = await resp.json();
+                      var msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || [];
+                      if (msgs.length === 0) return JSON.stringify({ maxIdx: 0, count: 0, content: '' });
+                      var maxIdx = 0;
+                      var newestContent = '';
+                      for (var i = 0; i < msgs.length; i++) {
+                        var idx = parseInt(msgs[i].index_in_conv) || 0;
+                        if (idx > maxIdx) {
+                          maxIdx = idx;
+                          var c = msgs[i].content;
+                          newestContent = (typeof c === 'string') ? c : JSON.stringify(c || '');
                         }
-                      },
-                      sequence_id: crypto.randomUUID(),
-                      channel: 2,
-                      version: '1'
-                    };
-                    var resp = await fetch('/im/chain/single?version_code=20800&language=zh&device_platform=web&aid=497858&real_aid=497858&pkg_type=release_version', {
-                      method: 'POST',
-                      credentials: 'include',
-                      headers: {
-                        'Content-Type': 'application/json; encoding=utf-8',
-                        'Agw-Js-Conv': 'str'
-                      },
-                      body: JSON.stringify(body)
-                    });
-                    var data = await resp.json();
-                    var msgs = (data.downlink_body && data.downlink_body.pull_singe_chain_downlink_body && data.downlink_body.pull_singe_chain_downlink_body.messages) || [];
-                    if (msgs.length === 0) return 0;
-                    var maxIdx = 0;
-                    for (var i = 0; i < msgs.length; i++) {
-                      var idx = parseInt(msgs[i].index_in_conv) || 0;
-                      if (idx > maxIdx) maxIdx = idx;
-                    }
-                    return maxIdx;
-                  } catch(e) { return -1; }
-                })()
-              `)
-            } catch { apiMaxIdx = -1 }
+                      }
+                      return JSON.stringify({ maxIdx: maxIdx, count: msgs.length, content: newestContent });
+                    } catch(e) { return JSON.stringify({ maxIdx: -1, count: -1, content: '' }); }
+                  })()
+                `)
+                const parsed = JSON.parse(apiResult)
+                apiMaxIdx = parsed.maxIdx
+                apiCount = parsed.count
+                apiNewestContent = parsed.content
+              } catch { apiMaxIdx = -1; apiCount = -1; apiNewestContent = '' }
+            }
 
-            L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: SKIP-CHECK "${item.title}" db_msgs=${existingConv.message_count} db_max_idx=${existingConv.max_msg_index} api_max_idx=${apiMaxIdx}`)
+            const dbNewestContent = getNewestMessageContent(existingConv.id)
+            L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: SKIP-CHECK "${item.title}" db_msgs=${existingConv.message_count} db_max_idx=${existingConv.max_msg_index} api_max_idx=${apiMaxIdx} api_count=${apiCount}`)
 
-            if (apiMaxIdx >= 0 && apiMaxIdx <= existingConv.max_msg_index) {
-              // Max index matches — conversation is unchanged.
+            // Unchanged only when the server has no MORE messages than we stored and the
+            // newest message content matches. The count gate prevents a freshly appended
+            // (possibly identical) message from being hidden by a content-only match.
+            const moreMessagesOnServer = apiCount > existingConv.message_count
+            const unchangedByIndex = apiMaxIdx >= 0 && apiMaxIdx <= existingConv.max_msg_index
+            const unchangedByContent =
+              !moreMessagesOnServer &&
+              apiCount >= 0 &&
+              apiNewestContent.trim() !== '' &&
+              dbNewestContent !== null &&
+              dbNewestContent.trim() === apiNewestContent.trim()
+            if (unchangedByIndex || unchangedByContent) {
+              // Self-heal max_msg_index so next re-import uses the fast index path.
+              if (apiMaxIdx >= 0) updateMaxMsgIndex(existingConv.id, apiMaxIdx)
               // Since sidebar is ordered newest-first, all subsequent
               // conversations are older and also unchanged → break (full mode only).
               if (messagesOnly) {
@@ -2445,7 +2483,7 @@ export function registerIpcHandlers(): void {
               break
             }
 
-            // API has higher max index — new messages exist, need to rescrape
+            // API has higher max index (or different content) — new messages exist, need to rescrape
             L.clog("ipc", `[import] ${i + 1}/${sidebarItems.length}: RESCRAPE "${item.title}" (maxIdx: db=${existingConv.max_msg_index} api=${apiMaxIdx})`)
           }
 

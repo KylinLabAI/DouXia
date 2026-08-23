@@ -40,7 +40,9 @@ app.on('ready', async () => {
     getSecretStorageHealth,
     getDbStats,
     upsertConversationMeta,
-    getLocalTitleMap
+    getLocalTitleMap,
+    getNewestMessageContent,
+    updateMaxMsgIndex
   } = require('../src/main/database')
 
   const { encryptSecret } = require('../src/main/secretStore')
@@ -510,6 +512,31 @@ app.on('ready', async () => {
     if (map.get('t_real') !== '真实标题') throw new Error('title mismatch')
     if (map.has('t_ph')) throw new Error('should exclude placeholder 未命名对话')
     if (map.has('t_partial')) throw new Error('should exclude titles-only stage')
+  })
+
+  test('getNewestMessageContent returns newest stored message; updateMaxMsgIndex self-heals legacy max_msg_index', () => {
+    // Reproduces the re-import skip bug: a legacy conversation imported before the
+    // max_msg_index column existed has max_msg_index=0, so the index-based skip-check
+    // would always rescrape it. The content-based fallback lets us detect unchanged
+    // conversations and self-heal max_msg_index for the next fast re-import.
+    upsertConversation({
+      doubao_id: 'legacy1',
+      title: 'Legacy',
+      messages: [
+        { role: 'user', content: 'old q' },
+        { role: 'assistant', content: 'old a' }
+      ]
+    })
+    const conv = getConversationByDoubaoId('legacy1')
+    if (conv.max_msg_index !== 0) throw new Error('legacy conv should start with max_msg_index=0')
+    const newest = getNewestMessageContent(conv.id)
+    if (newest !== 'old a') throw new Error(`newest content should be 'old a', got ${JSON.stringify(newest)}`)
+    // Self-heal: simulate the skip-check learning the real server max index
+    updateMaxMsgIndex(conv.id, 3)
+    if (getConversationByDoubaoId('legacy1').max_msg_index !== 3) throw new Error('max_msg_index should be self-healed to 3')
+    // New message added → content differs → skip-check would rescrape (not falsely skip)
+    const stillOld = getNewestMessageContent(conv.id)
+    if (stillOld !== 'old a') throw new Error('content should still be old a until re-import')
   })
 
   test('secret storage health reports active encryption', () => {
