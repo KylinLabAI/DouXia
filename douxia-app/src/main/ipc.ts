@@ -36,6 +36,8 @@ import {
   getSetting,
   setSetting,
   getAllSettings,
+  getSettingMasked,
+  getSecretStorageHealth,
   getDbStats,
   fixBadTitles,
   listPromptTemplates,
@@ -3815,7 +3817,8 @@ export function registerIpcHandlers(): void {
   // ─── Settings ─────────────────────────────────────
 
   ipcMain.handle('settings:get', async (_e, key: string) => {
-    return ok(getSetting(key))
+    // Never return a decrypted secret to the renderer — mask secret keys.
+    return ok(getSettingMasked(key))
   })
 
   ipcMain.handle('settings:set', async (_e, key: string, value: string) => {

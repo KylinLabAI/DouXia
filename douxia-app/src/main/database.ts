@@ -789,6 +789,18 @@ export function applySettingMigrations(): void {
   if (hasData) setSetting('ai_provider', 'doubao')
 }
 
+/**
+ * Return a single setting value safe to expose to the renderer: secret keys are
+ * masked (never the plaintext), non-secret keys are returned as-is. Use this for
+ * any IPC handler that returns a single setting to the UI so the renderer never
+ * receives a decrypted secret. (Security guideline: UI only ever sees the mask.)
+ */
+export function getSettingMasked(key: string): string | null {
+  const raw = getSetting(key)
+  if (raw == null) return null
+  return isSecretKey(key) ? maskSecret(raw) : raw
+}
+
 /** Mask a secret for display, keeping only the last 4 chars visible. */
 function maskSecret(plain: string): string {
   if (plain.length <= 4) return '****'
