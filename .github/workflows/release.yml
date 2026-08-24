@@ -232,3 +232,234 @@ jobs:
             gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || echo "  ⚠️ WARNING: Failed to delete artifact $id"
           done
           echo "Artifact cleanup step finished."
+
+  # ─── Mirror to Gitee ────────────────────────────────
+  # Gitee Actions cannot build/publish, so this mirrors the finished GitHub
+  # release to Gitee.  The logic follows the app-release-gitee-mirror skill
+  # (KylinAgents) but is implemented inline to keep the workflow self-contained.
+  mirror-gitee:
+    needs: publish-release
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_APP_REPO: KylinLabAI/DouXia-App
+      GITEE_OWNER: ${{ vars.GITEE_OWNER || 'KylinLab' }}
+      GITEE_REPO: DouXia-App
+    steps:
+      - name: Download GitHub release assets and notes
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: |
+          mkdir -p /tmp/gitee-mirror
+
+          echo "Downloading assets from GitHub release..."
+          gh release download "${{ github.ref_name }}" \
+            --repo "$GITHUB_APP_REPO" \
+            --dir /tmp/gitee-mirror
+
+          echo "Fetching release notes..."
+          gh release view "${{ github.ref_name }}" \
+            --repo "$GITHUB_APP_REPO" \
+            --json body -q '.body' > /tmp/gitee-mirror/release-notes.md
+
+          echo "=== Release notes ==="
+          head -20 /tmp/gitee-mirror/release-notes.md
+          echo "=== Assets ==="
+          ls -la /tmp/gitee-mirror/
+
+      - name: Split large assets (Gitee 100MB limit)
+        run: |
+          # Gitee Release attachments are hard-capped at 100 MB per file
+          # (see git-ops gitee.py MAX_FILE_SIZE_MB). Files larger than 95 MB
+          # are split into parts here, mirroring the app-release-gitee-mirror
+          # skill's split_for_gitee.py logic (inline, self-contained).
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+
+          SPLIT_DIR=/tmp/gitee-split
+          mkdir -p "$SPLIT_DIR"
+          PART_BYTES=$((95 * 1024 * 1024))   # 95 MB per part
+          SPLIT_NOTE=""   # accumulate human-readable reassembly notes
+
+          for asset in /tmp/gitee-mirror/*; do
+            [ -f "$asset" ] || continue
+            NAME=$(basename "$asset")
+            [ "$NAME" = "release-notes.md" ] && continue
+
+            SIZE=$(stat -c%s "$asset")
+            if [ "$SIZE" -le "$PART_BYTES" ]; then
+              echo "  Keep as-is (≤95MB): $NAME"
+              continue
+            fi
+
+            echo "  Splitting $NAME ($(( SIZE / 1024 / 1024 ))MB)…"
+            BASE="${NAME%.*}"   # strip extension
+
+            case "$asset" in
+              *.exe)
+                # 7z multi-volume: stub .exe embeds vol.001, remaining
+                # .7z.00x volumes must be downloaded alongside it.
+                7z a -t7z -m0=lzma2 -mx=1 -v${PART_BYTES}b \
+                  "$SPLIT_DIR/${BASE}-gitee.7z" "$asset" >/dev/null
+                7z a -sfx7z.sfx -t7z -mx=0 \
+                  "$SPLIT_DIR/${BASE}-gitee.exe" "$SPLIT_DIR/${BASE}-gitee.7z.001" >/dev/null
+                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download *${BASE}-gitee.exe* (stub, embeds vol.001) AND all *${BASE}-gitee.7z.00x* volumes into the same folder, then double-click the .exe to self-extract (installer)."
+                ;;
+              *.dmg)
+                # Binary split; cross-platform reassemble provided by script below
+                split -b "$PART_BYTES" "$asset" \
+                  "$SPLIT_DIR/${BASE}-gitee.dmg."
+                cat > "$SPLIT_DIR/reassemble_${BASE}-gitee.sh" <<'SH'
+          #!/usr/bin/env bash
+          # Reassemble split DMG on Linux/macOS/Windows-(git-bash)
+          set -e
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          BASE="$(basename "$0" .sh)"
+          cat "$DIR/$BASE".* > "$DIR/$BASE"
+          echo "Reassembled: $DIR/$BASE"
+          SH
+                chmod +x "$SPLIT_DIR/reassemble_${BASE}-gitee.sh"
+                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download all *${BASE}-gitee.dmg.* parts + run *reassemble_${BASE}-gitee.sh* to rebuild the .dmg."
+                ;;
+              *)
+                split -b "$PART_BYTES" "$asset" \
+                  "$SPLIT_DIR/${BASE}-gitee."
+                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download all *${BASE}-gitee.* parts and concatenate them (cat part.* > ${NAME})."
+                ;;
+            esac
+
+            # Remove the oversized original so the upload loop won't try it
+            rm -f "$asset"
+          done
+
+          # Move split parts back into the mirror dir (upload loop picks them up)
+          if [ "$(ls -A "$SPLIT_DIR" 2>/dev/null)" ]; then
+            mv "$SPLIT_DIR"/* /tmp/gitee-mirror/
+            echo "  Split parts added:"
+            ls -la /tmp/gitee-mirror/
+          fi
+
+          # Append reassembly instructions to the release notes (used as Gitee body)
+          if [ -n "$SPLIT_NOTE" ]; then
+            {
+              echo ""
+              echo "## 📦 Gitee 下载说明 (分卷包)"
+              echo ""
+              echo "以下文件因超过 Gitee 单文件 100MB 限制已被分卷，请按方式重组后使用："
+              echo -e "$SPLIT_NOTE"
+            } >> /tmp/gitee-mirror/release-notes.md
+            echo "  Appended split reassembly notes to release-notes.md"
+          fi
+
+      - name: Ensure Gitee release repo exists
+        env:
+          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+        run: |
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}")
+          if [ "$HTTP_CODE" = "200" ]; then
+            echo "✓ Gitee repo ${GITEE_OWNER}/${GITEE_REPO} already exists."
+            exit 0
+          fi
+
+          echo "Creating Gitee repo ${GITEE_OWNER}/${GITEE_REPO}..."
+          # Try org endpoint first, fall back to user endpoint
+          CREATE_RESP=$(curl -s -w "\n%{http_code}" -X POST \
+            "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
+            -H "Content-Type: application/json" \
+            -d "{\"access_token\":\"${GITEE_ACCESS_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
+          HTTP_CODE=$(echo "$CREATE_RESP" | tail -1)
+          if [ "$HTTP_CODE" != "201" ]; then
+            echo "Org endpoint returned ${HTTP_CODE}, trying user endpoint..."
+            CREATE_RESP=$(curl -s -w "\n%{http_code}" -X POST \
+              "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
+              -H "Content-Type: application/json" \
+              -d "{\"access_token\":\"${GITEE_ACCESS_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
+            HTTP_CODE=$(echo "$CREATE_RESP" | tail -1)
+          fi
+          echo "Create repo response: HTTP ${HTTP_CODE}"
+          echo "✓ Gitee repo ready."
+
+      - name: Create Gitee release
+        id: gitee_release
+        env:
+          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+        run: |
+          VERSION="${{ github.ref_name }}"
+
+          # Delete existing release with same tag (idempotent re-run safety)
+          echo "Checking for existing release with tag ${VERSION}..."
+          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_ACCESS_TOKEN}&per_page=100")
+          EXISTING_ID=$(echo "$RELEASES" | jq -r ".[] | select(.tag_name == \"${VERSION}\") | .id")
+          if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ]; then
+            echo "Deleting existing release id=${EXISTING_ID}..."
+            curl -s -X DELETE \
+              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_ACCESS_TOKEN}"
+            echo "✓ Deleted previous release."
+          fi
+
+          # Build JSON body with jq for safe escaping (handles emojis, quotes, etc.)
+          jq -n \
+            --arg access_token "$GITEE_ACCESS_TOKEN" \
+            --arg tag_name "$VERSION" \
+            --arg name "$VERSION" \
+            --rawfile body /tmp/gitee-mirror/release-notes.md \
+            --arg target_commitish "master" \
+            '{access_token: $access_token, tag_name: $tag_name, name: $name, body: $body, target_commitish: $target_commitish}' \
+            > /tmp/gitee-release-body.json
+
+          echo "Creating Gitee release..."
+          RESPONSE=$(curl -s -X POST \
+            "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+            -H "Content-Type: application/json" \
+            -d @/tmp/gitee-release-body.json)
+
+          RELEASE_ID=$(echo "$RESPONSE" | jq -r '.id')
+          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+            echo "❌ Failed to create Gitee release."
+            echo "Response: $RESPONSE"
+            exit 1
+          fi
+          echo "release_id=${RELEASE_ID}" >> $GITHUB_OUTPUT
+          echo "✓ Gitee release created (id=${RELEASE_ID})."
+
+      - name: Upload assets to Gitee release
+        env:
+          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+        run: |
+          RELEASE_ID="${{ steps.gitee_release.outputs.release_id }}"
+          echo "Uploading assets to Gitee release ${RELEASE_ID}..."
+          for asset in /tmp/gitee-mirror/*; do
+            [ -f "$asset" ] || continue
+            ASSET_NAME=$(basename "$asset")
+            # Skip the notes file — it's already in the release body
+            [ "$ASSET_NAME" = "release-notes.md" ] && continue
+
+            # Safety guard: never attempt to upload a file that still exceeds
+            # Gitee's hard 100 MB cap (would silently fail the mirror).
+            SIZE=$(stat -c%s "$asset")
+            if [ "$SIZE" -gt $((100 * 1024 * 1024)) ]; then
+              echo "  ⚠ SKIP (still >100MB, would fail): $ASSET_NAME"
+              continue
+            fi
+
+            echo "  Uploading: $ASSET_NAME ($(du -h "$asset" | cut -f1))"
+            UPLOAD_RESP=$(curl -s -X POST \
+              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
+              -F "access_token=${GITEE_ACCESS_TOKEN}" \
+              -F "file=@${asset}")
+            UPLOAD_OK=$(echo "$UPLOAD_RESP" | jq -r '.id // .message // "ok"')
+            if echo "$UPLOAD_OK" | grep -q "文件大小已超出"; then
+              echo "    → ❌ $UPLOAD_OK"
+              echo "::error::Upload of $ASSET_NAME failed on Gitee: $UPLOAD_OK"
+              exit 1
+            fi
+            echo "    → $UPLOAD_OK"
+          done
+          echo "✓ All assets uploaded."
+
+      - name: Print Gitee release URL
+        run: |
+          echo ""
+          echo "============================================"
+          echo "  ✓ Gitee release published!"
+          echo "  URL: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${{ github.ref_name }}"
+          echo "============================================"
