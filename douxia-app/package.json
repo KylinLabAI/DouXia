@@ -1,6 +1,6 @@
 {
   "name": "douxia",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "豆匣 — AI对话管理桌面应用",
   "main": "./out/main/index.js",
   "author": "kylinlab.tech",
