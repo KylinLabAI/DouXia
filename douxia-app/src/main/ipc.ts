@@ -1395,10 +1395,11 @@ export function registerIpcHandlers(): void {
 
   const DOUBAO_ORIGIN = 'https://www.doubao.com'
   const DOUBAO_API_HEADERS = {
+    Accept: 'application/json, text/plain, */*',
     'Content-Type': 'application/json; encoding=utf-8',
     'Agw-Js-Conv': 'str',
     Origin: DOUBAO_ORIGIN,
-    Referer: `${DOUBAO_ORIGIN}/`,
+    Referer: `${DOUBAO_ORIGIN}/chat/`,
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
   } as const
 
@@ -1413,18 +1414,47 @@ export function registerIpcHandlers(): void {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
   }
 
+  let _doubaoCookieCache: { header: string; at: number } | null = null
+
+  async function getDoubaoCookieHeader(view: BrowserView): Promise<string> {
+    // Refresh at most once a minute. Re-reading the whole session cookie jar on
+    // every request is very slow during the per-conversation resolution loop
+    // (hundreds of calls).
+    if (_doubaoCookieCache && _doubaoCookieCache.header && Date.now() - _doubaoCookieCache.at < 60000) {
+      return _doubaoCookieCache.header
+    }
+    // Collect ALL cookies for the doubao domain. The in-page `credentials: include`
+    // sends every cookie whose domain/path matches the request URL (including
+    // path-scoped ones); filtering by domain replicates that. Scoping by a bare
+    // `{ url }` would drop path-scoped session cookies and degrade the response.
+    const allCookies = await view.webContents.session.cookies.get({})
+    const header = allCookies
+      .filter((c) => !!c.domain && c.domain.endsWith('doubao.com'))
+      .map((c) => `${c.name}=${c.value}`)
+      .join('; ')
+    _doubaoCookieCache = { header, at: Date.now() }
+    return header
+  }
+
   // Main-process Doubao IM API call. Replaces in-page executeJavaScript(fetch(...))
   // so import no longer depends on the BrowserView renderer being visible/rendered
   // (a detached/off-screen renderer froze and hung import, and forced a UI switch).
+  // A hard timeout ensures a stalled request never hangs the whole import.
   async function doubaoApiFetch(view: BrowserView, path: string, body: object): Promise<any> {
-    const cookies = await view.webContents.session.cookies.get({ url: DOUBAO_ORIGIN })
-    const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ')
-    const resp = await fetch(`${DOUBAO_ORIGIN}${path}`, {
-      method: 'POST',
-      headers: { ...DOUBAO_API_HEADERS, Cookie: cookieHeader },
-      body: JSON.stringify(body)
-    })
-    return resp.json()
+    const cookieHeader = await getDoubaoCookieHeader(view)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15000)
+    try {
+      const resp = await fetch(`${DOUBAO_ORIGIN}${path}`, {
+        method: 'POST',
+        headers: { ...DOUBAO_API_HEADERS, Cookie: cookieHeader },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      })
+      return await resp.json()
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async function fetchDoubaoFirstMessage(
@@ -1513,7 +1543,23 @@ export function registerIpcHandlers(): void {
 
       const buildBody = (cv: any, dir: any) => ({
         cmd: 3200,
-        uplink_body: { pull_recent_conv_chain_uplink_body: { limit: 50, message_count_per_conv: 0, api_version: 1, conv_version: cv, direction: dir } },
+        uplink_body: {
+          pull_recent_conv_chain_uplink_body: {
+            limit: 50,
+            message_count_per_conv: 10,
+            api_version: 1,
+            conv_version: cv,
+            direction: dir,
+            // Matches the working doubao-free-api client: ask for complete
+            // conversation metadata (names) so the list can carry titles directly.
+            option: {
+              not_need_message: true,
+              need_complete_conversation: true,
+              need_coco_conversation: true,
+              need_coco_bot: true
+            }
+          }
+        },
         sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
         channel: 2,
         version: '1'
@@ -1657,22 +1703,33 @@ export function registerIpcHandlers(): void {
       // Skip the expensive fetch for conversations already imported with a
       // real title (re-import optimization): reuse the stored title.
       const localTitles = opts?.localTitles
+      // Apply stored titles first (fast, no network), then resolve the rest
+      // concurrently (bounded) so a large import doesn't stall on sequential calls.
       for (const c of list) {
-        if (importCancelled) break
         const knownTitle = localTitles?.get(c.id)
-        if (knownTitle) {
-          if (!c.title) c.title = knownTitle
-          continue
-        }
-        const apiTitle = await fetchDoubaoConversationInfo(view, c.id)
-        if (apiTitle) c.title = apiTitle
-        if (!c.title || !c._create) {
-          const fm = await fetchDoubaoFirstMessage(view, c.id)
-          const extracted = extractTitleAndCreateTime(fm.messages || [])
-          if (!c.title && extracted.title) c.title = extracted.title
-          if (extracted.created) c._create = extracted.created
-        }
+        if (knownTitle && !c.title) c.title = knownTitle
       }
+      const needResolve = list.filter((c) => !c.title)
+      const RESOLVE_CONCURRENCY = 10
+      for (let ri = 0; ri < needResolve.length; ri += RESOLVE_CONCURRENCY) {
+        if (importCancelled) break
+        const batch = needResolve.slice(ri, ri + RESOLVE_CONCURRENCY)
+        await Promise.all(
+          batch.map(async (c) => {
+            const apiTitle = await fetchDoubaoConversationInfo(view, c.id)
+            if (apiTitle) c.title = apiTitle
+            if (!c.title || !c._create) {
+              const fm = await fetchDoubaoFirstMessage(view, c.id)
+              const extracted = extractTitleAndCreateTime(fm.messages || [])
+              if (!c.title && extracted.title) c.title = extracted.title
+              if (extracted.created) c._create = extracted.created
+            }
+          })
+        )
+        L.clog("ipc", `[import] resolving titles ${Math.min(ri + RESOLVE_CONCURRENCY, needResolve.length)}/${needResolve.length}`)
+      }
+      const resolvedCount = list.filter((c) => c.title).length
+      L.clog("ipc", `[import] title resolution done: ${resolvedCount}/${list.length} have titles`)
       return list.map((c: any) => ({
         id: c.id,
         title: c.title || '',
