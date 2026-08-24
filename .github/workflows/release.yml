@@ -273,6 +273,10 @@ jobs:
           # are split into parts here, mirroring the app-release-gitee-mirror
           # skill's split_for_gitee.py logic (inline, self-contained).
           sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
+          if ! command -v 7z >/dev/null 2>&1; then
+            echo "::error::7z not available (p7zip-full install failed); cannot split >100MB assets for Gitee."
+            exit 1
+          fi
 
           SPLIT_DIR=/tmp/gitee-split
           mkdir -p "$SPLIT_DIR"
@@ -295,13 +299,14 @@ jobs:
 
             case "$asset" in
               *.exe)
-                # 7z multi-volume: stub .exe embeds vol.001, remaining
-                # .7z.00x volumes must be downloaded alongside it.
+                # Plain 7z multi-volume (no SFX stub). Ubuntu runners ship
+                # p7zip WITHOUT 7z.sfx, so -sfx7z.sfx fails with
+                # "System ERROR: errno=2: No such file or directory".
+                # 7-Zip merges the .7z.00x volumes automatically when
+                # extracting the .001 part.
                 7z a -t7z -m0=lzma2 -mx=1 -v${PART_BYTES}b \
                   "$SPLIT_DIR/${BASE}-gitee.7z" "$asset" >/dev/null
-                7z a -sfx7z.sfx -t7z -mx=0 \
-                  "$SPLIT_DIR/${BASE}-gitee.exe" "$SPLIT_DIR/${BASE}-gitee.7z.001" >/dev/null
-                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download *${BASE}-gitee.exe* (stub, embeds vol.001) AND all *${BASE}-gitee.7z.00x* volumes into the same folder, then double-click the .exe to self-extract (installer)."
+                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download ALL *${BASE}-gitee.7z.001/002/...* volumes into ONE folder, right-click *${BASE}-gitee.7z.001* → *Extract Here* (7-Zip), then run the extracted installer."
                 ;;
               *.dmg)
                 # Binary split; cross-platform reassemble provided by script below
@@ -312,9 +317,10 @@ jobs:
           # Reassemble split DMG on Linux/macOS/Windows-(git-bash)
           set -e
           DIR="$(cd "$(dirname "$0")" && pwd)"
-          BASE="$(basename "$0" .sh)"
-          cat "$DIR/$BASE".* > "$DIR/$BASE"
-          echo "Reassembled: $DIR/$BASE"
+          ORIG="$(basename "$0" .sh)"
+          ORIG="${ORIG#reassemble_}"      # strip the "reassemble_" prefix
+          cat "$DIR/$ORIG".dmg.* > "$DIR/$ORIG.dmg"
+          echo "Reassembled: $DIR/$ORIG.dmg"
           SH
                 chmod +x "$SPLIT_DIR/reassemble_${BASE}-gitee.sh"
                 SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download all *${BASE}-gitee.dmg.* parts + run *reassemble_${BASE}-gitee.sh* to rebuild the .dmg."
