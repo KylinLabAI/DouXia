@@ -166,6 +166,26 @@ unset ELECTRON_RUN_AS_NODE && npx electron .
 echo $ELECTRON_RUN_AS_NODE   # should be empty
 ```
 
+## Runtime & Temp Files (MANDATORY)
+
+Any runtime-generated artifact — debug screenshots, logs, cloned working
+copies, sync/mirror scratch dirs, downloaded fixtures, Playwright profiles,
+caches — MUST be written to the **system temp folder**, NEVER into the
+repository tree:
+
+- macOS / Linux: `$TMPDIR` (e.g. `/tmp`, `/var/folders/.../T/`)
+- Windows: `$TEMP` (e.g. `%TEMP%\`)
+- Fallback when the env var is unset: `/tmp` (macOS/Linux) or `%TEMP%` (Windows)
+
+Rules:
+- Do NOT create temp files/screenshots inside `scripts/`, `assets/`, or any
+  repo subfolder. A prior incident left debug `.png` files committed under a
+  `scripts/` folder — this is forbidden.
+- Prefer a repo-scoped subdir of the temp folder, e.g.
+  `$TMPDIR/<repo-name>/<purpose>/`, so artifacts stay isolated and cleanup-able.
+- Never `git add` temp artifacts. If a script emits debug output, write it to
+  the temp folder and reference the path in chat instead of committing it.
+
 ## Common Commands
 
 | Task | Command |
