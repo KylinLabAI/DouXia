@@ -175,7 +175,7 @@ jobs:
 
       - name: Extract annotated tag message as release notes
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
         run: |
           TAG_SHA=$(gh api repos/${{ github.repository }}/git/ref/tags/${{ github.ref_name }} --jq '.object.sha')
           gh api repos/${{ github.repository }}/git/tags/$TAG_SHA --jq '.message' > /tmp/release-notes.md
@@ -184,7 +184,7 @@ jobs:
 
       - name: Clean up stale draft release from previous runs
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
         run: |
           gh release delete "${{ github.ref_name }}" --repo KylinLabAI/DouXia-App --yes --cleanup-tag 2>/dev/null || true
 
@@ -192,7 +192,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           repository: KylinLabAI/DouXia-App
-          token: ${{ secrets.RELEASE_PAT }}
+          token: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           tag_name: ${{ github.ref_name }}
           body_path: /tmp/release-notes.md
           files: |
@@ -209,7 +209,7 @@ jobs:
       # GB-Hour cost near zero.  retention-days: 1 on upload is the fallback
       # in case this step errors or the release fails.
       #
-      # Uses CLEANUP_TOKEN (same as cleanup.yml) — a PAT with actions:write
+      # Uses GH_CI_CLEANUP_TOKEN (same as cleanup.yml) — a PAT with actions:write
       # on the source repo.  GITHUB_TOKEN would also work here since this
       # is an event-driven run (not scheduled), but using the dedicated
       # token is more consistent and immune to org-level token restrictions.
@@ -218,7 +218,7 @@ jobs:
       - name: Cleanup build artifacts on success
         if: success()
         env:
-          GH_TOKEN: ${{ secrets.CLEANUP_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_CI_CLEANUP_TOKEN }}
         run: |
           echo "Deleting artifacts from workflow run ${{ github.run_id }}"
           artifacts=$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[]?.id')
@@ -247,7 +247,7 @@ jobs:
     steps:
       - name: Download GitHub release assets and notes
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
         run: |
           mkdir -p /tmp/gitee-mirror
 
