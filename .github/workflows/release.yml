@@ -357,7 +357,7 @@ jobs:
 
       - name: Ensure Gitee release repo exists
         env:
-          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
         run: |
           HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
             "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}")
@@ -371,14 +371,14 @@ jobs:
           CREATE_RESP=$(curl -s -w "\n%{http_code}" -X POST \
             "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
             -H "Content-Type: application/json" \
-            -d "{\"access_token\":\"${GITEE_ACCESS_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
+            -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
           HTTP_CODE=$(echo "$CREATE_RESP" | tail -1)
           if [ "$HTTP_CODE" != "201" ]; then
             echo "Org endpoint returned ${HTTP_CODE}, trying user endpoint..."
             CREATE_RESP=$(curl -s -w "\n%{http_code}" -X POST \
               "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
               -H "Content-Type: application/json" \
-              -d "{\"access_token\":\"${GITEE_ACCESS_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
+              -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
             HTTP_CODE=$(echo "$CREATE_RESP" | tail -1)
           fi
           echo "Create repo response: HTTP ${HTTP_CODE}"
@@ -387,24 +387,24 @@ jobs:
       - name: Create Gitee release
         id: gitee_release
         env:
-          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
         run: |
           VERSION="${{ github.ref_name }}"
 
           # Delete existing release with same tag (idempotent re-run safety)
           echo "Checking for existing release with tag ${VERSION}..."
-          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_ACCESS_TOKEN}&per_page=100")
+          RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
           EXISTING_ID=$(echo "$RELEASES" | jq -r ".[] | select(.tag_name == \"${VERSION}\") | .id")
           if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ]; then
             echo "Deleting existing release id=${EXISTING_ID}..."
             curl -s -X DELETE \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_ACCESS_TOKEN}"
+              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_RELEASE_TOKEN}"
             echo "✓ Deleted previous release."
           fi
 
           # Build JSON body with jq for safe escaping (handles emojis, quotes, etc.)
           jq -n \
-            --arg access_token "$GITEE_ACCESS_TOKEN" \
+            --arg access_token "$GITEE_RELEASE_TOKEN" \
             --arg tag_name "$VERSION" \
             --arg name "$VERSION" \
             --rawfile body /tmp/gitee-mirror/release-notes.md \
@@ -429,7 +429,7 @@ jobs:
 
       - name: Upload assets to Gitee release
         env:
-          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
         run: |
           RELEASE_ID="${{ steps.gitee_release.outputs.release_id }}"
           echo "Uploading assets to Gitee release ${RELEASE_ID}..."
@@ -450,7 +450,7 @@ jobs:
             echo "  Uploading: $ASSET_NAME ($(du -h "$asset" | cut -f1))"
             UPLOAD_RESP=$(curl -s -X POST \
               "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
-              -F "access_token=${GITEE_ACCESS_TOKEN}" \
+              -F "access_token=${GITEE_RELEASE_TOKEN}" \
               -F "file=@${asset}")
             UPLOAD_OK=$(echo "$UPLOAD_RESP" | jq -r '.id // .message // "ok"')
             if echo "$UPLOAD_OK" | grep -q "文件大小已超出"; then
