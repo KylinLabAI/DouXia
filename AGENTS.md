@@ -33,10 +33,6 @@ Which docs to read by task type:
 | UI change | `ui_design.md` → `requirement.md` |
 | Architecture change | `solution.md` → `core_module_design.md` |
 
-## Project Overview
-
-DouXia is an Electron desktop app for managing Doubao (豆包) conversations. It uses Electron + Vue 3 + Element Plus + better-sqlite3.
-
 ## Behavioral Guidelines
 
 ### 1. Think Before Coding
@@ -93,14 +89,6 @@ DouXia is an Electron desktop app for managing Doubao (豆包) conversations. It
 ### 8. E2E Verification for Bug Fixes
 - Write a Playwright test that reproduces the bug before fixing it.
 - Confirm the test fails without the fix and passes with it.
-
-## Project Structure
-
-- `doc/` — Project documentation (requirements, solution, UI design, tech design, plan, user manual)
-- `douxia-app/` — Electron application source code
-  - `src/main/` — Electron main process (Node.js)
-  - `src/preload/` — Preload scripts (context bridge)
-  - `src/renderer/` — Vue 3 renderer process (UI)
 
 ## Tech Stack Rules
 
@@ -214,21 +202,3 @@ Rules:
   `$TMPDIR/<repo-name>/<purpose>/`, so artifacts stay isolated and cleanup-able.
 - Never `git add` temp artifacts. If a script emits debug output, write it to
   the temp folder and reference the path in chat instead of committing it.
-
-## Common Commands
-
-| Task | Command |
-|------|---------|
-| Install | `cd douxia-app && npm install` |
-| Dev | `npm run dev` |
-| Build | `npm run build` |
-| Test all | `npm run test` |
-| Unit tests | `npm run test:unit` |
-| DB tests | `npm run test:db` |
-| IPC tests | `npm run test:ipc` |
-| E2E tests | `npm run test:e2e` |
-| Typecheck | `npm run typecheck` |
-| Lint | `npm run lint` |
-| Package | `npm run dist` |
-| Stop running app | `npm run stop` |
-| Restart (stop + dev) | `npm run restart` |
