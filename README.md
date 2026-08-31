@@ -78,6 +78,17 @@ npm run dist
 | `npm run lint` | ESLint 代码检查 |
 | `npm run test` | 运行测试 |
 
+## 使用说明
+
+启动后应用内嵌豆包网页，可像在浏览器中一样使用豆包。通过「对话采集」一键或批量抓取当前 / 历史对话；在「浏览与搜索」中按时间、关键词、标签筛选；用「标签与分类」整理；最后通过「导出与引用」生成 Markdown 或引用链接。
+
+## 贡献
+
+1. Fork 本仓库并创建功能分支。
+2. 安装依赖：`cd douxia-app && npm install`。
+3. 开发：`npm run dev`；类型检查 `npm run typecheck`；代码检查 `npm run lint`。
+4. 提交 PR 并描述改动。
+
 ## 许可证
 
 MIT
