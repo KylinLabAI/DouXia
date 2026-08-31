@@ -4,6 +4,35 @@
 
 Project-specific guidance for agents working in the DouXia (豆匣) project.
 
+## BLOCKING REQUIREMENT — READ THIS FIRST
+
+Before doing any work in any session, your FIRST action MUST be to use the
+Read tool to read [README.md](README.md). README.md contains the project
+purpose, repository layout, common commands, and development workflow —
+all of which OVERRIDE your default assumptions about this repo. Do not
+skip this step.
+
+## BLOCKING REQUIREMENT — Read Engineering Docs First
+
+Before implementing ANY feature, you MUST understand the design. Follow these steps in order:
+
+1. **Read [`docs/references.md`](docs/references.md)** — it lists all engineering documents and where to find them.
+2. **Read the relevant design doc(s)** from one of these sources (try local first, fall back to repo):
+   - **Local** (fastest): use the local path listed in `references.md`
+   - **Repo** (if local unavailable): fetch from the Gitee URL listed in `references.md`
+3. **Do NOT guess or assume** — if a design doc doesn't cover something, flag it. If you can't access a doc, say so.
+
+Which docs to read by task type:
+
+| Task Type | Docs to Read |
+|-----------|--------------|
+| New feature | `requirement.md` → `tech_design.md` → `ui_design.md` (if UI-facing) |
+| API endpoint | `tech_design.md` → `core_module_design.md` |
+| Database change | `tech_design.md` §2 (DDL) → `core_module_design.md` |
+| Bug fix | `requirement.md` → `tech_design.md` |
+| UI change | `ui_design.md` → `requirement.md` |
+| Architecture change | `solution.md` → `core_module_design.md` |
+
 ## Project Overview
 
 DouXia is an Electron desktop app for managing Doubao (豆包) conversations. It uses Electron + Vue 3 + Element Plus + better-sqlite3.
