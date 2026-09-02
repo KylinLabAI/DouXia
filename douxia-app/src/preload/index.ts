@@ -166,5 +166,11 @@ contextBridge.exposeInMainWorld('api', {
     start: () => ipcRenderer.invoke('share:start'),
     stop: () => ipcRenderer.invoke('share:stop'),
     status: () => ipcRenderer.invoke('share:status')
-  }
+  },
+
+  // LianXia BaaS integration (新增，不影响既有厂商)
+  lianxia: {
+    getConfig: () => ipcRenderer.invoke('lianxia:get-config'),
+    getDevice: () => ipcRenderer.invoke('lianxia:get-device')
+  },
 })

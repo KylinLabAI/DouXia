@@ -72,6 +72,8 @@ import {
 } from './export'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
+import { resolveConfig } from './lianxia/config'
+import { getOrCreateDevice } from './lianxia/dispath'
 
 function ok<T>(data: T) {
   return { success: true, data }
@@ -3420,6 +3422,27 @@ export function registerIpcHandlers(): void {
       map[provider] = cur
       setSetting('ai_credentials', JSON.stringify(map))
       return ok(null)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // ─── LianXia integration (Phase 1: config + device identity) ──────────────
+  // Multi-vendor isolation: all LianXia behavior lives under src/main/lianxia/;
+  // these handlers only bridge renderer → main. No secret value is returned
+  // (config carries no secret; device identity is non-sensitive).
+
+  ipcMain.handle('lianxia:get-config', async () => {
+    try {
+      return ok(resolveConfig({ get: getSetting }))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('lianxia:get-device', async () => {
+    try {
+      return ok(getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()))
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
     }
