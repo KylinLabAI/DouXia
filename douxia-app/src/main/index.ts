@@ -2,10 +2,14 @@ import * as L from "../shared/logger";
 import { app, shell, BrowserWindow, BrowserView, Menu, nativeImage } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import { initDatabase, closeDatabase, runCleanup, getSetting, getAllSettings } from './database'
+import { initDatabase, closeDatabase, runCleanup, getSetting, setSetting, getAllSettings } from './database'
 import { registerIpcHandlers } from './ipc'
 import { getEngine, getAllEngines } from './engines/registry'
 import { logDir as resolveLogDir } from './paths'
+import * as os from 'os'
+import { resolveConfig } from './lianxia/config'
+import { getOrCreateDevice } from './lianxia/dispath'
+import { createClient, registerAnonymousFlow } from './lianxia'
 
 let mainWindow: BrowserWindow | null = null
 let doubaoView: BrowserView | null = null
@@ -262,6 +266,17 @@ app.whenReady().then(async () => {
   registerIpcHandlers()
   Menu.setApplicationMenu(null)
   createWindow()
+
+  // First-launch anonymous registration (Phase 2). Fire-and-forget: any failure
+  // degrades silently (offline / unprovisioned) and never blocks startup.
+  const lianxiaStore = { getSetting, setSetting, getSecret: getSetting, setSecret: setSetting } as const
+  registerAnonymousFlow(
+    createClient(resolveConfig({ get: getSetting })),
+    getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()),
+    lianxiaStore,
+  ).catch(() => {
+    /* registration already degrades internally; never throw into startup */
+  })
 
   // Set macOS dock icon (in dev mode the app bundle doesn't have one)
   if (process.platform === 'darwin' && app.dock) {

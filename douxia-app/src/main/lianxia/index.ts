@@ -10,3 +10,19 @@
 export { resolveConfig, type LianXiaConfig } from './config'
 export { getOrCreateDevice, deriveDeviceSn, type DeviceInfo, LIANXIA_SETTING_DEVICE } from './dispath'
 export { LianXiaClient, createClient, type UserTokenUpdater } from './client'
+export {
+  registerAnonymousFlow,
+  readAccountStatus,
+  refreshProfile,
+  oauthAuthorizeUrl,
+  oauthCallback,
+  logout,
+  emptyStatus,
+  attachStoredToken,
+  LIANXIA_SETTING_ANON_USER,
+  LIANXIA_SETTING_OAUTH_TOKEN,
+  LIANXIA_SETTING_USER_PROFILE,
+  type AccountStatus,
+  type UserProfile,
+  type AuthStore,
+} from './auth'

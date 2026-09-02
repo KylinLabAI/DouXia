@@ -18,6 +18,38 @@ import type { LianXiaConfig } from './config'
 /** LianXia `userToken` (Bearer) attachment, injected after OAuth login. */
 export type UserTokenUpdater = (token: string | null) => void
 
+/** Result of anonymous registration (Layer-1, no app_secret). */
+export interface AnonymousRegisterResult {
+  user_id: string
+  token: string
+}
+
+/** Authorize URL returned for a provider (微信/GitHub). */
+export interface OAuthUrlResult {
+  authorize_url: string
+  state?: string
+}
+
+/** Successful OAuth callback → exchanged tokens + profile. */
+export interface OAuthCallbackResult {
+  access_token: string
+  refresh_token?: string
+  user: {
+    user_id: string
+    nickname?: string
+    avatar_url?: string
+    email?: string
+  }
+}
+
+/** `/users/me` profile payload. */
+export interface LoginUser {
+  user_id: string
+  nickname?: string
+  avatar_url?: string
+  email?: string
+}
+
 /**
  * Minimal, dependency-free LianXia HTTP client. Constructed with a resolved
  * config (baseUrl/appId/publicKeyHex). `appSecret` is always empty by design.
@@ -39,6 +71,47 @@ export class LianXiaClient {
 
   getAppId(): string {
     return this.appId
+  }
+
+  /**
+   * Anonymous registration (Layer-1): mints a user bound to this device.
+   * `ticket` is the optional PoW/challenge ticket; when the platform's default
+   * difficulty is 0 (or no ticket is offered) callers omit it.
+   * @throws on non-2xx / network failure so callers can degrade silently.
+   */
+  async registerAnonymous(device: { device_sn: string; os_type: string }, ticket?: string): Promise<AnonymousRegisterResult> {
+    const body: Record<string, string> = { device_sn: device.device_sn, os_type: device.os_type }
+    if (ticket) body.ticket = ticket
+    return this.request<AnonymousRegisterResult>('/users/register-anonymous', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Fetch the provider's authorize URL to open in the system browser. */
+  async oauthAuthorizeUrl(provider: 'github' | 'wechat'): Promise<OAuthUrlResult> {
+    const encoded = encodeURIComponent(provider)
+    return this.request<OAuthUrlResult>(`/auth/oauth/authorize-url?provider=${encoded}`)
+  }
+
+  /** Exchange the OAuth `code` from the callback for tokens + profile. */
+  async oauthCallback(provider: 'github' | 'wechat', code: string, state?: string): Promise<OAuthCallbackResult> {
+    const body: Record<string, string> = { provider, code }
+    if (state) body.state = state
+    return this.request<OAuthCallbackResult>('/auth/oauth/callback', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Current logged-in profile (`/users/me`); requires an attached user token. */
+  async getCurrentUser(): Promise<LoginUser> {
+    return this.request<LoginUser>('/users/me')
+  }
+
+  /** Revoke / clear the server-side session. */
+  async logout(): Promise<void> {
+    await this.request<void>('/auth/logout', { method: 'POST' })
   }
 
   /**

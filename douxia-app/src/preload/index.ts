@@ -171,6 +171,13 @@ contextBridge.exposeInMainWorld('api', {
   // LianXia BaaS integration (新增，不影响既有厂商)
   lianxia: {
     getConfig: () => ipcRenderer.invoke('lianxia:get-config'),
-    getDevice: () => ipcRenderer.invoke('lianxia:get-device')
+    getDevice: () => ipcRenderer.invoke('lianxia:get-device'),
+    registerAnonymous: () => ipcRenderer.invoke('lianxia:register-anonymous'),
+    oauthStatus: () => ipcRenderer.invoke('lianxia:oauth-status'),
+    oauthAuthorizeUrl: (provider: 'github' | 'wechat') =>
+      ipcRenderer.invoke('lianxia:oauth-authorize-url', provider),
+    oauthCallback: (provider: 'github' | 'wechat', code: string, state?: string) =>
+      ipcRenderer.invoke('lianxia:oauth-callback', provider, code, state),
+    logout: () => ipcRenderer.invoke('lianxia:logout')
   },
 })

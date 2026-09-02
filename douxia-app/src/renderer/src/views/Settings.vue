@@ -128,6 +128,49 @@
     </el-card>
 
     <el-card shadow="never" class="settings-section">
+      <template #header>账号与授权</template>
+      <el-form label-width="120px">
+        <el-form-item label="当前身份">
+          <template v-if="accountStatus">
+            <div class="account-row">
+              <el-tag :type="accountStatus.type === 'oauth' ? 'success' : 'info'" size="small">
+                {{ accountStatus.type === 'oauth' ? '正式账号' : accountStatus.type === 'anonymous' ? '匿名试用' : '未注册' }}
+              </el-tag>
+              <template v-if="accountStatus.nickname">
+                <span class="account-name">{{ accountStatus.nickname }}</span>
+              </template>
+              <span v-if="accountStatus.userId" class="tip">ID: {{ accountStatus.userId }}</span>
+              <span v-if="!accountStatus.registered" class="tip">尚未认领恋匣账号（离线可用，许可受限）</span>
+            </div>
+          </template>
+          <div v-else class="tip">加载中…</div>
+        </el-form-item>
+
+        <el-form-item v-if="!accountStatus || accountStatus.type !== 'oauth'" :label="'第三方登录'">
+          <div class="oauth-actions">
+            <el-button type="primary" :loading="oauthBusy" @click="startOAuth('github')">GitHub 登录</el-button>
+            <el-button type="success" :loading="oauthBusy" @click="startOAuth('wechat')">微信登录</el-button>
+            <span class="tip">在系统浏览器中完成授权后，将授权回调中的 code 粘贴到下方完成登录。</span>
+          </div>
+        </el-form-item>
+
+        <el-form-item v-if="oauthPending" :label="'授权回调 Code'">
+          <div class="oauth-callback-row">
+            <el-input v-model="oauthCode" placeholder="粘贴浏览器回调地址中的 code（如所得 code）" style="max-width: 360px" />
+            <el-button type="primary" :loading="oauthBusy" @click="completeOAuth">完成登录</el-button>
+          </div>
+        </el-form-item>
+
+        <el-form-item>
+          <el-button v-if="accountStatus && accountStatus.registered" :disabled="oauthBusy" @click="handleLogout">
+            退出登录
+          </el-button>
+          <span class="tip">退出仅清除当前会话令牌，保留匿名身份以便后续升级合并。</span>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never" class="settings-section">
       <template #header>{{ $t('settings.lanShare') }}</template>
       <el-form label-width="120px">
         <el-form-item :label="$t('settings.shareStatus')">
@@ -204,6 +247,85 @@ const logLevels = [
   { value: 'WARN', label: 'WARN' },
   { value: 'ERROR', label: 'ERROR' }
 ]
+
+// ─── LianXia account & authorization (Phase 2) ─────────────────────
+// Display identity for the 账号与授权 section. Never contains a token;
+// the main process only returns renderer-safe profile/status fields.
+const accountStatus = ref<{
+  registered: boolean
+  type: 'anonymous' | 'oauth' | null
+  userId: string | null
+  nickname: string | null
+  avatarUrl: string | null
+} | null>(null)
+const oauthBusy = ref(false)
+const oauthPending = ref(false)
+const oauthProvider = ref<'github' | 'wechat'>('github')
+const oauthCode = ref('')
+
+async function loadAccountStatus() {
+  const result = await window.api.lianxia.oauthStatus()
+  if (result.success) accountStatus.value = result.data
+}
+
+async function startOAuth(provider: 'github' | 'wechat') {
+  oauthBusy.value = true
+  try {
+    const res = await window.api.lianxia.oauthAuthorizeUrl(provider)
+    if (res.success && res.data?.authorizeUrl) {
+      oauthProvider.value = provider
+      oauthCode.value = ''
+      oauthPending.value = true
+      // Routed to the system browser by the main process window-open handler.
+      window.open(res.data.authorizeUrl, '_blank', 'noopener')
+    } else {
+      ElMessage.error(res.message || '获取授权链接失败')
+    }
+  } catch (err: any) {
+    ElMessage.error(err?.message || '获取授权链接失败')
+  } finally {
+    oauthBusy.value = false
+  }
+}
+
+async function completeOAuth() {
+  const code = oauthCode.value.trim()
+  if (!code) {
+    ElMessage.warning('请粘贴授权回调中的 code')
+    return
+  }
+  oauthBusy.value = true
+  try {
+    const res = await window.api.lianxia.oauthCallback(oauthProvider.value, code)
+    if (res.success) {
+      ElMessage.success('登录成功')
+      oauthPending.value = false
+      oauthCode.value = ''
+      await loadAccountStatus()
+    } else {
+      ElMessage.error(res.message || '登录失败')
+    }
+  } catch (err: any) {
+    ElMessage.error(err?.message || '登录失败')
+  } finally {
+    oauthBusy.value = false
+  }
+}
+
+async function handleLogout() {
+  oauthBusy.value = true
+  try {
+    const res = await window.api.lianxia.logout()
+    if (res.success) {
+      ElMessage.success('已退出登录')
+      await loadAccountStatus()
+    } else {
+      ElMessage.error(res.message || '退出登录失败')
+    }
+  } finally {
+    oauthBusy.value = false
+  }
+}
 
 // Secret-storage health (encryption-at-rest status). Surfaced so a plaintext
 // fallback (or unrecoverable key) is never silent. (Security guideline.)
@@ -415,6 +537,7 @@ onMounted(async () => {
   loadShareStatus()
   loadExportDir()
   loadLogLevel()
+  loadAccountStatus()
   // Run after loadSettings() so getAll()/decryptSecret has populated
   // getSecretStorageStatus().decryptFailed before we read the health signal.
   await loadSecretHealth()
