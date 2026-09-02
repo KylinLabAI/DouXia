@@ -4,7 +4,7 @@ import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join, dirname } from 'path'
 import * as os from 'os'
-import { createHash, randomUUID } from 'crypto'
+import { createHash } from 'crypto'
 import { v4 as uuidv4 } from 'uuid'
 import {
   listConversations,
@@ -49,7 +49,7 @@ import {
   getNewestMessageContent,
   updateMaxMsgIndex
 } from './database'
-import { getEngine, getAllEngines, getAllVendorInfo } from './engines/registry'
+import { getEngine, getAllVendorInfo } from './engines/registry'
 import {
   classifyConversations,
   summarizeConversation,
@@ -139,7 +139,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('conversations:batch-delete', async (_e, ids: string[]) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       L.clog("ipc", '[delete] Deleting conversations:', ids)
@@ -153,7 +153,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('conversations:batch-archive', async (_e, ids: string[]) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       const count = batchUpdateStatus(ids, 'archived')
@@ -164,7 +164,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('conversations:batch-status', async (_e, ids: string[], status: string) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       const count = batchUpdateStatus(ids, status)
@@ -1337,7 +1337,7 @@ export function registerIpcHandlers(): void {
 
   // Manual capture — request the active vendor's preload to scrape the DOM
   ipcMain.handle('capture:manual', async () => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
@@ -1849,7 +1849,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('capture:import-all', async (_e, mode?: 'full' | 'titles' | 'messages') => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     importCancelled = false
     const importMode = mode || 'full'
@@ -2205,7 +2205,7 @@ export function registerIpcHandlers(): void {
    * Uses the vendor's preload script for DOM/API specifics.
    */
   ipcMain.handle('capture:import-all-vendor', async (_e, vendorName: string, mode?: 'full' | 'titles' | 'messages') => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     importCancelled = false
     const importMode = mode || 'full'
@@ -3249,7 +3249,7 @@ export function registerIpcHandlers(): void {
   // ─── Export ───────────────────────────────────────
 
   ipcMain.handle('export:markdown', async (_e, conversationId: string) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
@@ -3261,7 +3261,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:html', async (_e, conversationId: string) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
@@ -3273,7 +3273,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:pdf', async (_e, conversationId: string) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
@@ -3285,7 +3285,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:snippet', async (_e, conversationId: string) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       const snippet = generateSnippet(conversationId)
@@ -3306,7 +3306,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:batch-markdown', async (_e, conversationIds: string[]) => {
-    const gate = coreFeatureBlockReason({ get: getSetting })
+    const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
@@ -4003,7 +4003,7 @@ export function registerIpcHandlers(): void {
       })
 
       // Force-close on user request, even if tally.so form has beforeunload handlers
-      feedbackWindow.on('close', (e) => {
+      feedbackWindow.on('close', () => {
         feedbackWindow.destroy()
       })
 

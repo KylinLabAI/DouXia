@@ -89,7 +89,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
     return origXHROpen.apply(this, arguments as any)
   }
 
-  ;(XMLHttpRequest.prototype as any).send = function(this: any, body?: any) {
+  ;(XMLHttpRequest.prototype as any).send = function(this: any) {
     const url = this.__ds_url || ''
     
     if (url.includes('/api/v0/chat/history_messages')) {

@@ -29,22 +29,23 @@ describe('settings store — per-provider AI credentials', () => {
     settingsApi.getAiStatus.mockResolvedValue({
       success: true,
       data: {
-        deepseek: { configured: true, baseUrl: 'https://api.deepseek.com' },
-        openai: { configured: false, baseUrl: 'https://api.openai.com/v1' },
-        doubao: { configured: false, baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
-        qwen: { configured: false, baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
-        anthropic: { configured: false, baseUrl: 'https://api.anthropic.com' },
+        deepseek: { configured: true, baseUrl: 'https://api.deepseek.com', maskedKey: 'sk****8888', model: '' },
+        openai: { configured: false, baseUrl: 'https://api.openai.com/v1', maskedKey: '', model: '' },
+        doubao: { configured: false, baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', maskedKey: '', model: '' },
+        qwen: { configured: false, baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', maskedKey: '', model: '' },
+        anthropic: { configured: false, baseUrl: 'https://api.anthropic.com', maskedKey: '', model: '' },
       },
     })
     settingsApi.set.mockResolvedValue({ success: true })
     settingsApi.setAiCredential.mockResolvedValue({ success: true })
+    settingsApi.getProviderDefaults.mockResolvedValue({ success: true, data: [] })
   })
 
   it('shows a mask (not the real key) for a configured provider, empty for unconfigured', async () => {
     const store = useSettingsStore()
     await store.loadSettings()
     expect(store.aiStatus.deepseek.configured).toBe(true)
-    expect(store.activeApiKey).toBe('********') // configured → mask
+    expect(store.activeApiKey).toBe('sk****8888') // configured → masked preview, never the real key
     store.setActiveProvider('openai')
     expect(store.activeApiKey).toBe('') // unconfigured → empty
   })
@@ -55,7 +56,7 @@ describe('settings store — per-provider AI credentials', () => {
     await store.saveSettings()
     const credCall = settingsApi.setAiCredential.mock.calls[0]
     expect(credCall[0]).toBe('deepseek')
-    expect(credCall[1]).toBe('') // empty key → keep existing
+    expect(credCall[1]).toBeNull() // field untouched (mask sentinel) → null keeps the stored key
     const setKeys = settingsApi.set.mock.calls.map((c) => c[0])
     expect(setKeys).not.toContain('ai_api_key') // legacy global key never written
   })
