@@ -59,6 +59,122 @@ describe('logger envelope', () => {
     expect(f.phone).toBe('***')
     expect(f.ok).toBe('keep-me')
   })
+
+  it('redacts every key of the KylinMask logger-v1 profile (single source), case-insensitively and nested', () => {
+    // M6: the deny-list is single-sourced from the KylinMask SDK profile —
+    // assert the full vendored profile, not a local copy of the key list.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const profile = require('@kylinlab/kylinmask/profiles/logger-v1.json')
+    const keys: string[] = profile.structured.key_denylist
+    expect(keys.length).toBeGreaterThanOrEqual(10)
+    const fields: Record<string, unknown> = {}
+    for (const k of keys) fields[k] = `secret-${k}`
+    fields.Ok = 'keep-me'
+    fields.Nested = { Token: 'secret-token', visible: 1 }
+    L.info('test-comp', 'profile keys', fields)
+    const rec = lastEntry()
+    const f = rec.fields as Record<string, unknown>
+    for (const k of keys) expect(f[k]).toBe('***')
+    expect(f.Ok).toBe('keep-me')
+    expect((f.Nested as Record<string, unknown>).Token).toBe('***')
+    expect((f.Nested as Record<string, unknown>).visible).toBe(1)
+  })
+})
+
+describe('fail-closed fallback masking (§6.3, engine unavailable)', () => {
+  it('masks deny-listed keys to "***" in the main process and never emits a secret literal', () => {
+    // Simulate the KylinMask native engine failing to load (e.g. macOS release
+    // build shipping a Windows-only prebuilt .node). The main process must
+    // fail closed via the built-in deny-list instead of passing secrets through.
+    const secret = 'SUPER-SECRET-LITERAL'
+    ;(L as unknown as { _setMaskEngineUnavailableForTests: (u: boolean) => void })
+      ._setMaskEngineUnavailableForTests(true)
+    try {
+      L.info('test-comp', 'engine unavailable', {
+        password: secret,
+        email: secret,
+        Nested: { api_key: secret, Token: secret, keep: 'visible' },
+        deeper: { deeper: { token: secret } },
+        ok: 'keep-me',
+      })
+      const rec = lastEntry()
+      const f = rec.fields as Record<string, unknown>
+      // Top-level + nested deny-listed keys masked (case-insensitive).
+      expect(f.password).toBe('***')
+      expect(f.email).toBe('***')
+      expect((f.Nested as Record<string, unknown>).api_key).toBe('***')
+      expect((f.Nested as Record<string, unknown>).Token).toBe('***')
+      expect((f.deeper as Record<string, unknown>).deeper).toEqual({ token: '***' })
+      // Non-deny-listed fields survive.
+      expect(f.ok).toBe('keep-me')
+      expect((f.Nested as Record<string, unknown>).keep).toBe('visible')
+      // Fail closed: the secret literal never reaches the sink.
+      expect(JSON.stringify(rec.fields)).not.toContain(secret)
+      // One-time console.error notes the fallback is active.
+      expect(console.error).toHaveBeenCalled()
+    } finally {
+      ;(L as unknown as { _setMaskEngineUnavailableForTests: (u: boolean) => void })
+        ._setMaskEngineUnavailableForTests(false)
+    }
+  })
+
+  it('breaks cycles and replaces depth-cap values with a placeholder (no original references leak)', () => {
+    const secret = 'SUPER-SECRET-CYCLIC'
+    ;(L as unknown as { _setMaskEngineUnavailableForTests: (u: boolean) => void })
+      ._setMaskEngineUnavailableForTests(true)
+    try {
+      // Cycle-safe stringify — JSON.stringify alone would throw on any leaked
+      // live reference, so use it to prove the masked copy is cycle-free.
+      const cycleSafe = (v: unknown): string => {
+        const seen = new Set<unknown>()
+        return JSON.stringify(v, (_k, x) => {
+          if (x && typeof x === 'object') {
+            if (seen.has(x)) return '[circular]'
+            seen.add(x)
+          }
+          return x
+        })
+      }
+
+      // 1) Cyclic object carrying a deny-listed key, logged via redact() in
+      //    main-process fallback mode.
+      const cyclic: Record<string, unknown> = { ok: 'visible', password: secret }
+      cyclic.self = cyclic
+      const base = L.exportRing().length
+      L.info('test-comp', 'cyclic fallback', { cfg: cyclic })
+      const entries = since(base)
+      expect(entries.length).toBe(1)
+      // The masked copy is fully serializable — plain stringify must not throw.
+      const rec = JSON.parse(entries[0])
+      const cfg = (rec.fields as Record<string, unknown>).cfg as Record<string, unknown>
+      expect(cfg.password).toBe('***')
+      expect(cfg.ok).toBe('visible')
+      // The cycle is broken with the placeholder, not the original reference.
+      expect(cfg.self).toBe('…')
+      expect(cycleSafe(rec.fields)).not.toContain(secret)
+
+      // 2) Depth-cap boundary: a chain nested deeper than the 64-level cap
+      //    ends in the placeholder instead of the original object reference.
+      let deep: Record<string, unknown> = { password: secret }
+      for (let i = 0; i < 70; i++) deep = { child: deep }
+      L.info('test-comp', 'deep fallback', { deep })
+      const rec2 = lastEntry()
+      let node: unknown = (rec2.fields as Record<string, unknown>).deep
+      let hops = 0
+      while (node && typeof node === 'object' && (node as Record<string, unknown>).child !== undefined) {
+        node = (node as Record<string, unknown>).child
+        hops++
+      }
+      // The walk ends at the placeholder before ever reaching the secret object.
+      expect(node).toBe('…')
+      expect(hops).toBeLessThan(70)
+      expect(JSON.stringify(rec2.fields)).not.toContain(secret)
+      expect(console.error).toHaveBeenCalled()
+    } finally {
+      ;(L as unknown as { _setMaskEngineUnavailableForTests: (u: boolean) => void })
+        ._setMaskEngineUnavailableForTests(false)
+    }
+  })
 })
 
 describe('level gating (§2 / §6.4)', () => {
