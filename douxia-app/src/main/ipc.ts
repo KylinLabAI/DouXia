@@ -81,6 +81,11 @@ import {
   oauthAuthorizeUrl,
   oauthCallback,
   logout,
+  attachStoredToken,
+  currentLicenseView,
+  refreshLicense,
+  activateLicense,
+  coreFeatureBlockReason,
 } from './lianxia'
 
 function ok<T>(data: T) {
@@ -132,6 +137,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('conversations:batch-delete', async (_e, ids: string[]) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       L.clog("ipc", '[delete] Deleting conversations:', ids)
       const count = batchUpdateStatus(ids, 'deleted')
@@ -144,6 +151,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('conversations:batch-archive', async (_e, ids: string[]) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       const count = batchUpdateStatus(ids, 'archived')
       return ok({ archivedCount: count })
@@ -153,6 +162,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('conversations:batch-status', async (_e, ids: string[], status: string) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       const count = batchUpdateStatus(ids, status)
       return ok({ updatedCount: count })
@@ -1324,6 +1335,8 @@ export function registerIpcHandlers(): void {
 
   // Manual capture — request the active vendor's preload to scrape the DOM
   ipcMain.handle('capture:manual', async () => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
 
@@ -1834,6 +1847,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('capture:import-all', async (_e, mode?: 'full' | 'titles' | 'messages') => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     importCancelled = false
     const importMode = mode || 'full'
     const titlesOnly = importMode === 'titles'
@@ -2188,6 +2203,8 @@ export function registerIpcHandlers(): void {
    * Uses the vendor's preload script for DOM/API specifics.
    */
   ipcMain.handle('capture:import-all-vendor', async (_e, vendorName: string, mode?: 'full' | 'titles' | 'messages') => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     importCancelled = false
     const importMode = mode || 'full'
     const titlesOnly = importMode === 'titles'
@@ -3230,6 +3247,8 @@ export function registerIpcHandlers(): void {
   // ─── Export ───────────────────────────────────────
 
   ipcMain.handle('export:markdown', async (_e, conversationId: string) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePath = await exportMarkdown(conversationId, defaultDir)
@@ -3240,6 +3259,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:html', async (_e, conversationId: string) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePath = await exportHtml(conversationId, defaultDir)
@@ -3250,6 +3271,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:pdf', async (_e, conversationId: string) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePath = await exportPdf(conversationId, defaultDir)
@@ -3260,6 +3283,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:snippet', async (_e, conversationId: string) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       const snippet = generateSnippet(conversationId)
       return ok({ snippet })
@@ -3279,6 +3304,8 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('export:batch-markdown', async (_e, conversationIds: string[]) => {
+    const gate = coreFeatureBlockReason({ get: getSetting })
+    if (gate) return fail('LICENSE_GATE', gate)
     try {
       const defaultDir = getSetting('export_default_dir') || desktopPath()
       const filePaths = await batchExportMarkdown(conversationIds, defaultDir)
@@ -3514,6 +3541,48 @@ export function registerIpcHandlers(): void {
       const client = createClient(resolveConfig({ get: getSetting }))
       await logout(client, lianxiaStore)
       return ok({ loggedOut: true })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // ─── LianXia Phase 3: license (offline verify + CRL + activation) ────────
+  // License/CRL caches are non-secret settings; the returned view carries no
+  // signature or token. Refresh is best-effort; status reads are offline-only.
+  const licensingStore = { get: getSetting, set: setSetting } as const
+
+  // Offline license read (no network) for the 许可证 section + feature gate.
+  ipcMain.handle('lianxia:license-status', async () => {
+    try {
+      return ok(currentLicenseView(licensingStore))
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Refresh license + CRL from LianXia, verify offline, and cache.
+  ipcMain.handle('lianxia:license-refresh', async () => {
+    try {
+      const cfg = resolveConfig({ get: getSetting })
+      const client = createClient(cfg)
+      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
+      const attach = (c: NonNullable<ReturnType<typeof createClient>>) => attachStoredToken(c, lianxiaStore)
+      const view = await refreshLicense(client, licensingStore, device, cfg.appId, cfg.publicKeyHex, attach)
+      return ok(view)
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Redeem an activation key code for a formal license (online).
+  ipcMain.handle('lianxia:license-activate', async (_e, keyCode: string) => {
+    try {
+      const cfg = resolveConfig({ get: getSetting })
+      const client = createClient(cfg)
+      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
+      const attach = (c: NonNullable<ReturnType<typeof createClient>>) => attachStoredToken(c, lianxiaStore)
+      const view = await activateLicense(client, licensingStore, device, cfg.appId, cfg.publicKeyHex, keyCode, attach)
+      return ok(view)
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }

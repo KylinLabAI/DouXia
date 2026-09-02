@@ -178,6 +178,9 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.invoke('lianxia:oauth-authorize-url', provider),
     oauthCallback: (provider: 'github' | 'wechat', code: string, state?: string) =>
       ipcRenderer.invoke('lianxia:oauth-callback', provider, code, state),
-    logout: () => ipcRenderer.invoke('lianxia:logout')
+    logout: () => ipcRenderer.invoke('lianxia:logout'),
+    licenseStatus: () => ipcRenderer.invoke('lianxia:license-status'),
+    licenseRefresh: () => ipcRenderer.invoke('lianxia:license-refresh'),
+    licenseActivate: (keyCode: string) => ipcRenderer.invoke('lianxia:license-activate', keyCode)
   },
 })

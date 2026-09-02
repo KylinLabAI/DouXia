@@ -50,6 +50,32 @@ export interface LoginUser {
   email?: string
 }
 
+/** License/CRL network payload types (mirror the SDK, see licensing.ts). */
+export interface LicenseCheckResult {
+  license_id?: string
+  status: string
+  trial_expires_at?: string
+  remaining_days?: number
+  license_signature?: string
+  message?: string
+}
+
+export interface CrlData {
+  app_id: string
+  entries: Array<{ license_id: string; revoked_at: string; reason?: string }>
+  generated_at: string
+}
+
+export interface ActivateResult {
+  license_id?: string
+  status: string
+  trial_expires_at?: string
+  remaining_days?: number
+  activated_at?: string
+  license_signature?: string
+  message: string
+}
+
 /**
  * Minimal, dependency-free LianXia HTTP client. Constructed with a resolved
  * config (baseUrl/appId/publicKeyHex). `appSecret` is always empty by design.
@@ -112,6 +138,34 @@ export class LianXiaClient {
   /** Revoke / clear the server-side session. */
   async logout(): Promise<void> {
     await this.request<void>('/auth/logout', { method: 'POST' })
+  }
+
+  /**
+   * Anonymous trial license check (Layer-1, no app_secret). Bound to the
+   * stable `deviceId`; app identity is sent via the `X-App-Id` header and the
+   * body. `ticket` is the optional PoW/challenge ticket.
+   */
+  async anonymousTrialCheck(deviceId: string, ticket?: string): Promise<LicenseCheckResult> {
+    const body: Record<string, string> = { app_id: this.appId, device_id: deviceId }
+    if (ticket) body.ticket = ticket
+    return this.request<LicenseCheckResult>('/licensing/anon/check', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Fetch the platform CRL (revocation list) for this app. */
+  async getCrl(appSlug?: string): Promise<CrlData> {
+    const slug = appSlug || this.appId
+    return this.request<CrlData>(`/apps/${encodeURIComponent(slug)}/licensing/crl`)
+  }
+
+  /** Redeem an activation key code for a formal license (Layer-1). */
+  async activateLicense(fingerprint: string, keyCode: string): Promise<ActivateResult> {
+    return this.request<ActivateResult>('/licensing/activate', {
+      method: 'POST',
+      body: JSON.stringify({ fingerprint, key_code: keyCode }),
+    })
   }
 
   /**
