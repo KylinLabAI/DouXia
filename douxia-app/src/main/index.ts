@@ -4,7 +4,7 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase, runCleanup, getSetting, setSetting, getAllSettings } from './database'
 import { registerIpcHandlers } from './ipc'
-import { getEngine, getAllEngines } from './engines/registry'
+import { getEngine } from './engines/registry'
 import { logDir as resolveLogDir } from './paths'
 import * as os from 'os'
 import { resolveConfig } from './lianxia/config'
@@ -111,7 +111,7 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
     }
   })
 
-  view.webContents.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => {
+  view.webContents.on('did-start-navigation', (_e, url, _isInPlace, isMainFrame) => {
     if (isMainFrame) {
       L.clog("main", `[main] BrowserView navigating: ${vendorName} -> ${url}`)
       pendingNavUrl = url

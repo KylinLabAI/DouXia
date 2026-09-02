@@ -81,7 +81,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
         const mapping = data.mapping
         const messages: { role: string; content: string }[] = []
         
-        for (const [key, node] of Object.entries(mapping)) {
+        for (const node of Object.values(mapping)) {
           const anyNode = node as any
           if (anyNode.message && anyNode.message.content) {
             const role = anyNode.message.author?.role
@@ -141,7 +141,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
     return origXHRSetRequestHeader.apply(this, arguments as any)
   }
 
-  ;(XMLHttpRequest.prototype as any).send = function(this: any, body?: any) {
+  ;(XMLHttpRequest.prototype as any).send = function(this: any) {
     const url = this.__gpt_url || ''
     
     // Capture Authorization header from backend-api calls
@@ -167,7 +167,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
             const mapping = data.mapping
             const messages: { role: string; content: string }[] = []
             
-            for (const [key, node] of Object.entries(mapping)) {
+            for (const node of Object.values(mapping)) {
               const anyNode = node as any
               if (anyNode.message && anyNode.message.content) {
                 const role = anyNode.message.author?.role

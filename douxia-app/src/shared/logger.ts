@@ -96,7 +96,10 @@ function loadDeviceId(): string {
   } catch {
     deviceId = "unknown";
   }
-  return deviceId;
+  // Narrow through a local: module-level narrowing is invalidated by try/catch.
+  const id: string = deviceId ?? "unknown";
+  deviceId = id;
+  return id;
 }
 
 export function setTraceId(id: string | null): void {
