@@ -6,6 +6,7 @@ export default {
   nav: {
     knowledgeManagement: '知识管理',
     settings: '设置',
+    account: '账号',
     about: '关于',
     selectPlatform: '选择平台'
   },

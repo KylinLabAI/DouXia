@@ -6,6 +6,7 @@ export default {
   nav: {
     knowledgeManagement: 'Knowledge',
     settings: 'Settings',
+    account: 'Account',
     about: 'About',
     selectPlatform: 'Select Platform'
   },
