@@ -76,6 +76,19 @@ export interface ActivateResult {
   message: string
 }
 
+/** Upgrade-check result (mirrors the SDK `checkUpgrade` payload; upgrade.ts). */
+export interface UpgradeCheckResult {
+  action: string
+  version?: string
+  release_notes?: string
+  download_url?: string
+  file_size?: number
+  checksum?: string
+  is_force_upgrade: boolean
+  source?: string
+  source_config?: Record<string, unknown>
+}
+
 /**
  * Minimal, dependency-free LianXia HTTP client. Constructed with a resolved
  * config (baseUrl/appId/publicKeyHex). `appSecret` is always empty by design.
@@ -165,6 +178,26 @@ export class LianXiaClient {
     return this.request<ActivateResult>('/licensing/activate', {
       method: 'POST',
       body: JSON.stringify({ fingerprint, key_code: keyCode }),
+    })
+  }
+
+  /**
+   * Upgrade check (Source A — LianXia-hosted). Layer-1 anonymous identity is
+   * enough (per upgrade.md, the pure-client path uses the anonymous/device
+   * identity; the active user token is attached when present). The server
+   * decides the action and may attach the latest package for this platform.
+   */
+  async checkUpgrade(
+    currentVersion: string,
+    platform: string,
+    channel = 'stable',
+    fingerprint?: string,
+  ): Promise<UpgradeCheckResult> {
+    const body: Record<string, unknown> = { current_version: currentVersion, platform, channel }
+    if (fingerprint) body.fingerprint = fingerprint
+    return this.request<UpgradeCheckResult>('/upgrades/check', {
+      method: 'POST',
+      body: JSON.stringify(body),
     })
   }
 

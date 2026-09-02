@@ -86,6 +86,8 @@ import {
   refreshLicense,
   activateLicense,
   coreFeatureBlockReason,
+  currentUpgradeView,
+  refreshUpgradeInfo,
 } from './lianxia'
 
 function ok<T>(data: T) {
@@ -3582,6 +3584,38 @@ export function registerIpcHandlers(): void {
       const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
       const attach = (c: NonNullable<ReturnType<typeof createClient>>) => attachStoredToken(c, lianxiaStore)
       const view = await activateLicense(client, licensingStore, device, cfg.appId, cfg.publicKeyHex, keyCode, attach)
+      return ok(view)
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // ─── LianXia Phase 4: upgrade check (cache + periodic direct-source refresh) ──
+  // Coexists with electron-updater: this only READS availability from a switchable
+  // source (LianXia / GitHub) and caches it; it never changes packaging/startup.
+  const upgradeStore = { get: getSetting, set: setSetting } as const
+
+  // Offline upgrade read (no network) for the renderer / startup.
+  ipcMain.handle('lianxia:upgrade-status', async () => {
+    try {
+      return ok(currentUpgradeView(upgradeStore))
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Refresh upgrade info from the configured source (best-effort; offline cache retained).
+  ipcMain.handle('lianxia:upgrade-check', async () => {
+    try {
+      const cfg = resolveConfig({ get: getSetting })
+      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
+      const view = await refreshUpgradeInfo({
+        settings: upgradeStore,
+        client: createClient(cfg),
+        currentVersion: app.getVersion(),
+        platform: os.platform(),
+        fingerprint: device.device_id,
+      })
       return ok(view)
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
