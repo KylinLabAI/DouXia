@@ -26,6 +26,13 @@
           <span>{{ $t('nav.settings') }}</span>
         </div>
         <div
+          :class="['tab', { active: route.path === '/account' }]"
+          @click="goTo('/account')"
+        >
+          <el-icon :size="16"><UserFilled /></el-icon>
+          <span>{{ $t('nav.account') }}</span>
+        </div>
+        <div
           :class="['tab', { active: route.path === '/about' }]"
           @click="goTo('/about')"
         >
@@ -137,7 +144,7 @@ import { useI18n } from 'vue-i18n'
 import {
   FolderOpened, PriceTag, Notebook, MagicStick, Box, Delete,
   ChatDotRound, Management, Setting, Check, ArrowDown, ArrowRight,
-  Connection, Share, ChatLineSquare, InfoFilled, EditPen
+  Connection, Share, ChatLineSquare, InfoFilled, EditPen, UserFilled
 } from '@element-plus/icons-vue'
 import { useTagStore } from '@/stores/tags'
 import { ElMessage } from 'element-plus'
