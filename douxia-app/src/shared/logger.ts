@@ -10,14 +10,23 @@
  * Level gating (§2 / §6.4): the effective minimum level is configurable at
  * runtime via configureLogLevel(); production defaults to INFO, debug/detail
  * closed unless temporarily opened.
+ *
+ * Redaction fail-closed policy (§6.3): the main process (where writeSink
+ * persists records to the file sink) must NEVER emit unmasked deny-listed
+ * fields. If the KylinMask native engine cannot load (e.g. a platform without
+ * a matching prebuilt binary), main-process redact() falls back to a minimal
+ * built-in deny-list mask ("***") instead of passing fields through.
+ * Renderer/preload keep pass-through semantics — a documented tradeoff, since
+ * the main-process sink re-redacts every forwarded record in forward() →
+ * writeSink().
  */
 
 const SERVICE = "douxia-app";
 
-const REDACT_KEYS = new Set([
-  "password", "token", "authorization", "secret", "cookie",
-  "ssn", "id_card", "phone", "email", "api_key",
-]);
+// Sink redaction deny-list (contract §6.3) is single-sourced from the
+// KylinMask SDK's logger-v1 profile (see loadMaskEngine below). The only local
+// copy of the key list is the minimal FALLBACK deny-list below, used solely
+// when the engine cannot load in the main process (fail-closed; migration M6).
 
 const RING_SIZE = 500;
 const ring: string[] = [];
@@ -172,10 +181,161 @@ export async function fetchWithTrace(input: RequestInfo | URL, init: RequestInit
   return res;
 }
 
+// ── KylinMask sink redaction (contract §6.3, migration M6) ─────────────────
+// Deny-list masking is delegated to the KylinMask SDK engine, created from its
+// logger-v1 profile (key_denylist + "***" value mask, case-insensitive key
+// match, recursive). The native engine loads only where require() exists
+// (main / preload).
+//
+// Fail-closed policy: in the main process (where writeSink persists records),
+// an unavailable engine must NOT degrade to pass-through — redact() falls back
+// to the minimal built-in deny-list mask below. Renderer/preload pass fields
+// through (documented tradeoff): the main-process sink re-redacts every
+// forwarded record in forward() → writeSink().
+type KylinMaskEngine = { maskJson(json: string): string };
+
+let maskEngine: KylinMaskEngine | null = null;
+let maskEngineTried = false;
+
+// Minimal built-in fallback deny-list (mirrors @kylinlab/kylinmask
+// profiles/logger-v1.json structured.key_denylist; keep in sync). Used ONLY
+// when the native engine cannot load, so the main process still fails closed.
+const FALLBACK_KEY_DENYLIST = [
+  "password",
+  "token",
+  "authorization",
+  "secret",
+  "cookie",
+  "ssn",
+  "id_card",
+  "phone",
+  "email",
+  "api_key",
+];
+const FALLBACK_KEY_RE = new RegExp(`^(?:${FALLBACK_KEY_DENYLIST.join("|")})$`, "i");
+const FALLBACK_MASK = "***";
+// Depth cap mirrors the profile's max_depth. Values at the cap boundary are
+// replaced with a placeholder (never the original reference) and a seen-set
+// breaks cycles during the recursive walk, so the masked copy is always
+// plain-serializable — a cyclic object carrying deny-listed keys can never
+// leak through the sink's stringifier.
+const FALLBACK_MAX_DEPTH = 64;
+const FALLBACK_DEPTH_PLACEHOLDER = "…";
+
+/** True where records can be persisted to the file sink (Electron main or
+ *  plain Node). Renderer/preload (process.type === "renderer") and browser
+ *  bundles (no require) are passthrough contexts. */
+function isMainProcessNode(): boolean {
+  if (typeof require !== "function") return false;
+  try {
+    const t: string | undefined =
+      typeof process !== "undefined" ? (process as { type?: string }).type : undefined;
+    // Electron main: "browser". Plain Node (unit tests, tooling): undefined.
+    return t === "browser" || t == null;
+  } catch {
+    return false;
+  }
+}
+
+function fallbackMaskValue(value: unknown, depth: number, seen: Set<object>): unknown {
+  // Depth-cap boundary: return a placeholder, never the original reference —
+  // a cyclic original could otherwise reach the sink's stringifier and leak.
+  if (depth <= 0) return FALLBACK_DEPTH_PLACEHOLDER;
+  if (Array.isArray(value)) return value.map((v) => fallbackMaskValue(v, depth - 1, seen));
+  if (value && typeof value === "object") {
+    // Break cycles defensively: re-encountering an in-progress object means
+    // the structure is cyclic — replace it with the placeholder.
+    if (seen.has(value)) return FALLBACK_DEPTH_PLACEHOLDER;
+    seen.add(value);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = FALLBACK_KEY_RE.test(k) ? FALLBACK_MASK : fallbackMaskValue(v, depth - 1, seen);
+    }
+    seen.delete(value);
+    return out;
+  }
+  return value;
+}
+
+function fallbackRedact(fields: Record<string, unknown>): Record<string, unknown> {
+  return fallbackMaskValue(fields, FALLBACK_MAX_DEPTH, new Set()) as Record<string, unknown>;
+}
+
+let fallbackWarned = false;
+
+/**
+ * @internal Test hook — simulate the KylinMask native engine failing to load
+ * (exercises the main-process fail-closed fallback). Pass `false` to reset
+ * module state so the engine is loaded again on the next redact().
+ */
+export function _setMaskEngineUnavailableForTests(unavailable: boolean): void {
+  if (unavailable) {
+    maskEngineTried = true;
+    maskEngine = null;
+    fallbackWarned = false;
+  } else {
+    maskEngineTried = false;
+    maskEngine = null;
+    fallbackWarned = false;
+  }
+}
+
+function loadMaskEngine(): KylinMaskEngine | null {
+  if (maskEngineTried) return maskEngine;
+  maskEngineTried = true;
+  if (typeof require !== "function") return maskEngine;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const km = require("@kylinlab/kylinmask");
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const profile = require("@kylinlab/kylinmask/profiles/logger-v1.json");
+    maskEngine = new km.Engine(JSON.stringify(profile));
+  } catch (err) {
+    // Surface but never break the app. Where records are persisted (main
+    // process) redact() fails closed via fallbackRedact(); renderer/preload
+    // pass through and rely on the main-process sink re-redaction.
+    try {
+      console.error("[logger] KylinMask engine unavailable:", (err as Error)?.message ?? err);
+    } catch {
+      /* ignore */
+    }
+    maskEngine = null;
+  }
+  return maskEngine;
+}
+
 function redact(fields: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const k of Object.keys(fields)) out[k] = REDACT_KEYS.has(k.toLowerCase()) ? "***" : fields[k];
-  return out;
+  const engine = loadMaskEngine();
+  if (!engine) {
+    // Fail closed in the main process: never persist unmasked deny-listed
+    // fields, even without the native engine.
+    if (isMainProcessNode()) {
+      if (!fallbackWarned) {
+        fallbackWarned = true;
+        try {
+          console.error(
+            "[logger] KylinMask engine unavailable — fail-closed fallback masking active (built-in deny-list → \"***\")",
+          );
+        } catch {
+          /* ignore */
+        }
+      }
+      return fallbackRedact(fields);
+    }
+    return fields;
+  }
+  try {
+    return JSON.parse(engine.maskJson(JSON.stringify(fields))) as Record<string, unknown>;
+  } catch (err) {
+    // Fail closed: if the fields cannot be structurally masked (e.g. values
+    // that don't JSON-encode), drop them rather than risk leaking secrets.
+    try {
+      console.error("[logger] KylinMask maskJson failed, dropping fields:", (err as Error)?.message ?? err);
+    } catch {
+      /* ignore */
+    }
+    return {};
+  }
 }
 
 /** Sink-layer mandatory redaction (contract §6.3) — always applied, independent of call sites. */
@@ -363,8 +523,10 @@ export function forward(rec: unknown): void {
   if (fileSinkReady && pinoLogger) writeSink(safe);
   else if (fileSinkFailed) {
     // File sink is broken — drop to console instead of buffering forever.
+    // Re-redact (fail closed): forwarded records arrive unredacted, and the
+    // console must never see deny-listed literals either.
     try {
-      console.error("[logger] (sink failed, dropping forwarded log)", JSON.stringify(safe));
+      console.error("[logger] (sink failed, dropping forwarded log)", JSON.stringify(redactRecord({ ...safe })));
     } catch {
       /* ignore */
     }

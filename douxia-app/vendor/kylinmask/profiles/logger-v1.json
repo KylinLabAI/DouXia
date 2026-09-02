@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "include_builtin": false,
+  "rules": [],
+  "structured": {
+    "key_denylist": [
+      "password",
+      "token",
+      "authorization",
+      "secret",
+      "cookie",
+      "ssn",
+      "id_card",
+      "phone",
+      "email",
+      "api_key"
+    ],
+    "value_mask": "***",
+    "max_depth": 64
+  }
+}

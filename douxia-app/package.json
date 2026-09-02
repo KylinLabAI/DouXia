@@ -26,6 +26,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@kylinlab/kylinmask": "file:vendor/kylinmask",
     "@types/dompurify": "^3.0.5",
     "better-sqlite3": "^12.10.0",
     "dompurify": "^3.4.8",
