@@ -44,3 +44,21 @@ export {
   type LicenseStatusView,
   type LicenseCheckResult,
 } from './licensing'
+export {
+  getUpgradeSource,
+  getCachedUpgrade,
+  compareVersions,
+  toUpgradeView,
+  currentUpgradeView,
+  fetchGithubUpgrade,
+  shouldRefresh,
+  refreshUpgradeInfo,
+  LIANXIA_SETTING_UPGRADE_SOURCE,
+  LIANXIA_SETTING_UPGRADE_CACHE,
+  LIANXIA_SETTING_GITHUB_REPO,
+  CACHE_TTL_MS,
+  REFRESH_INTERVAL_MS,
+  type UpgradeSource,
+  type CachedUpgrade,
+  type UpgradeStatusView,
+} from './upgrade'
