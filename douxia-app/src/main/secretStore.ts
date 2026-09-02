@@ -26,6 +26,7 @@ import { error as L_error } from '../shared/logger'
 /** Keys whose values must be encrypted at rest. */
 export const SECRET_KEYS = new Set<string>([
   'ai_credentials', // per-provider AI credentials (apiKey + baseUrl), JSON string
+  'lianxia_oauth_token', // LianXia anonymous/OAuth bearer token (access + refresh) — encrypted at rest
   // Add vendor tokens/cookies here as they are persisted, e.g.:
   // 'vendor_gpt_token', 'vendor_deepseek_token',
 ])

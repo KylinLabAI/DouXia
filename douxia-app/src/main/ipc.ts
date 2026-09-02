@@ -74,6 +74,14 @@ import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } 
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
 import { getOrCreateDevice } from './lianxia/dispath'
+import {
+  createClient,
+  registerAnonymousFlow,
+  refreshProfile,
+  oauthAuthorizeUrl,
+  oauthCallback,
+  logout,
+} from './lianxia'
 
 function ok<T>(data: T) {
   return { success: true, data }
@@ -3445,6 +3453,69 @@ export function registerIpcHandlers(): void {
       return ok(getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()))
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // ─── LianXia Phase 2: registration + OAuth ────────────────────────────────
+  // Layer-1 pure-client flows. All returns are renderer-safe (no tokens; the
+  // profile is non-secret display data). Every failure degrades gracefully.
+  const lianxiaStore = { getSetting, setSetting, getSecret: getSetting, setSecret: setSetting } as const
+
+  // Manual first-launch anonymous registration (also fired automatically at startup).
+  ipcMain.handle('lianxia:register-anonymous', async () => {
+    try {
+      const client = createClient(resolveConfig({ get: getSetting }))
+      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
+      const registered = await registerAnonymousFlow(client, device, lianxiaStore)
+      return ok({ registered })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Read-only identity status for the 账号区. Never returns a token.
+  ipcMain.handle('lianxia:oauth-status', async () => {
+    try {
+      const client = createClient(resolveConfig({ get: getSetting }))
+      return ok(await refreshProfile(client, lianxiaStore))
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Fetch the provider authorize URL; the renderer opens it in the system browser.
+  ipcMain.handle('lianxia:oauth-authorize-url', async (_e, provider: 'github' | 'wechat') => {
+    try {
+      const client = createClient(resolveConfig({ get: getSetting }))
+      const url = await oauthAuthorizeUrl(client, provider)
+      return ok({ authorizeUrl: url })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Exchange the OAuth callback code from the authorization flow.
+  ipcMain.handle(
+    'lianxia:oauth-callback',
+    async (_e, provider: 'github' | 'wechat', code: string, state?: string) => {
+      try {
+        const client = createClient(resolveConfig({ get: getSetting }))
+        const profile = await oauthCallback(client, provider, code, state, lianxiaStore)
+        return ok(profile)
+      } catch (err: any) {
+        return fail('LIANXIA_ERROR', err.message)
+      }
+    },
+  )
+
+  // Logout: revoke (best-effort) and clear the local session token.
+  ipcMain.handle('lianxia:logout', async () => {
+    try {
+      const client = createClient(resolveConfig({ get: getSetting }))
+      await logout(client, lianxiaStore)
+      return ok({ loggedOut: true })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
     }
   })
 
