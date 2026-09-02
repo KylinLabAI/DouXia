@@ -171,6 +171,41 @@
     </el-card>
 
     <el-card shadow="never" class="settings-section">
+      <template #header>许可证</template>
+      <el-form label-width="120px">
+        <el-form-item label="当前许可">
+          <template v-if="licenseStatus">
+            <div class="account-row">
+              <el-tag :type="licenseTagType" size="small">{{ licenseStatus.reason }}</el-tag>
+              <template v-if="licenseStatus.status === 'trial' && licenseStatus.remainingDays != null">
+                <span class="tip">剩余 {{ licenseStatus.remainingDays }} 天</span>
+              </template>
+              <template v-if="licenseStatus.trialExpiresAt">
+                <span class="tip">有效期至 {{ formatDate(licenseStatus.trialExpiresAt) }}</span>
+              </template>
+              <span v-if="!licenseStatus.allowed" class="tip">核心功能（采集 / 批量整理 / 导出）已受限，兑换正式许可后解锁。</span>
+            </div>
+          </template>
+          <div v-else class="tip">加载中…</div>
+        </el-form-item>
+
+        <el-form-item label="激活码">
+          <div class="oauth-callback-row">
+            <el-input
+              v-model="licenseKeyCode"
+              placeholder="输入恋匣正式许可激活码"
+              style="max-width: 360px"
+              @keyup.enter="handleActivate"
+            />
+            <el-button type="primary" :loading="licenseBusy" @click="handleActivate">兑换</el-button>
+            <el-button :loading="licenseBusy" @click="handleRefreshLicense">刷新</el-button>
+          </div>
+          <div class="tip">断网时仍可离线验签；过期 / 被吊销的许可会第一时间限制核心功能。</div>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never" class="settings-section">
       <template #header>{{ $t('settings.lanShare') }}</template>
       <el-form label-width="120px">
         <el-form-item :label="$t('settings.shareStatus')">
@@ -325,6 +360,86 @@ async function handleLogout() {
   } finally {
     oauthBusy.value = false
   }
+}
+
+// ─── LianXia license (Phase 3) ─────────────────────────────────────
+// License/CRL are verified offline in the main process; the renderer only
+// receives the sanitized status view (never a signature / token).
+const licenseStatus = ref<{
+  status: string
+  allowed: boolean
+  reason: string
+  verified: boolean
+  revoked: boolean
+  trialExpiresAt: string | null
+  remainingDays: number | null
+  licenseId: string | null
+} | null>(null)
+const licenseBusy = ref(false)
+const licenseKeyCode = ref('')
+
+const licenseTagType = computed(() => {
+  if (!licenseStatus.value) return 'info'
+  const s = licenseStatus.value.status
+  if (s === 'active') return 'success'
+  if (s === 'trial') return 'primary'
+  if (s === 'none' || s === 'invalid') return 'info'
+  return 'danger' // expired / revoked
+})
+
+async function loadLicenseStatus() {
+  const result = await window.api.lianxia.licenseStatus()
+  if (result.success) licenseStatus.value = result.data
+}
+
+async function handleRefreshLicense() {
+  licenseBusy.value = true
+  try {
+    const res = await window.api.lianxia.licenseRefresh()
+    if (res.success) {
+      licenseStatus.value = res.data
+      ElMessage.success('许可已刷新')
+    } else {
+      ElMessage.error(res.message || '刷新许可失败')
+    }
+  } catch (err: any) {
+    ElMessage.error(err?.message || '刷新许可失败')
+  } finally {
+    licenseBusy.value = false
+  }
+}
+
+async function handleActivate() {
+  const code = licenseKeyCode.value.trim()
+  if (!code) {
+    ElMessage.warning('请输入激活码')
+    return
+  }
+  licenseBusy.value = true
+  try {
+    const res = await window.api.lianxia.licenseActivate(code)
+    if (res.success) {
+      licenseStatus.value = res.data
+      licenseKeyCode.value = ''
+      if (res.data.allowed) {
+        ElMessage.success('激活成功，正式许可已生效')
+      } else {
+        ElMessage.warning(res.data.reason || '激活结果异常，请检查激活码')
+      }
+    } else {
+      ElMessage.error(res.message || '激活失败')
+    }
+  } catch (err: any) {
+    ElMessage.error(err?.message || '激活失败')
+  } finally {
+    licenseBusy.value = false
+  }
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 // Secret-storage health (encryption-at-rest status). Surfaced so a plaintext
@@ -538,6 +653,7 @@ onMounted(async () => {
   loadExportDir()
   loadLogLevel()
   loadAccountStatus()
+  loadLicenseStatus()
   // Run after loadSettings() so getAll()/decryptSecret has populated
   // getSecretStorageStatus().decryptFailed before we read the health signal.
   await loadSecretHealth()

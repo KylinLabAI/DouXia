@@ -9,7 +9,7 @@ import { logDir as resolveLogDir } from './paths'
 import * as os from 'os'
 import { resolveConfig } from './lianxia/config'
 import { getOrCreateDevice } from './lianxia/dispath'
-import { createClient, registerAnonymousFlow } from './lianxia'
+import { createClient, registerAnonymousFlow, refreshLicense, attachStoredToken } from './lianxia'
 
 let mainWindow: BrowserWindow | null = null
 let doubaoView: BrowserView | null = null
@@ -274,9 +274,29 @@ app.whenReady().then(async () => {
     createClient(resolveConfig({ get: getSetting })),
     getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()),
     lianxiaStore,
-  ).catch(() => {
-    /* registration already degrades internally; never throw into startup */
-  })
+  )
+    .then(() => {
+      // Phase 3: refresh the license + CRL after registration so the trial
+      // entitlement is cached at first launch. Best-effort — failures keep the
+      // offline cache and never block startup.
+      const cfg = resolveConfig({ get: getSetting })
+      const client = createClient(cfg)
+      const attach = (c: NonNullable<ReturnType<typeof createClient>>) => {
+        // Re-read the persisted anonymous/OAuth token to bind to the client.
+        void attachStoredToken(c, lianxiaStore)
+      }
+      return refreshLicense(
+        client,
+        { get: getSetting, set: setSetting },
+        getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()),
+        cfg.appId,
+        cfg.publicKeyHex,
+        attach,
+      )
+    })
+    .catch(() => {
+      /* registration/refresh already degrade internally; never throw into startup */
+    })
 
   // Set macOS dock icon (in dev mode the app bundle doesn't have one)
   if (process.platform === 'darwin' && app.dock) {

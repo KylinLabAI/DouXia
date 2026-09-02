@@ -26,3 +26,21 @@ export {
   type UserProfile,
   type AuthStore,
 } from './auth'
+export {
+  verifyLicenseSignature,
+  isRevoked,
+  canonicalLicenseMessage,
+  resolveLicenseStatus,
+  evaluateLicense,
+  currentLicenseView,
+  refreshLicense,
+  activateLicense,
+  coreFeatureAllowed,
+  coreFeatureBlockReason,
+  LIANXIA_SETTING_LICENSE,
+  LIANXIA_SETTING_CRL,
+  type CachedLicense,
+  type LicenseStatus,
+  type LicenseStatusView,
+  type LicenseCheckResult,
+} from './licensing'
