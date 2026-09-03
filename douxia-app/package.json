@@ -4,7 +4,7 @@
   "description": "豆匣 — AI对话管理桌面应用",
   "main": "./out/main/index.js",
   "author": "kylinlab.tech",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "node scripts/no-run-as-node.js electron-vite dev",
     "stop": "node scripts/stop-app.js",

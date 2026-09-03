@@ -1,0 +1,47 @@
+Commercial License
+
+Copyright (c) 2026 KylinLab.tech
+
+All rights reserved.
+
+All applications, services, and associated documentation files (the "Software")
+within this directory and its subdirectories are the proprietary and confidential
+information of KylinLab.tech.
+
+The Software is licensed, not sold. Use of any Software is governed by the terms
+of a separate commercial license agreement entered into between you (or the
+entity you represent) and KylinLab.tech ("Commercial License Agreement").
+
+UNAUTHORIZED USE, REPRODUCTION, MODIFICATION, DISTRIBUTION, OR REDISTRIBUTION OF
+THE SOFTWARE, IN WHOLE OR IN PART, WITHOUT A VALID COMMERCIAL LICENSE AGREEMENT
+WITH KYLINLAB.TECH IS STRICTLY PROHIBITED AND MAY RESULT IN LEGAL ACTION.
+
+No part of the Software may be copied, modified, reproduced, distributed,
+transmitted, displayed, performed, published, licensed, used to create derivative
+works, or transferred in any form or by any means without the prior written
+permission of KylinLab.tech.
+
+For licensing inquiries, please contact:
+
+  KylinLab.tech
+  Website: https://keylinlab.tech
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+KYLINLAB.TECH BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+---
+
+Third-Party Components
+
+This repository may include third-party or vendored components (for example,
+PaddleOCR, distributed under the Apache License 2.0, located under
+core/local/OCR/PaddleOCR/, and any prebuilt third-party SDKs under vendor/ or
+similar directories). Such components are NOT subject to the commercial license
+above and remain governed by their own respective licenses, which are distributed
+alongside those components. Nothing in this License is intended to, nor shall it,
+supersede or modify the terms of any such third-party license with respect to
+those components.
