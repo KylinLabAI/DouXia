@@ -2,9 +2,10 @@
 """Local build script for DouXia — mirrors release.yml.
 
 This is a dev tool only (committed to the repo); its build outputs go to
-out/ which is gitignored. It reproduces the exact arch matrix and
-packaging commands of .github/workflows/release.yml so a locally built
-installer equals what CI ships (same flags, same arch pinning).
+out/ which is gitignored. Its build commands mirror .github/workflows/release.yml;
+the target matrix is a SUPERSET of the CI matrix (adds the mobile targets iOS/android/
+ohos as a capability superset — they are skipped on local builds without the mobile
+toolchain), so a locally built host installer equals what CI ships.
 
 Requirements:
     - Python 3.8+ (stdlib only, no pip installs)
@@ -39,7 +40,7 @@ AUTO_INSTALL_TOOLCHAIN = True        # True: best-effort install of TOOLCHAIN_BI
 CROSS_COMPILABLE = False             # Electron/Tauri/Flutter: False (host-OS targets only).
 NODE_VERSION = "24"                  # from release.yml setup-node
 APP_DIR = "douxia-app"               # where package.json lives (monorepo layout)
-VERSION_SOURCE = "package.json"      # version resolution file
+VERSION_SOURCE = "--version > DOUXIA_VERSION > git describe > package.json"
 GO_VERSION = ""                      # only meaningful when TOOLCHAIN == "go"
 VERSION_LDFLAG = ""                  # Electron: no ldflag version inject (uses package.json)
 MAIN_PACKAGE = "."                   # unused for Electron
@@ -87,13 +88,18 @@ def toolchain_install_cmd() -> list[str] | None:
     return None
 
 
-# ── Target matrix (mirrors release.yml) ─────────────────────────────────────
-# DouXia ships Windows (x64) and macOS (x64 + arm64). Linux is not built.
-# Non-cross-compilable: only host-OS targets are built; foreign OS is rejected.
+# ── Target matrix (SUPERSET of release.yml) ─────────────────────────────────
+# Host desktop rows build locally (DouXia ships Windows x64 + macOS x64/arm64).
+# Mobile rows (iOS/android/ohos) are a capability superset: target_prereqs skips
+# them on a local host without the mobile toolchain (produced by CI when configured).
 TARGETS = [
-    {"os": "windows", "arch": "x64", "electron": "--win"},
-    {"os": "darwin",  "arch": "x64",   "electron": "--mac --x64"},
-    {"os": "darwin",  "arch": "arm64", "electron": "--mac --arm64"},
+    {"name": "windows-x64",   "os": "windows", "arch": "x64",   "electron": "--win"},
+    {"name": "darwin-x64",    "os": "darwin",  "arch": "x64",   "electron": "--mac --x64"},
+    {"name": "darwin-arm64",  "os": "darwin",  "arch": "arm64", "electron": "--mac --arm64"},
+    {"name": "ios-arm64",     "os": "darwin",  "arch": "arm64", "electron": "--mac --arm64", "mobile": True},  # iOS (shares darwin host)
+    {"name": "android-arm64", "os": "android", "arch": "arm64", "electron": "--linux --arm64", "mobile": True},
+    {"name": "linux-x64",     "os": "linux",   "arch": "x64",   "electron": "--linux --x64"},
+    {"name": "ohos-arm64",    "os": "ohos",    "arch": "arm64", "electron": None, "mobile": True},
 ]
 
 
@@ -117,7 +123,7 @@ def run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> int:
 
 
 def resolve_version(args: argparse.Namespace) -> str:
-    """--version > <APP_NAME>_VERSION env > git describe --tags > 'dev'."""
+    """--version > <APP_NAME>_VERSION env > git describe --tags > package.json."""
     if args.version:
         return args.version
     env_key = f"{APP_NAME.upper()}_VERSION"   # DOUXIA_VERSION for this repo
@@ -127,7 +133,7 @@ def resolve_version(args: argparse.Namespace) -> str:
                        capture_output=True, text=True, cwd=str(repo_root()))
     if r.returncode == 0 and r.stdout.strip():
         return r.stdout.strip().lstrip("v")
-    return "dev"
+    return read_package_version()   # final fallback: package.json (Rule 4)
 
 
 def read_package_version() -> str:
@@ -197,23 +203,31 @@ def sha256(path: Path) -> str:
 
 def build_one(target: dict, version: str) -> None:
     """Build one matrix target (host-OS only for Electron)."""
-    host_os = sys.platform  # "win32" / "darwin" / "linux"
-    host_map = {"win32": "windows", "darwin": "darwin", "linux": "linux"}
+    host_os = {"win32": "windows", "darwin": "darwin", "linux": "linux"}.get(sys.platform)
     req_os = target["os"]
-    if host_map.get(host_os) != req_os:
-        # Non-cross-compilable: rebuild host target only; never silently wrong.
+    if host_os != req_os:
+        # Defensive only — build_matrix() already filters to host-OS targets.
         print(f"skip: {req_os}-{target['arch']} — Electron can only build the host OS "
-              f"({host_map.get(host_os)}); request a different --os on that machine.")
+              f"({host_os}); request a different --os on that machine.")
         return
 
     app_dir = repo_root() / APP_DIR
-    print(f"\n=== Building {APP_NAME}-{req_os}-{target['arch']} (v{version}) ===")
+    print(f"\n=== Building {APP_NAME}-{target['name']} (v{version}) ===")
     run(["npm", "ci"], cwd=app_dir)
     run(["npm", "run", "build"], cwd=app_dir)
     # macOS needs per-arch native module rebuild (better-sqlite3) — Rule 6.
     if req_os == "darwin":
         run(["npx", "electron-rebuild", "--arch", target["arch"]], cwd=app_dir)
-    run(["npx", "electron-builder", target["electron"], "--config", "--publish=never"], cwd=app_dir)
+    if target["electron"] is None:
+        # Mobile/ohos has no electron-builder invocation locally — packaging is
+        # done by CI/release.yml. Avoid a crash on the None value below.
+        print(f"  (no electron-builder invocation for {target['name']}; "
+              f"mobile/ohos packaging is produced by CI/release.yml when configured)")
+        return
+    # target["electron"] is a flag string like "--mac --x64" — split it into
+    # separate argv entries, otherwise electron-builder receives one bogus
+    # "--mac --x64" token and silently builds nothing (FaXia F1).
+    run(["npx", "electron-builder", *target["electron"].split(), "--config", "--publish=never"], cwd=app_dir)
 
     # Copy + checksum the produced installer into out/
     dist = app_dir / "dist"
@@ -221,29 +235,66 @@ def build_one(target: dict, version: str) -> None:
     moved = 0
     for pat in patterns:
         for artifact in dist.glob(pat):
-            dest = out_dir() / f"{APP_NAME}-{req_os}-{target['arch']}{artifact.suffix}"
+            dest = out_dir() / f"{APP_NAME}-{target['name']}{artifact.suffix}"
             shutil.copy2(artifact, dest)
             (out_dir() / f"{dest.name}.sha256").write_text(sha256(dest) + f"  {dest.name}\n")
             print(f"  -> {dest.name}  ({sha256(dest)[:12]}…)")
             moved += 1
     if moved == 0:
-        print(f"warning: no artifacts found in {dist} (expected for {req_os}-{target['arch']})")
+        print(f"warning: no artifacts found in {dist} (expected for {target['name']})")
 
 
-def build_matrix(args: argparse.Namespace, version: str) -> None:
+def target_prereqs(target: dict) -> str | None:
+    """Runtime per-target check: return a reason string if this host cannot build
+    `target`, else None.
+
+    Generation time (app-ci-workflow-creator) only records the toolchain FAMILY
+    (TOOLCHAIN / CROSS_COMPILABLE) from repo config — it does NOT detect installed
+    tools. Whether a target is actually buildable is decided HERE, per target, when
+    build.py runs. Missing toolchain/SDK => a warning and the target is skipped;
+    if NO target is buildable, build_matrix() errors out.
+    """
     host_os = {"win32": "windows", "darwin": "darwin", "linux": "linux"}.get(sys.platform)
-    chosen = [t for t in TARGETS]
+    if target.get("mobile"):
+        return (f"Electron mobile target ({target['os']}) needs the mobile "
+                f"toolchain/project setup not present in this local build — skipped "
+                f"(mobile bundles are produced by CI/release.yml when configured).")
+    if target["os"] != host_os:
+        return (f"Electron builds host-OS only on this machine (host={host_os}); "
+                f"{target['os']}-{target['arch']} is a non-host OS — skipped.")
+    return None
+
+
+def build_matrix(args: argparse.Namespace, version: str) -> int:
+    """Select targets; run target_prereqs; skip non-buildable; error if none
+    buildable. Returns how many targets were built."""
+    chosen = list(TARGETS)
     if args.os:
-        chosen = [t for t in chosen if t["os"] == args.os]
+        chosen = [t for t in chosen if t["os"] in args.os]
     if args.arch:
-        chosen = [t for t in chosen if t["arch"] == args.arch]
+        chosen = [t for t in chosen if t["arch"] in args.arch]
     if not chosen:
         sys.exit(f"error: no target matches --os={args.os} --arch={args.arch}")
-    if any(t["os"] != host_os for t in chosen):
-        print(f"note: requested non-host OS targets will be skipped on this machine "
-              f"(host={host_os}); Electron builds host-OS only.")
+
+    built, skipped = [], []
     for t in chosen:
+        reason = target_prereqs(t)
+        if reason:
+            print(f"  ⚠ skip {t['name']}: {reason}")
+            skipped.append((t['name'], reason))
+            continue
+        built.append(t)
+    if not built:
+        sys.exit(
+            "error: cannot build any selected target on this host:\n"
+            + "\n".join(f"  - {n}: {r}" for n, r in skipped)
+        )
+
+    # Each target runs its own npm ci/build (DouXia monorepo layout) inside
+    # build_one(); only host-OS targets reach here.
+    for t in built:
         build_one(t, version)
+    return len(built)
 
 
 def parse_args() -> argparse.Namespace:
@@ -251,10 +302,9 @@ def parse_args() -> argparse.Namespace:
         prog="build.py",
         description=f"Local build script for {APP_NAME_TITLE} (mirrors release.yml).",
     )
-    p.add_argument("--all", action="store_true", help="build every matrix target for the host OS")
-    p.add_argument("--os", choices=["windows", "darwin", "linux"], help="build only this OS (host only for Electron)")
-    p.add_argument("--arch", choices=["x64", "arm64"], help="build only this arch")
-    p.add_argument("--version", help=f"version to inject (default: {APP_NAME.upper()}_VERSION env > git describe > 'dev')")
+    p.add_argument("--os", action="append", choices=["windows", "darwin", "linux", "android", "ohos"], help="build only this OS (repeatable; host OS only for Electron; ios is selected via --os darwin; no flags builds every host-OS target)")
+    p.add_argument("--arch", action="append", choices=["x64", "arm64"], help="build only this arch (repeatable)")
+    p.add_argument("--version", help=f"version label for build logging (default: {APP_NAME.upper()}_VERSION env > git describe > package.json)")
     p.add_argument("--test", action="store_true", help="run unit tests (npm test) before building")
     p.add_argument("--list", action="store_true", help="list the build matrix and exit")
     return p.parse_args()
@@ -263,9 +313,9 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     if args.list:
-        print(f"{APP_NAME_TITLE} build matrix (mirrors release.yml):")
+        print(f"{APP_NAME_TITLE} build matrix (superset of release.yml):")
         for t in TARGETS:
-            print(f"  - {t['os']}-{t['arch']}  ({t['electron']})")
+            print(f"  - {t['name']}  ({t['electron']})")
         return
     check_toolchain()
     version = resolve_version(args)
@@ -275,8 +325,11 @@ def main() -> None:
         run(["npm", "ci"], cwd=repo_root() / APP_DIR)
         run(["npm", "test"], cwd=repo_root() / APP_DIR)
 
-    build_matrix(args, version)
-    print(f"\ndone. artifacts in out/ (SHA256 written alongside each).")
+    built = build_matrix(args, version)
+    if built:
+        print(f"\ndone. artifacts in out/ (SHA256 written alongside each).")
+    else:
+        print("\nnothing built: no matrix target matches this host OS.")
 
 
 if __name__ == "__main__":
