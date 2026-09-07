@@ -4,11 +4,29 @@ on:
   push:
     tags:
       - 'v*'
+    tags-ignore:
+      - '*-rc*'
   workflow_dispatch:
 
 jobs:
   # ─── Windows ────────────────────────────────────────
+  no-tag-info:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skipped — no tag selected
+        run: |
+          echo "⚠️  Workflow triggered without a tag (ref: ${{ github.ref_name }})."
+          echo "All build jobs have been skipped to save CI resources."
+          echo ""
+          echo "To trigger a full release:"
+          echo "  1. Bump version in douxia-app/package.json"
+          echo "  2. Create and push an annotated tag:"
+          echo "     git tag -a v1.0.0 -m 'DouXia v1.0.0'"
+          echo "     git push origin v1.0.0"
+
   build-win:
+    if: github.ref_type == 'tag'
     runs-on: windows-latest
     defaults:
       run:
@@ -76,6 +94,7 @@ jobs:
 
   # ─── macOS ──────────────────────────────────────────
   build-mac:
+    if: github.ref_type == 'tag'
     runs-on: macos-latest
     defaults:
       run:
