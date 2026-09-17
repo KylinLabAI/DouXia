@@ -2,8 +2,11 @@
 node_modules/
 
 # Build outputs
-out/
+# NOTE: no bare `out/` rule — the single build root is `build/` (OutputFolder §0);
+# a bare `out/` would hide unrelated directories at any depth. The real vite
+# output dir is ignored by its explicit path instead.
 dist/
+douxia-app/out/
 
 # Electron-builder output
 release/
@@ -37,12 +40,10 @@ test-results/
 docs/engineering
 docs/production
 
-# local build script output (tools/build.py)
-/out/
+# local build script output (scripts/build.py) lives under build/ (see /build/ below)
 
-# toolchain build intermediates (Flutter/Dart/CMake/Android/Rust Cargo/...)
-# Safe as a bare rule: the local script lives in tools/, not build/.
-build/
+# Toolchain build intermediates captured under the single build/ root (OutputFolder §0).
+/build/
 
 # Vendored KylinMask SDK — the prebuilt NAPI addon is node-gyp build output
 # but MUST be committable (override the bare build/ rule above)

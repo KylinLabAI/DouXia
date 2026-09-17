@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Delete old artifacts (older than 1 day)
         env:
-          GH_TOKEN: ${{ secrets.CLEANUP_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_CI_CLEANUP_TOKEN }}
         run: |
           echo "Fetching all artifacts..."
           ONE_DAY_AGO=$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%SZ')
@@ -36,7 +36,7 @@ jobs:
 
       - name: Delete old caches (older than 1 day)
         env:
-          GH_TOKEN: ${{ secrets.CLEANUP_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_CI_CLEANUP_TOKEN }}
         run: |
           echo "Fetching caches older than 1 day..."
           ONE_DAY_AGO=$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%SZ')

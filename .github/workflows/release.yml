@@ -1,15 +1,21 @@
+# release.yml — OFFICIAL RELEASE (vX.Y.Z tags, excluding -rc)
+#
+# Thin caller of scripts/build.py:
+#   python scripts/build.py build   --platform <slug> --lang all --version <tag> --strict
+#   python scripts/build.py package --platform <slug> --version <tag>
+# build.py writes the final-named installer into build/dist/, which we upload.
+# Cross-repo GitHub release + Gitee mirror stay here (build.py only ships to
+# KylinArtifacts internally).
+
 name: Electron Build & Cross-Repo Release
 
 on:
   push:
-    tags:
-      - 'v*'
-    tags-ignore:
-      - '*-rc*'
+    tags: ['v*']
+    tags-ignore: ['*-rc*']
   workflow_dispatch:
 
 jobs:
-  # ─── Windows ────────────────────────────────────────
   no-tag-info:
     if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
@@ -17,196 +23,99 @@ jobs:
       - name: Skipped — no tag selected
         run: |
           echo "⚠️  Workflow triggered without a tag (ref: ${{ github.ref_name }})."
-          echo "All build jobs have been skipped to save CI resources."
-          echo ""
-          echo "To trigger a full release:"
-          echo "  1. Bump version in douxia-app/package.json"
-          echo "  2. Create and push an annotated tag:"
-          echo "     git tag -a v1.0.0 -m 'DouXia v1.0.0'"
-          echo "     git push origin v1.0.0"
+          echo "Bump version in douxia-app/package.json, then:"
+          echo "  git tag -a v1.0.0 -m 'DouXia v1.0.0' && git push origin v1.0.0"
 
   build-win:
     if: github.ref_type == 'tag'
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: douxia-app
     steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
       - name: Verify package.json version matches tag
         shell: pwsh
         run: |
-          $tagVersion = "${{ github.ref_name }}" -replace '^v', ''
-          $packageVersion = (Get-Content package.json | ConvertFrom-Json).version
-          Write-Host "Tag version: $tagVersion"
-          Write-Host "Package.json version: $packageVersion"
-          if ($tagVersion -ne $packageVersion) {
-            Write-Error "Version mismatch: tag is v$tagVersion but package.json is $packageVersion. Please update package.json before creating the tag."
-            exit 1
-          }
-          Write-Host "✓ Version check passed"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+          $tag = "${{ github.ref_name }}" -replace '^v', ''
+          $v = (Get-Content douxia-app/package.json | ConvertFrom-Json).version
+          if ($tag -ne $v) { Write-Error "tag $tag != package.json $v"; exit 1 }
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: 'npm'
           cache-dependency-path: douxia-app/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build & Package Windows installer
-        # --publish=never: packaging only; cross-repo publish is handled by publish-release job
-        run: npm run build && npx electron-builder --win --config --publish=never
-
-      - name: List built installers (Windows)
-        shell: pwsh
+      - name: Build + package
         run: |
-          Write-Host "Build output:"
-          Get-ChildItem dist\* -Include *.exe,*.blockmap 2>$null || Write-Host "  (no matching files found)"
-
-      # --- Code signing (requires Secrets: WIN_CERT_B64, WIN_CERT_PASS) ---
-      # Uncomment and configure when you have a code signing certificate:
-      #
-      # - name: Code sign Windows installer
-      #   shell: powershell
-      #   run: |
-      #     $certData = [Convert]::FromBase64String('${{ secrets.WIN_CERT_B64 }}')
-      #     $tempFile = "$env:TEMP\sign-cert.pfx"
-      #     [System.IO.File]::WriteAllBytes($tempFile, $certData)
-      #     $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe"
-      #     & $signtool sign `
-      #       /f $tempFile `
-      #       /p "${{ secrets.WIN_CERT_PASS }}" `
-      #       /tr "http://timestamp.digicert.com" `
-      #       /td sha256 /fd sha256 `
-      #       "dist\*.exe"
-
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+          python scripts/build.py build --platform windows-x64 --lang all --version "${{ github.ref_name }}" --strict
+          python scripts/build.py package --platform windows-x64 --version "${{ github.ref_name }}"
+      - uses: actions/upload-artifact@v4
         with:
           name: windows-build
-          path: douxia-app/dist/*.exe
+          path: build/dist/*
           retention-days: 1
 
-  # ─── macOS ──────────────────────────────────────────
   build-mac:
     if: github.ref_type == 'tag'
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: douxia-app
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        - slug: darwin-arm64
+          runner: macos-latest
+        - slug: darwin-x64
+          runner: macos-13
     steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
       - name: Verify package.json version matches tag
         run: |
-          TAG_VERSION="${{ github.ref_name }}"
-          TAG_VERSION="${TAG_VERSION#v}"
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          echo "Tag version: $TAG_VERSION"
-          echo "Package.json version: $PACKAGE_VERSION"
-          if [ "$TAG_VERSION" != "$PACKAGE_VERSION" ]; then
-            echo "❌ Version mismatch: tag is v$TAG_VERSION but package.json is $PACKAGE_VERSION"
-            echo "Please update package.json before creating the tag."
-            exit 1
-          fi
-          echo "✓ Version check passed"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+          TAG="${GITHUB_REF_NAME#v}"
+          V=$(node -p "require('./douxia-app/package.json').version")
+          [ "$TAG" = "$V" ] || { echo "::error::tag $TAG != package.json $V"; exit 1; }
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: 'npm'
           cache-dependency-path: douxia-app/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build Electron app
-        run: npm run build
-
-      # Build x64 and arm64 separately — each arch compiles better-sqlite3 for
-      # its own target. If built together, the last arch overwrites node_modules
-      # and the earlier DMG gets the wrong native module.
-      - name: Package macOS DMG (x64)
-        run: npx electron-rebuild --arch x64 && npx electron-builder --mac --config --publish=never --x64
-
-      - name: Package macOS DMG (arm64)
-        run: npx electron-rebuild --arch arm64 && npx electron-builder --mac --config --publish=never --arm64
-
-      - name: List built installers (macOS)
+      - name: Build + package
         run: |
-          echo "Build output:"
-          ls -la dist/*.dmg dist/*.zip 2>/dev/null || echo "  (no matching files found)"
-
-      # --- Signing & Notarization (requires Secrets: MAC_CERT_B64, MAC_CERT_PASS,
-      #     APPLE_APPLE_ID, APPLE_APP_PASS, APPLE_TEAM_ID) ---
-      # Uncomment and configure when you have Apple Developer credentials:
-      #
-      # - name: Import Apple Developer ID certificate
-      #   run: |
-      #     echo "${{ secrets.MAC_CERT_B64 }}" | base64 --decode > devid.p12
-      #     security create-keychain -p buildpass ci-build.keychain
-      #     security default-keychain -s ci-build.keychain
-      #     security import devid.p12 -k ci-build.keychain -P "${{ secrets.MAC_CERT_PASS }}" -A
-      #     security set-key-partition-list -S apple-tool:,apple: -s -k buildpass ci-build.keychain
-      #     security unlock-keychain -p buildpass ci-build.keychain
-      #   env:
-      #     CSC_LINK: ./devid.p12
-      #     CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASS }}
-
-      # - name: Notarize macOS DMG
-      #   uses: devbots/xcode-notarize@v1
-      #   with:
-      #     product-path: douxia-app/dist/*.dmg
-      #     apple-id: ${{ secrets.APPLE_APPLE_ID }}
-      #     app-specific-password: ${{ secrets.APPLE_APP_PASS }}
-      #     team-id: ${{ secrets.APPLE_TEAM_ID }}
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
+          python scripts/build.py build --platform ${{ matrix.slug }} --lang all --version "${{ github.ref_name }}" --strict
+          python scripts/build.py package --platform ${{ matrix.slug }} --version "${{ github.ref_name }}"
+      - uses: actions/upload-artifact@v4
         with:
-          name: mac-build
-          path: douxia-app/dist/*.dmg
+          name: mac-${{ matrix.slug }}-build
+          path: build/dist/*
           retention-days: 1
 
-  # ─── Cross-Repo Release ─────────────────────────────
+  # ─── Cross-Repo Release ───────────────────────────────────────
   publish-release:
     needs: [build-win, build-mac]
     if: needs.build-win.result == 'success' && needs.build-mac.result == 'success'
     runs-on: ubuntu-latest
     permissions:
-      contents: write      # create release
-      actions: write       # delete artifacts after success
+      contents: write
+      actions: write
     steps:
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-
       - name: Display artifacts
         run: ls -la
-
       - name: Extract annotated tag message as release notes
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
         run: |
           TAG_SHA=$(gh api repos/${{ github.repository }}/git/ref/tags/${{ github.ref_name }} --jq '.object.sha')
           gh api repos/${{ github.repository }}/git/tags/$TAG_SHA --jq '.message' > /tmp/release-notes.md
-          echo "--- release notes ---"
           cat /tmp/release-notes.md
-
       - name: Clean up stale draft release from previous runs
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        run: |
-          gh release delete "${{ github.ref_name }}" --repo KylinLabAI/DouXia-App --yes --cleanup-tag 2>/dev/null || true
-
+        run: gh release delete "${{ github.ref_name }}" --repo KylinLabAI/DouXia-App --yes --cleanup-tag 2>/dev/null || true
       - name: Create Release on DouXia-App
         uses: softprops/action-gh-release@v2
         with:
@@ -220,20 +129,6 @@ jobs:
           generate_release_notes: false
           draft: false
           prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
-
-      # ── Cost optimization for GitHub Free (500MB shared artifact pool) ──
-      # Release assets attached to the GitHub Release never count toward
-      # artifact storage quota — only the upload-artifact copy does.
-      # Deleting artifacts immediately after a successful release keeps
-      # GB-Hour cost near zero.  retention-days: 1 on upload is the fallback
-      # in case this step errors or the release fails.
-      #
-      # Uses GH_CI_CLEANUP_TOKEN (same as cleanup.yml) — a PAT with actions:write
-      # on the source repo.  GITHUB_TOKEN would also work here since this
-      # is an event-driven run (not scheduled), but using the dedicated
-      # token is more consistent and immune to org-level token restrictions.
-      # Filtering by run_id prevents deleting artifacts from other concurrent
-      # workflow runs (e.g. rapid back-to-back tag pushes).
       - name: Cleanup build artifacts on success
         if: success()
         env:
@@ -241,21 +136,13 @@ jobs:
         run: |
           echo "Deleting artifacts from workflow run ${{ github.run_id }}"
           artifacts=$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[]?.id')
-          if [ -z "$artifacts" ]; then
-            echo "No artifacts found for this run."
-            exit 0
-          fi
+          [ -z "$artifacts" ] && exit 0
           echo "$artifacts" | while read -r id; do
             [ -z "$id" ] && continue
-            echo "  Deleting artifact ID: $id"
-            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || echo "  ⚠️ WARNING: Failed to delete artifact $id"
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || echo "  ⚠️ WARNING: failed to delete $id"
           done
-          echo "Artifact cleanup step finished."
 
-  # ─── Mirror to Gitee ────────────────────────────────
-  # Gitee Actions cannot build/publish, so this mirrors the finished GitHub
-  # release to Gitee.  The logic follows the app-release-gitee-mirror skill
-  # (KylinAgents) but is implemented inline to keep the workflow self-contained.
+  # ─── Mirror to Gitee (with >100MB split handling) ────────────
   mirror-gitee:
     needs: publish-release
     runs-on: ubuntu-latest
@@ -269,222 +156,96 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
         run: |
           mkdir -p /tmp/gitee-mirror
-
-          echo "Downloading assets from GitHub release..."
-          gh release download "${{ github.ref_name }}" \
-            --repo "$GITHUB_APP_REPO" \
-            --dir /tmp/gitee-mirror
-
-          echo "Fetching release notes..."
-          gh release view "${{ github.ref_name }}" \
-            --repo "$GITHUB_APP_REPO" \
+          gh release download "${{ github.ref_name }}" --repo "$GITHUB_APP_REPO" --dir /tmp/gitee-mirror
+          gh release view "${{ github.ref_name }}" --repo "$GITHUB_APP_REPO" \
             --json body -q '.body' > /tmp/gitee-mirror/release-notes.md
-
-          echo "=== Release notes ==="
-          head -20 /tmp/gitee-mirror/release-notes.md
-          echo "=== Assets ==="
-          ls -la /tmp/gitee-mirror/
-
-      - name: Split large assets (Gitee 100MB limit)
+      - name: Split large assets (Gitee 100MB cap)
         run: |
-          # Gitee Release attachments are hard-capped at 100 MB per file
-          # (see git-ops gitee.py MAX_FILE_SIZE_MB). Files larger than 95 MB
-          # are split into parts here, mirroring the app-release-gitee-mirror
-          # skill's split_for_gitee.py logic (inline, self-contained).
           sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full >/dev/null 2>&1
-          if ! command -v 7z >/dev/null 2>&1; then
-            echo "::error::7z not available (p7zip-full install failed); cannot split >100MB assets for Gitee."
-            exit 1
-          fi
-
-          SPLIT_DIR=/tmp/gitee-split
-          mkdir -p "$SPLIT_DIR"
-          PART_BYTES=$((95 * 1024 * 1024))   # 95 MB per part
-          SPLIT_NOTE=""   # accumulate human-readable reassembly notes
-
+          SPLIT_DIR=/tmp/gitee-split; mkdir -p "$SPLIT_DIR"; PART_BYTES=$((95 * 1024 * 1024)); NOTE=""
           for asset in /tmp/gitee-mirror/*; do
             [ -f "$asset" ] || continue
-            NAME=$(basename "$asset")
-            [ "$NAME" = "release-notes.md" ] && continue
-
+            NAME=$(basename "$asset"); [ "$NAME" = "release-notes.md" ] && continue
             SIZE=$(stat -c%s "$asset")
-            if [ "$SIZE" -le "$PART_BYTES" ]; then
-              echo "  Keep as-is (≤95MB): $NAME"
-              continue
-            fi
-
-            echo "  Splitting $NAME ($(( SIZE / 1024 / 1024 ))MB)…"
-            BASE="${NAME%.*}"   # strip extension
-
+            if [ "$SIZE" -le "$PART_BYTES" ]; then echo "  Keep: $NAME"; continue; fi
+            BASE="${NAME%.*}"
             case "$asset" in
-              *.exe)
-                # Plain 7z multi-volume (no SFX stub). Ubuntu runners ship
-                # p7zip WITHOUT 7z.sfx, so -sfx7z.sfx fails with
-                # "System ERROR: errno=2: No such file or directory".
-                # 7-Zip merges the .7z.00x volumes automatically when
-                # extracting the .001 part.
-                7z a -t7z -m0=lzma2 -mx=1 -v${PART_BYTES}b \
-                  "$SPLIT_DIR/${BASE}-gitee.7z" "$asset" >/dev/null
-                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download ALL *${BASE}-gitee.7z.001/002/...* volumes into ONE folder, right-click *${BASE}-gitee.7z.001* → *Extract Here* (7-Zip), then run the extracted installer."
-                ;;
-              *.dmg)
-                # Binary split; cross-platform reassemble provided by script below
-                split -b "$PART_BYTES" "$asset" \
-                  "$SPLIT_DIR/${BASE}-gitee.dmg."
-                cat > "$SPLIT_DIR/reassemble_${BASE}-gitee.sh" <<'SH'
-          #!/usr/bin/env bash
-          # Reassemble split DMG on Linux/macOS/Windows-(git-bash)
-          set -e
-          DIR="$(cd "$(dirname "$0")" && pwd)"
-          ORIG="$(basename "$0" .sh)"
-          ORIG="${ORIG#reassemble_}"      # strip the "reassemble_" prefix
-          cat "$DIR/$ORIG".dmg.* > "$DIR/$ORIG.dmg"
-          echo "Reassembled: $DIR/$ORIG.dmg"
-          SH
-                chmod +x "$SPLIT_DIR/reassemble_${BASE}-gitee.sh"
-                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download all *${BASE}-gitee.dmg.* parts + run *reassemble_${BASE}-gitee.sh* to rebuild the .dmg."
-                ;;
-              *)
-                split -b "$PART_BYTES" "$asset" \
-                  "$SPLIT_DIR/${BASE}-gitee."
-                SPLIT_NOTE="${SPLIT_NOTE}\n- **${NAME}** → download all *${BASE}-gitee.* parts and concatenate them (cat part.* > ${NAME})."
-                ;;
+              *.exe) 7z a -t7z -m0=lzma2 -mx=1 -v${PART_BYTES}b "$SPLIT_DIR/${BASE}-gitee.7z" "$asset" >/dev/null
+                     NOTE="${NOTE}\n- **${NAME}** → download ALL *${BASE}-gitee.7z.001/002/...*, extract *${BASE}-gitee.7z.001* (7-Zip), run installer.";;
+              *.dmg) split -b "$PART_BYTES" "$asset" "$SPLIT_DIR/${BASE}-gitee.dmg."
+                     printf '#!/usr/bin/env bash\nset -e\nDIR="$(cd "$(dirname "$0")" && pwd)"\nORIG="${0#reassemble_}"; ORIG="${ORIG%.sh}"\ncat "$DIR/$ORIG".dmg.* > "$DIR/$ORIG.dmg"\n' > "$SPLIT_DIR/reassemble_${BASE}-gitee.sh"
+                     chmod +x "$SPLIT_DIR/reassemble_${BASE}-gitee.sh"
+                     NOTE="${NOTE}\n- **${NAME}** → download all *${BASE}-gitee.dmg.* parts + run *reassemble_${BASE}-gitee.sh*.";;
+              *) split -b "$PART_BYTES" "$asset" "$SPLIT_DIR/${BASE}-gitee."
+                 NOTE="${NOTE}\n- **${NAME}** → download all *${BASE}-gitee.* parts and cat them.";;
             esac
-
-            # Remove the oversized original so the upload loop won't try it
             rm -f "$asset"
           done
-
-          # Move split parts back into the mirror dir (upload loop picks them up)
-          if [ "$(ls -A "$SPLIT_DIR" 2>/dev/null)" ]; then
-            mv "$SPLIT_DIR"/* /tmp/gitee-mirror/
-            echo "  Split parts added:"
-            ls -la /tmp/gitee-mirror/
-          fi
-
-          # Append reassembly instructions to the release notes (used as Gitee body)
-          if [ -n "$SPLIT_NOTE" ]; then
-            {
-              echo ""
-              echo "## 📦 Gitee 下载说明 (分卷包)"
-              echo ""
-              echo "以下文件因超过 Gitee 单文件 100MB 限制已被分卷，请按方式重组后使用："
-              echo -e "$SPLIT_NOTE"
-            } >> /tmp/gitee-mirror/release-notes.md
-            echo "  Appended split reassembly notes to release-notes.md"
-          fi
-
+          [ "$(ls -A "$SPLIT_DIR" 2>/dev/null)" ] && mv "$SPLIT_DIR"/* /tmp/gitee-mirror/
+          [ -n "$NOTE" ] && { echo ""; echo "## 📦 Gitee 下载说明 (分卷包)"; echo ""; echo "以下文件因超过 Gitee 单文件 100MB 限制已被分卷，请按方式重组后使用："; echo -e "$NOTE"; } >> /tmp/gitee-mirror/release-notes.md
       - name: Ensure Gitee release repo exists
         env:
           GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
         run: |
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
-            "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}")
-          if [ "$HTTP_CODE" = "200" ]; then
-            echo "✓ Gitee repo ${GITEE_OWNER}/${GITEE_REPO} already exists."
-            exit 0
-          fi
-
-          echo "Creating Gitee repo ${GITEE_OWNER}/${GITEE_REPO}..."
-          # Try org endpoint first, fall back to user endpoint
-          CREATE_RESP=$(curl -s -w "\n%{http_code}" -X POST \
-            "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" \
-            -H "Content-Type: application/json" \
-            -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
-          HTTP_CODE=$(echo "$CREATE_RESP" | tail -1)
-          if [ "$HTTP_CODE" != "201" ]; then
-            echo "Org endpoint returned ${HTTP_CODE}, trying user endpoint..."
-            CREATE_RESP=$(curl -s -w "\n%{http_code}" -X POST \
-              "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" \
-              -H "Content-Type: application/json" \
-              -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}")
-            HTTP_CODE=$(echo "$CREATE_RESP" | tail -1)
-          fi
-          echo "Create repo response: HTTP ${HTTP_CODE}"
-          echo "✓ Gitee repo ready."
-
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}")
+          [ "$HTTP_CODE" = "200" ] && exit 0
+          curl -s -X POST "https://gitee.com/api/v5/orgs/${GITEE_OWNER}/repos" -H "Content-Type: application/json" \
+            -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}" >/dev/null || \
+          curl -s -X POST "https://gitee.com/api/v5/users/${GITEE_OWNER}/repos" -H "Content-Type: application/json" \
+            -d "{\"access_token\":\"${GITEE_RELEASE_TOKEN}\",\"name\":\"${GITEE_REPO}\",\"description\":\"DouXia Application Releases\",\"private\":\"false\"}" >/dev/null
       - name: Create Gitee release
         id: gitee_release
         env:
           GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
         run: |
           VERSION="${{ github.ref_name }}"
-
-          # Delete existing release with same tag (idempotent re-run safety)
-          echo "Checking for existing release with tag ${VERSION}..."
           RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
           EXISTING_ID=$(echo "$RELEASES" | jq -r ".[] | select(.tag_name == \"${VERSION}\") | .id")
-          if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ]; then
-            echo "Deleting existing release id=${EXISTING_ID}..."
-            curl -s -X DELETE \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_RELEASE_TOKEN}"
-            echo "✓ Deleted previous release."
-          fi
-
-          # Build JSON body with jq for safe escaping (handles emojis, quotes, etc.)
-          jq -n \
-            --arg access_token "$GITEE_RELEASE_TOKEN" \
-            --arg tag_name "$VERSION" \
-            --arg name "$VERSION" \
-            --rawfile body /tmp/gitee-mirror/release-notes.md \
-            --arg target_commitish "master" \
-            '{access_token: $access_token, tag_name: $tag_name, name: $name, body: $body, target_commitish: $target_commitish}' \
+          [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ] && \
+            curl -s -X DELETE "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_RELEASE_TOKEN}"
+          jq -n --arg t "$GITEE_RELEASE_TOKEN" --arg tag "$VERSION" --arg name "$VERSION" \
+            --rawfile body /tmp/gitee-mirror/release-notes.md --arg tc "master" \
+            '{access_token:$t, tag_name:$tag, name:$name, body:$body, target_commitish:$tc}' \
             > /tmp/gitee-release-body.json
-
-          echo "Creating Gitee release..."
-          RESPONSE=$(curl -s -X POST \
-            "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
-            -H "Content-Type: application/json" \
-            -d @/tmp/gitee-release-body.json)
-
+          RESPONSE=$(curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+            -H "Content-Type: application/json" -d @/tmp/gitee-release-body.json)
           RELEASE_ID=$(echo "$RESPONSE" | jq -r '.id')
-          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
-            echo "❌ Failed to create Gitee release."
-            echo "Response: $RESPONSE"
-            exit 1
-          fi
-          echo "release_id=${RELEASE_ID}" >> $GITHUB_OUTPUT
-          echo "✓ Gitee release created (id=${RELEASE_ID})."
-
+          [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ] && { echo "::error::Gitee release failed: $RESPONSE"; exit 1; }
+          echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
       - name: Upload assets to Gitee release
         env:
           GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
         run: |
           RELEASE_ID="${{ steps.gitee_release.outputs.release_id }}"
-          echo "Uploading assets to Gitee release ${RELEASE_ID}..."
           for asset in /tmp/gitee-mirror/*; do
             [ -f "$asset" ] || continue
-            ASSET_NAME=$(basename "$asset")
-            # Skip the notes file — it's already in the release body
-            [ "$ASSET_NAME" = "release-notes.md" ] && continue
-
-            # Safety guard: never attempt to upload a file that still exceeds
-            # Gitee's hard 100 MB cap (would silently fail the mirror).
+            ASSET_NAME=$(basename "$asset"); [ "$ASSET_NAME" = "release-notes.md" ] && continue
             SIZE=$(stat -c%s "$asset")
-            if [ "$SIZE" -gt $((100 * 1024 * 1024)) ]; then
-              echo "  ⚠ SKIP (still >100MB, would fail): $ASSET_NAME"
-              continue
-            fi
+            if [ "$SIZE" -gt $((100 * 1024 * 1024)) ]; then echo "::error::$ASSET_NAME still >100MB"; exit 1; fi
+            echo "  -> $ASSET_NAME"
+            curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
+              -F "access_token=${GITEE_RELEASE_TOKEN}" -F "file=@${asset}" >/dev/null
 
-            echo "  Uploading: $ASSET_NAME ($(du -h "$asset" | cut -f1))"
-            UPLOAD_RESP=$(curl -s -X POST \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
-              -F "access_token=${GITEE_RELEASE_TOKEN}" \
-              -F "file=@${asset}")
-            UPLOAD_OK=$(echo "$UPLOAD_RESP" | jq -r '.id // .message // "ok"')
-            if echo "$UPLOAD_OK" | grep -q "文件大小已超出"; then
-              echo "    → ❌ $UPLOAD_OK"
-              echo "::error::Upload of $ASSET_NAME failed on Gitee: $UPLOAD_OK"
-              exit 1
-            fi
-            echo "    → $UPLOAD_OK"
-          done
-          echo "✓ All assets uploaded."
-
-      - name: Print Gitee release URL
-        run: |
-          echo ""
-          echo "============================================"
-          echo "  ✓ Gitee release published!"
-          echo "  URL: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${{ github.ref_name }}"
-          echo "============================================"
+  # ─── KylinArtifacts (central internal store) ─────────────────
+  # ON by default for every build (releases AND pre-releases). The script
+  # derives release-type from the version shape; the caller never passes it.
+  publish-kylinartifacts:
+    needs: [publish-release, mirror-gitee]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-build'
+          merge-multiple: true
+          path: build/dist/
+      - name: Publish to KylinArtifacts
+        run: python scripts/build.py publish --version "${{ github.ref_name }}" --strict
