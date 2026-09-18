@@ -28,6 +28,7 @@ jobs:
   # `test` subcommand (xvfb enables the Playwright e2e on Linux).
   # ------------------------------------------------------------------
   test:
+    if: github.ref_type == 'tag'
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -61,13 +62,14 @@ jobs:
         working-directory: douxia-app
         run: npm ci
       - name: Static checks + unit + integration + e2e (script-owned)
-        run: python "$SCRIPT" test --lang all --version "${{ github.ref_name }}" --strict
+        run: python "${{ env.SCRIPT }}" test --lang all --version "${{ github.ref_name }}" --strict
 
   # ------------------------------------------------------------------
   # Release-shaped test packages (same build as release.yml).
   # macOS ships BOTH x64 and arm64; Windows/Linux ship x64 only.
   # ------------------------------------------------------------------
   build-test-package:
+    if: github.ref_type == 'tag'
     name: Build test package (${{ matrix.platform }})
     needs: test
     runs-on: ${{ matrix.os }}
@@ -93,16 +95,19 @@ jobs:
           cache-dependency-path: douxia-app/package-lock.json
       - name: Verify version matches tag (fail fast)
         shell: bash
+        # NOTE: GitHub's default `shell: bash` runs WITHOUT extglob, so a
+        # `case` pattern using `*(-rc...)` would never match real tags.
+        # Use a plain ERE instead (no extglob dependency).
         run: |
           tag="${GITHUB_REF_NAME}"
-          case "$tag" in
-            v[0-9]*(-rc[0-9]*)) : ;;
-            *) echo "::error::tag '$tag' does not match v\\d+(\\.\\d+)*(-rc\\d+)?"; exit 1 ;;
-          esac
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+(\.[0-9]+)*(-rc[0-9]+)?$'; then
+            echo "::error::tag '$tag' does not match v[0-9]+(\.[0-9]+)*(-rc[0-9]+)?"
+            exit 1
+          fi
       - name: Build + package (--strict is MANDATORY in CI)
         run: |
-          python "$SCRIPT" build --platform "${{ matrix.platform }}" --lang all --version "${{ github.ref_name }}" --strict
-          python "$SCRIPT" package --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}"
+          python "${{ env.SCRIPT }}" build --platform "${{ matrix.platform }}" --lang all --version "${{ github.ref_name }}" --strict
+          python "${{ env.SCRIPT }}" package --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" --strict
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -133,6 +138,7 @@ jobs:
   # release-type is derived by the script from -rcN; caller never passes it.
   # ------------------------------------------------------------------
   publish-test-package:
+    if: github.ref_type == 'tag'
     name: Publish internal test packages (KylinArtifacts)
     needs: build-test-package
     runs-on: ubuntu-latest
@@ -151,4 +157,4 @@ jobs:
           merge-multiple: true
           path: build/dist/
       - name: Publish to KylinArtifacts (internal QA channel)
-        run: python "$SCRIPT" publish --version "${{ github.ref_name }}" --strict
+        run: python "${{ env.SCRIPT }}" publish --version "${{ github.ref_name }}" --strict

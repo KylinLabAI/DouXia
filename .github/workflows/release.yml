@@ -2,7 +2,7 @@
 #
 # Thin caller of scripts/build.py:
 #   python scripts/build.py build   --platform <slug> --lang all --version <tag> --strict
-#   python scripts/build.py package --platform <slug> --version <tag>
+#   python scripts/build.py package --platform <slug> --version <tag> --strict
 # build.py writes the final-named installer into build/dist/, which we upload.
 # Cross-repo GitHub release + Gitee mirror stay here (build.py only ships to
 # KylinArtifacts internally).
@@ -11,8 +11,10 @@ name: Electron Build & Cross-Repo Release
 
 on:
   push:
-    tags: ['v*']
-    tags-ignore: ['*-rc*']
+    # Negative pattern inside the SINGLE `tags` list excludes -rc. GitHub rejects
+    # `tags:` + `tags-ignore:` on the same push event (the file becomes an invalid
+    # workflow and silently never runs). See ci-workflow-creator Rule 17.
+    tags: ['v*', '!v*-rc*']
   workflow_dispatch:
 
 jobs:
@@ -48,7 +50,7 @@ jobs:
       - name: Build + package
         run: |
           python scripts/build.py build --platform windows-x64 --lang all --version "${{ github.ref_name }}" --strict
-          python scripts/build.py package --platform windows-x64 --version "${{ github.ref_name }}"
+          python scripts/build.py package --platform windows-x64 --version "${{ github.ref_name }}" --strict
       - uses: actions/upload-artifact@v4
         with:
           name: windows-build
@@ -83,7 +85,7 @@ jobs:
       - name: Build + package
         run: |
           python scripts/build.py build --platform ${{ matrix.slug }} --lang all --version "${{ github.ref_name }}" --strict
-          python scripts/build.py package --platform ${{ matrix.slug }} --version "${{ github.ref_name }}"
+          python scripts/build.py package --platform ${{ matrix.slug }} --version "${{ github.ref_name }}" --strict
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.slug }}-build
@@ -128,7 +130,9 @@ jobs:
             *.dmg
           generate_release_notes: false
           draft: false
-          prerelease: ${{ contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
+          # Trigger already excludes `-rc` tags (tags: ['v*', '!v*-rc*']), so only
+          # a `beta` tag can ever be a prerelease here.
+          prerelease: ${{ contains(github.ref, 'beta') }}
       - name: Cleanup build artifacts on success
         if: success()
         env:
@@ -204,8 +208,8 @@ jobs:
           [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ] && \
             curl -s -X DELETE "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${EXISTING_ID}?access_token=${GITEE_RELEASE_TOKEN}"
           jq -n --arg t "$GITEE_RELEASE_TOKEN" --arg tag "$VERSION" --arg name "$VERSION" \
-            --rawfile body /tmp/gitee-mirror/release-notes.md --arg tc "master" \
-            '{access_token:$t, tag_name:$tag, name:$name, body:$body, target_commitish:$tc}' \
+            --rawfile body /tmp/gitee-mirror/release-notes.md \
+            '{access_token:$t, tag_name:$tag, name:$name, body:$body}' \
             > /tmp/gitee-release-body.json
           RESPONSE=$(curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
             -H "Content-Type: application/json" -d @/tmp/gitee-release-body.json)
