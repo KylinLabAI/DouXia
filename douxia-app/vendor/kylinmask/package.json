@@ -1,17 +1,15 @@
 {
   "name": "@kylinlab/kylinmask",
-  "version": "1.2.0",
-  "description": "KylinMask Node.js / TypeScript SDK — high-performance native text masking (NAPI addon). Vendored into DouXia from KylinMask wrappers/node v1.1.0. Vendored adaptations: CommonJS build (Electron/vitest require() compatibility), outDir lib/, structured masking (kylinmask_mask_json) binding. Core pieces (include/kylinmask.h + prebuilt/kylinmask.lib) are pulled from KylinArtifacts via tools/pull-kylinmask.py (currently v1.2.0).",
+  "version": "0.1.0-rc1",
+  "description": "KylinMask Node.js / TypeScript SDK — high-performance native text masking (NAPI addon). Thin wrapper over the KylinMask C-ABI core (contract v2); zero masking logic here. The core binary is consumed from KylinArtifacts via kylinartifacts.json + kyart install (scripts/pull-kylinmask.py), pinned to kylinmask v0.1.0-rc1, and linked into vendor/kylinmask-core (read through KYLINMASK_DIR). DouXia adaptations vs the published SDK: CommonJS build (Electron/vitest require() compatibility), outDir lib/, structured masking (kylinmask_mask_json) binding.",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "files": [
     "lib",
     "build/Release",
-    "include",
     "native",
     "binding.gyp",
-    "profiles",
-    "prebuilt"
+    "profiles"
   ],
   "scripts": {
     "build:native": "node-gyp rebuild",

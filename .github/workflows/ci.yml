@@ -54,6 +54,13 @@ jobs:
       - name: Install xvfb (Linux e2e gate)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb
+      # Pull the KylinMask native core (kyart install) and export KYLINMASK_DIR so
+      # the @kylinlab/kylinmask addon's node-gyp build (triggered by `npm ci`
+      # below) can locate the linked binary. Consume-kylin-sdk skill.
+      - name: Consume KylinMask SDK (kyart install)
+        run: |
+          python scripts/pull-kylinmask.py | tee /tmp/pull-kylinmask.txt
+          echo "KYLINMASK_DIR=$(grep -m1 'KYLINMASK_DIR=' /tmp/pull-kylinmask.txt | cut -d= -f2)" >> "$GITHUB_ENV"
       # Dependency provisioning (a prerequisite), NOT a build step: the script's
       # `test` runs lint/typecheck/unit/e2e and needs node_modules present.
       # Engine §2 note — prerequisite installation is not part of the build

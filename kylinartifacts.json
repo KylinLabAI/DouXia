@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0.0",
+  "dependencies": [
+    {
+      "product": "kylinmask",
+      "version": "v0.1.0-rc1",
+      "platform": "auto",
+      "link": "douxia-app/vendor/kylinmask-core"
+    }
+  ]
+}

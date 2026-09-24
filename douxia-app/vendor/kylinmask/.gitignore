@@ -1,5 +1,7 @@
 # Build intermediates are not tracked — only the prebuilt NAPI addon binary
-# is kept (the core static lib it links is vendored under prebuilt/).
+# is kept. The KylinMask core it links is pulled from KylinArtifacts via
+# kyart install and linked into douxia-app/vendor/kylinmask-core (which is
+# gitignored at the repo root); it is never vendored into this tree.
 build/*
 !build/Release/
 build/Release/*

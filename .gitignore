@@ -49,6 +49,10 @@ docs/production
 # but MUST be committable (override the bare build/ rule above)
 !douxia-app/vendor/**/build/
 
+# The KylinMask *core* binary is pulled from KylinArtifacts via kyart install
+# and linked here — it is machine-local store state, never committed.
+douxia-app/vendor/kylinmask-core
+
 # Python (tools/build.py is a local dev tool — its __pycache__ must not be committed)
 __pycache__/
 *.py[cod]

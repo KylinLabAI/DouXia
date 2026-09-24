@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0.0",
+  "locked_at": "2026-09-24T14:00:32Z",
+  "dependencies": [
+    {
+      "product": "kylinmask",
+      "version": "v0.1.0-rc1",
+      "platform": "darwin-x64",
+      "sha256": "6939f6cb67fb26316369fcbb9bb581c644a0dfa0380c27d2fff7bf9581aefcba",
+      "link": "douxia-app/vendor/kylinmask-core",
+      "link_mode": "softlink",
+      "store_entry": "store/kylinmask/v0.1.0-rc1/darwin-x64",
+      "direct": true
+    }
+  ]
+}

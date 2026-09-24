@@ -206,7 +206,28 @@ def kyart_path():
 # ----------------------------------------------------------------------
 # build / test steps (thin wrappers, ScriptContract §0)
 # ----------------------------------------------------------------------
+def _consume_kylin_sdk():
+    """Materialize the KylinMask native core via `kyart install` (consume-kylin-sdk
+    skill) and export KYLINMASK_DIR so the addon's node-gyp build can locate it.
+    The wrapper at douxia-app/vendor/kylinmask consumes the core declared in
+    kylinartifacts.json; it must NOT be hand-copied."""
+    pull = REPO_ROOT / "scripts" / "pull-kylinmask.py"
+    if not pull.is_file():
+        fail("scripts/pull-kylinmask.py missing — KylinMask SDK consumption is broken")
+    log("  consuming KylinMask SDK via kyart install")
+    proc = subprocess.run([sys.executable, str(pull)], cwd=str(REPO_ROOT),
+                          capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        fail("scripts/pull-kylinmask.py failed:\n" + (proc.stderr or proc.stdout))
+    # Propagate the printed KYLINMASK_DIR contract into the build environment.
+    for line in proc.stdout.splitlines():
+        if line.startswith("export KYLINMASK_DIR="):
+            os.environ["KYLINMASK_DIR"] = line.split("=", 1)[1].strip()
+            break
+
+
 def _build_electron(platform_slug, root, version):
+    _consume_kylin_sdk()
     app = REPO_ROOT / APP_DIR
     run(["npm", "ci"], cwd=app)
     run(["npm", "run", "build"], cwd=app)
