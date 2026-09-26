@@ -611,11 +611,12 @@ ipcRenderer.on('capture:groups-abort', () => {
   groupScrapeAbort = true
 })
 
-// Date-group headers (今天 / 昨天 / weekdays) that live in the recent list.
-// The「项目」section never contains them — if one shows up, the section was
-// mis-detected and its name must not be written as a group.
+// Date-group headers (今天 / 昨天 / weekday / doubao's「7天内 / 30天内 /
+// 更早」buckets) that live in the recent list. The「项目」section never
+// contains them — if one shows up, the section was mis-detected and its name
+// must not be written as a group.
 const DATE_HEADER_NAME =
-  /^(今天|昨天|前天|本周|上周|本周[一-日]|上周[一-日]|本月|上月|星期[一二三四五六日天]|周[一二三四五六日天]|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/i
+  /^(今天|昨天|前天|本周|上周|本周[一-日]|上周[一-日]|本月|上月|星期[一二三四五六日天]|周[一二三四五六日天]|\d{1,3}天内|半年内|一年内|更早|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/i
 
 /**
  * A folder row's own name. Chat links are stripped first (they only appear

@@ -1868,6 +1868,21 @@ export function registerIpcHandlers(): void {
   // Mirrors the capture:sidebar-result round-trip. Best-effort by design:
   // resolves [] on timeout or a malformed payload so a changed/hidden DOM can
   // never block an import — the stored group values simply stay untouched.
+  // Tell the preload to wind its group scrape down whenever main stops
+  // waiting for it (Stop pressed, or the 45s timeout fired) — otherwise the
+  // page keeps expanding/clicking in the user's sidebar for nothing.
+  function abortGroupScrape(reason: string): void {
+    try {
+      const dv = (global as any).__doubaoView
+      if (dv && !dv.webContents.isDestroyed()) {
+        dv.webContents.send('capture:groups-abort')
+        L.clog("ipc", `[import] group capture abort sent (${reason})`)
+      }
+    } catch {
+      /* view already gone — nothing to abort */
+    }
+  }
+
   function requestVendorGroups(
     view: BrowserView,
     timeoutMs: number
@@ -1887,6 +1902,7 @@ export function registerIpcHandlers(): void {
       timer = setTimeout(() => {
         if ((global as any).__groupsResolver === settle) (global as any).__groupsResolver = null
         L.clog("ipc", `[import] group capture timed out after ${timeoutMs}ms`)
+        abortGroupScrape('timeout')
         resolve([])
       }, timeoutMs)
       ;(global as any).__groupsResolver = settle
@@ -1911,14 +1927,7 @@ export function registerIpcHandlers(): void {
     // after the await, so Stop is not stuck behind the scrape.
     const pendingGroups = (global as any).__groupsResolver
     if (typeof pendingGroups === 'function') pendingGroups(null)
-    // Also tell the preload to wind its scrape down instead of clicking
-    // around in the user's sidebar for the rest of the 45s window.
-    try {
-      const dv = (global as any).__doubaoView
-      if (dv && !dv.webContents.isDestroyed()) dv.webContents.send('capture:groups-abort')
-    } catch {
-      /* view already gone — nothing to abort */
-    }
+    abortGroupScrape('cancel')
     return ok({ cancelled: true })
   })
 
