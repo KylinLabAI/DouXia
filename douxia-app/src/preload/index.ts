@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('api', {
   // Conversations
   conversations: {
     list: (params: any) => ipcRenderer.invoke('conversations:list', params),
+    groups: (vendor?: string, status?: string) =>
+      ipcRenderer.invoke('conversations:groups', vendor, status),
     get: (id: string) => ipcRenderer.invoke('conversations:get', id),
     batchDelete: (ids: string[]) => ipcRenderer.invoke('conversations:batch-delete', ids),
     batchArchive: (ids: string[]) => ipcRenderer.invoke('conversations:batch-archive', ids),

@@ -15,6 +15,8 @@ app.on('ready', async () => {
     closeDatabase,
     upsertConversation,
     listConversations,
+    listConversationGroups,
+    applyConversationGroupMapping,
     getConversation,
     getConversationByDoubaoId,
     batchUpdateStatus,
@@ -578,6 +580,166 @@ app.on('ready', async () => {
     const result = listConversations({ page: 1, pageSize: 10, vendor: 'doubao' })
     if (result.items.length !== 1) throw new Error('should have 1 doubao conv, got ' + result.items.length)
     assertEqual(result.items[0].title, 'Doubao Conv', 'vendor filter title')
+  })
+
+  console.log('\n--- platform groups (TODO-002) ---')
+
+  test('group_name column exists and defaults to null', () => {
+    const conv = upsertConversation({
+      doubao_id: 'grp_default',
+      title: 'No group',
+      messages: [{ role: 'user', content: 'hi' }]
+    })
+    assertEqual(conv.group_name, null, 'default group_name')
+  })
+
+  test('upsertConversation persists group_name on insert', () => {
+    const conv = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: 'grp_insert',
+      title: 'Grouped',
+      group_name: 'AI-LLM',
+      messages: [{ role: 'user', content: 'hi' }]
+    })
+    assertEqual(conv.group_name, 'AI-LLM', 'inserted group_name')
+    const stored = getConversationByVendorId('doubao', 'grp_insert')
+    assertEqual(stored.group_name, 'AI-LLM', 'group_name read back from DB')
+  })
+
+  test('upsertConversation touches group_name only when provided', () => {
+    upsertConversation({
+      vendor: 'yuanbao',
+      vendor_id: 'grp_update',
+      title: 'Yuanbao Conv',
+      group_name: 'ClaudeCode',
+      messages: [{ role: 'user', content: 'hi' }]
+    })
+    const noGroupArg = upsertConversation({
+      vendor: 'yuanbao',
+      vendor_id: 'grp_update',
+      title: 'Yuanbao Conv',
+      messages: [{ role: 'user', content: 'hi again' }]
+    })
+    assertEqual(noGroupArg.group_name, 'ClaudeCode', 'group preserved when group_name omitted')
+    const cleared = upsertConversation({
+      vendor: 'yuanbao',
+      vendor_id: 'grp_update',
+      title: 'Yuanbao Conv',
+      group_name: null,
+      messages: [{ role: 'user', content: 'hi again' }]
+    })
+    assertEqual(cleared.group_name, null, 'explicit null clears the group')
+  })
+
+  test('upsertConversationMeta persists group_name (titles-only import)', () => {
+    const first = upsertConversationMeta({
+      vendor: 'doubao',
+      vendor_id: 'grp_titles',
+      title: 'Titles conv',
+      group_name: '短视频'
+    })
+    assertEqual(first.group_name, '短视频', 'titles-only insert keeps group')
+    const second = upsertConversationMeta({ vendor: 'doubao', vendor_id: 'grp_titles', title: 'Titles conv' })
+    assertEqual(second.group_name, '短视频', 'titles-only re-import without group keeps group')
+  })
+
+  test('listConversations filters by group', () => {
+    upsertConversation({
+      vendor: 'doubao', vendor_id: 'gf1', title: 'In folder',
+      group_name: 'IndieDev-Project', messages: [{ role: 'user', content: 'hi' }]
+    })
+    upsertConversation({
+      vendor: 'doubao', vendor_id: 'gf2', title: 'Not in folder',
+      messages: [{ role: 'user', content: 'hi' }]
+    })
+    const grouped = listConversations({ page: 1, pageSize: 50, group: 'IndieDev-Project' })
+    if (grouped.items.length !== 1) throw new Error('group filter should match 1, got ' + grouped.items.length)
+    assertEqual(grouped.items[0].title, 'In folder', 'group filter title')
+    const noMatch = listConversations({ page: 1, pageSize: 50, group: 'NoSuchGroup' })
+    assertEqual(noMatch.total, 0, 'unknown group matches nothing')
+    const combined = listConversations({ page: 1, pageSize: 50, group: 'IndieDev-Project', vendor: 'yuanbao' })
+    assertEqual(combined.total, 0, 'group + vendor compose')
+  })
+
+  test('listConversationGroups lists distinct groups with counts', () => {
+    const lg1 = upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'lg1', title: 'A',
+      group_name: 'Translator', messages: [{ role: 'user', content: 'hi' }]
+    })
+    upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'lg2', title: 'B',
+      group_name: 'Translator', messages: [{ role: 'user', content: 'hi' }]
+    })
+    upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'lg3', title: 'C',
+      group_name: 'test', messages: [{ role: 'user', content: 'hi' }]
+    })
+    const all = listConversationGroups()
+    const translator = all.find((g) => g.group_name === 'Translator')
+    if (!translator) throw new Error('Translator group missing from listConversationGroups')
+    assertEqual(translator.count, 2, 'Translator count')
+    if (!all.find((g) => g.group_name === 'test')) throw new Error('test group missing')
+    if (all.some((g) => !g.group_name)) throw new Error('null groups must not be listed')
+    const yuanbaoOnly = listConversationGroups('yuanbao')
+    if (yuanbaoOnly.length !== 2) throw new Error('yuanbao-only groups should be 2, got ' + yuanbaoOnly.length)
+    const doubaoOnly = listConversationGroups('doubao')
+    if (doubaoOnly.some((g) => g.group_name === 'Translator')) throw new Error('vendor scope not applied')
+
+    // Counts follow the status scope of the list they feed.
+    batchUpdateStatus([lg1.id], 'archived')
+    const active = listConversationGroups(undefined, 'active').find((g) => g.group_name === 'Translator')
+    if (!active) throw new Error('Translator should still have an active row')
+    assertEqual(active.count, 1, 'Translator active count')
+    const archived = listConversationGroups(undefined, 'archived').find((g) => g.group_name === 'Translator')
+    if (!archived) throw new Error('archived Translator row not counted')
+    assertEqual(archived.count, 1, 'Translator archived count')
+  })
+
+  test('applyConversationGroupMapping updates, clears, and leaves unseen rows alone', () => {
+    upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'am1', title: 'Move out of group',
+      group_name: 'OldGroup', messages: [{ role: 'user', content: 'hi' }]
+    })
+    upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'am2', title: 'Stays grouped',
+      group_name: 'KeepGroup', messages: [{ role: 'user', content: 'hi' }]
+    })
+    upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'am3', title: 'Unseen row',
+      group_name: 'UntouchedGroup', messages: [{ role: 'user', content: 'hi' }]
+    })
+    const mapping = new Map([
+      ['am1', null],          // seen, now in no group → clear
+      ['am4', 'NewGroup']     // not in the DB → no row to update
+    ])
+    const changed = applyConversationGroupMapping('yuanbao', mapping)
+    assertEqual(changed, 1, 'only the row that actually differs is written')
+    assertEqual(getConversationByVendorId('yuanbao', 'am1').group_name, null, 'cleared when seen ungrouped')
+    assertEqual(getConversationByVendorId('yuanbao', 'am2').group_name, 'KeepGroup', 'mapped row untouched')
+    assertEqual(getConversationByVendorId('yuanbao', 'am3').group_name, 'UntouchedGroup', 'unseen row untouched')
+    const unchanged = applyConversationGroupMapping('yuanbao', mapping)
+    assertEqual(unchanged, 0, 'second pass is a no-op')
+    assertEqual(applyConversationGroupMapping('yuanbao', new Map()), 0, 'empty mapping is a no-op')
+  })
+
+  test('searchConversations keeps the group filter applied', () => {
+    upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'sg1', title: 'Grouped search',
+      group_name: 'Alpha', messages: [{ role: 'user', content: 'zephyrgrep sample' }]
+    })
+    upsertConversation({
+      vendor: 'yuanbao', vendor_id: 'sg2', title: 'Ungrouped search',
+      messages: [{ role: 'user', content: 'zephyrgrep sample' }]
+    })
+    const all = searchConversations({ query: 'zephyrgrep', page: 1, pageSize: 10 })
+    if (all.total !== 2) throw new Error('expected 2 matches without a group filter, got ' + all.total)
+    const scoped = searchConversations({ query: 'zephyrgrep', page: 1, pageSize: 10, group: 'Alpha' })
+    assertEqual(scoped.total, 1, 'group-scoped search total')
+    if (scoped.items.length !== 1 || scoped.items[0].group_name !== 'Alpha') {
+      throw new Error('group-scoped search returned the wrong row')
+    }
+    const none = searchConversations({ query: 'zephyrgrep', page: 1, pageSize: 10, group: 'NoSuchGroup' })
+    assertEqual(none.total, 0, 'unknown group search total')
   })
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
