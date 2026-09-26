@@ -210,6 +210,36 @@ app.on('ready', async () => {
     assertEqual(result.data.archivedCount, 1, 'archived count')
   })
 
+  await test('conversations:groups lists platform groups and list filters by group', async () => {
+    upsertConversation({
+      vendor: 'yuanbao',
+      vendor_id: 'grp_ipc_1',
+      title: 'Grouped conv',
+      group_name: 'Translator',
+      messages: [{ role: 'user', content: 'x' }]
+    })
+    upsertConversation({
+      vendor: 'doubao',
+      vendor_id: 'grp_ipc_2',
+      title: 'Ungrouped conv',
+      messages: [{ role: 'user', content: 'x' }]
+    })
+
+    const groups = await invokeHandler('conversations:groups')
+    assertEqual(groups.success, true, 'groups success')
+    const translator = (groups.data || []).find((g) => g.group_name === 'Translator')
+    if (!translator) throw new Error('Translator group missing from conversations:groups')
+    if (translator.count < 1) throw new Error('Translator count should be >= 1')
+    if ((groups.data || []).some((g) => !g.group_name)) throw new Error('null groups must not be listed')
+
+    const filtered = await invokeHandler('conversations:list', { page: 1, pageSize: 50, group: 'Translator' })
+    assertEqual(filtered.success, true, 'filtered list success')
+    if (filtered.data.items.length !== 1) {
+      throw new Error('group filter should return exactly 1, got ' + filtered.data.items.length)
+    }
+    if (filtered.data.items[0].group_name !== 'Translator') throw new Error('group filter leaked wrong row')
+  })
+
   // --- Tags handlers ---
   console.log('\n--- tag handlers ---')
 

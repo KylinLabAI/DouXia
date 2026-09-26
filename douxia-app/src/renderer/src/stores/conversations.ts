@@ -15,6 +15,7 @@ export interface Conversation {
   created_at: string
   updated_at: string
   deleted_at: string | null
+  group_name?: string | null
   tags?: Tag[]
   matchSnippet?: string
 }
@@ -47,10 +48,14 @@ export const useConversationStore = defineStore('conversations', () => {
   // Filters
   const filterStatus = ref<string>('')
   const filterVendor = ref<string>('')
+  const filterGroup = ref<string>('')
   const filterTagIds = ref<number[]>([])
   const filterKeyword = ref('')
   const filterDateFrom = ref('')
   const filterDateTo = ref('')
+
+  // Platform groups (项目 / Group) available for the group filter dropdown
+  const groups = ref<{ group_name: string; count: number }[]>([])
 
   async function fetchList() {
     loading.value = true
@@ -60,6 +65,7 @@ export const useConversationStore = defineStore('conversations', () => {
         pageSize: pageSize.value,
         status: filterStatus.value || undefined,
         vendor: filterVendor.value || undefined,
+        group: filterGroup.value || undefined,
         tagIds: filterTagIds.value.length > 0 ? filterTagIds.value : undefined,
         keyword: filterKeyword.value || undefined,
         dateFrom: filterDateFrom.value || undefined,
@@ -74,13 +80,25 @@ export const useConversationStore = defineStore('conversations', () => {
     }
   }
 
+  async function fetchGroups(vendor?: string) {
+    try {
+      // Scope the counts to the status the list itself uses, so an option's
+      // count always matches what selecting it will show.
+      const result = await window.api.conversations.groups(vendor, filterStatus.value || undefined)
+      if (result.success) groups.value = result.data
+    } catch {
+      // The group filter is optional UI — never break the list on failure.
+    }
+  }
+
   async function search(query: string) {
     loading.value = true
     try {
       const result = await window.api.conversations.search({
         query,
         page: currentPage.value,
-        pageSize: pageSize.value
+        pageSize: pageSize.value,
+        group: filterGroup.value || undefined
       })
       if (result.success) {
         items.value = result.data.items
@@ -91,10 +109,16 @@ export const useConversationStore = defineStore('conversations', () => {
     }
   }
 
+  // Status mutations change which rows a group count covers — refresh both.
+  async function refreshListAndGroups() {
+    await fetchList()
+    await fetchGroups(filterVendor.value || undefined)
+  }
+
   async function batchDelete(ids: string[]) {
     const result = await window.api.conversations.batchDelete([...ids])
     if (result.success) {
-      await fetchList()
+      await refreshListAndGroups()
       selectedIds.value = []
     }
     return result
@@ -103,7 +127,7 @@ export const useConversationStore = defineStore('conversations', () => {
   async function batchArchive(ids: string[]) {
     const result = await window.api.conversations.batchArchive([...ids])
     if (result.success) {
-      await fetchList()
+      await refreshListAndGroups()
       selectedIds.value = []
     }
     return result
@@ -112,7 +136,7 @@ export const useConversationStore = defineStore('conversations', () => {
   async function batchStatus(ids: string[], status: string) {
     const result = await window.api.conversations.batchStatus([...ids], status)
     if (result.success) {
-      await fetchList()
+      await refreshListAndGroups()
       selectedIds.value = []
     }
     return result
@@ -171,11 +195,14 @@ export const useConversationStore = defineStore('conversations', () => {
     selectedIds,
     filterStatus,
     filterVendor,
+    filterGroup,
     filterTagIds,
     filterKeyword,
     filterDateFrom,
     filterDateTo,
+    groups,
     fetchList,
+    fetchGroups,
     search,
     batchDelete,
     batchArchive,

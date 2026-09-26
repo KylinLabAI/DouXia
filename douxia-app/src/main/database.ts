@@ -181,6 +181,17 @@ function runMigrations(): void {
     `)
     db().pragma('user_version = 5')
   }
+
+  if (version < 6) {
+    // Migration v6: Persist the platform-side group the conversation belongs to
+    // (Doubao「项目」 folder / Yuanbao "Group"), captured during import.
+    // group_name stores the platform's ORIGINAL group name — no translation.
+    db().exec(`
+      ALTER TABLE conversations ADD COLUMN group_name TEXT;
+      CREATE INDEX IF NOT EXISTS idx_conversations_group_name ON conversations(group_name);
+    `)
+    db().pragma('user_version = 6')
+  }
 }
 
 // ─── Cleanup ──────────────────────────────────────────
@@ -209,6 +220,7 @@ export interface Conversation {
   message_count: number
   max_msg_index: number
   import_stage: string
+  group_name: string | null
   created_at: string
   updated_at: string
   deleted_at: string | null
@@ -259,12 +271,13 @@ export function listConversations(params: {
   pageSize: number
   status?: string
   vendor?: string
+  group?: string
   tagIds?: number[]
   keyword?: string
   dateFrom?: string
   dateTo?: string
 }): PaginatedResult<Conversation> {
-  const { page, pageSize, status, vendor, tagIds, keyword, dateFrom, dateTo } = params
+  const { page, pageSize, status, vendor, group, tagIds, keyword, dateFrom, dateTo } = params
   const conditions: string[] = []
   const bindings: any[] = []
 
@@ -278,6 +291,11 @@ export function listConversations(params: {
   if (vendor) {
     conditions.push('c.vendor = ?')
     bindings.push(vendor)
+  }
+
+  if (group) {
+    conditions.push('c.group_name = ?')
+    bindings.push(group)
   }
 
   if (dateFrom) {
@@ -332,6 +350,70 @@ export function listConversations(params: {
   return { items, total }
 }
 
+/**
+ * Distinct platform group names present in the DB, with conversation counts —
+ * drives the "按分组筛选" dropdown. Empty when no conversation carries a group.
+ */
+export function listConversationGroups(vendor?: string, status?: string): { group_name: string; count: number }[] {
+  const conditions = ["group_name IS NOT NULL", "group_name != ''"]
+  const bindings: any[] = []
+  // The dropdown sits next to a status-filtered list, so count the same rows
+  // that list would show — otherwise "Foo (3)" can select into an empty page.
+  if (status) {
+    conditions.push('status = ?')
+    bindings.push(status)
+  } else {
+    conditions.push("status != 'deleted'")
+  }
+  if (vendor) {
+    conditions.push('vendor = ?')
+    bindings.push(vendor)
+  }
+  const sql = `
+    SELECT group_name, COUNT(*) as count FROM conversations
+    WHERE ${conditions.join(' AND ')}
+    GROUP BY group_name
+    ORDER BY group_name
+  `
+  return db().prepare(sql).all(...bindings) as { group_name: string; count: number }[]
+}
+
+/**
+ * Persist the group mapping captured during one import pass.
+ *
+ * `mapping` is keyed by vendor_id; a value of `null` CLEARS the stored group
+ * (the conversation was seen in the platform sidebar but is in no group), while
+ * an entry that is absent from the map leaves the stored group untouched (the
+ * conversation was not visible this pass — never destroy data we did not see).
+ * Rows that already match are not rewritten, so `updated_at` (the list sort key)
+ * is never bumped by a group sync.
+ *
+ * Returns the number of rows actually changed.
+ */
+export function applyConversationGroupMapping(
+  vendor: string,
+  mapping: Map<string, string | null>
+): number {
+  if (mapping.size === 0) return 0
+  const select = db().prepare(
+    'SELECT id, group_name FROM conversations WHERE vendor = ? AND vendor_id = ?'
+  )
+  const update = db().prepare('UPDATE conversations SET group_name = ? WHERE id = ?')
+  let changed = 0
+  const txn = db().transaction(() => {
+    for (const [vendorId, groupName] of mapping) {
+      if (!vendorId) continue
+      const row = select.get(vendor, vendorId) as { id: string; group_name: string | null } | undefined
+      if (!row) continue
+      if ((row.group_name ?? null) === (groupName ?? null)) continue
+      update.run(groupName ?? null, row.id)
+      changed++
+    }
+  })
+  txn()
+  return changed
+}
+
 export function getConversation(id: string): (Conversation & { messages: Message[] }) | null {
   const conv = db().prepare('SELECT * FROM conversations WHERE id = ?').get(id) as Conversation | undefined
   if (!conv) return null
@@ -353,17 +435,24 @@ export function searchConversations(params: {
   query: string
   page: number
   pageSize: number
+  group?: string
 }): PaginatedResult<Conversation & { matchSnippet?: string }> {
-  const { query, page, pageSize } = params
+  const { query, page, pageSize, group } = params
   const offset = (page - 1) * pageSize
+  // Keep the selected platform group applied while searching — otherwise the
+  // filter silently widens the moment a keyword is typed.
+  const groupCond = group ? ' AND c.group_name = ?' : ''
+  const groupBind = group ? [group] : []
 
   const countSql = `
     SELECT COUNT(DISTINCT m.conversation_id) as total
     FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
     JOIN messages_fts ON messages_fts.rowid = m.rowid
     WHERE messages_fts MATCH ?
+      AND c.status != 'deleted'${groupCond}
   `
-  const total = (db().prepare(countSql).get(query) as any).total
+  const total = (db().prepare(countSql).get(query, ...groupBind) as any).total
 
   const dataSql = `
     SELECT DISTINCT c.*, snippet(messages_fts, 0, '<mark>', '</mark>', '...', 32) as matchSnippet
@@ -371,11 +460,13 @@ export function searchConversations(params: {
     JOIN messages m ON c.id = m.conversation_id
     JOIN messages_fts ON messages_fts.rowid = m.rowid
     WHERE messages_fts MATCH ?
-      AND c.status != 'deleted'
+      AND c.status != 'deleted'${groupCond}
     ORDER BY c.updated_at DESC, c.created_at DESC
     LIMIT ? OFFSET ?
   `
-  const items = db().prepare(dataSql).all(query, pageSize, offset) as (Conversation & { matchSnippet?: string })[]
+  const items = db()
+    .prepare(dataSql)
+    .all(query, ...groupBind, pageSize, offset) as (Conversation & { matchSnippet?: string })[]
 
   return { items, total }
 }
@@ -514,6 +605,7 @@ export function upsertConversationMeta(data: {
   source_url?: string
   created_at?: string
   updated_at?: string
+  group_name?: string | null
 }): Conversation {
   const vendor = data.vendor || 'doubao'
   const vendorId = data.vendor_id || data.doubao_id || null
@@ -532,6 +624,9 @@ export function upsertConversationMeta(data: {
     const newTitle = resolveImportTitle(existing.title || '', data.title)
     const sets: string[] = ['title = ?', 'import_stage = ?', "status = 'active'"]
     const vals: any[] = [newTitle, existing.import_stage === 'full' ? 'full' : 'titles']
+    // Only touch group_name when the caller supplied one — an import without
+    // group data must never clear a group captured earlier.
+    if (data.group_name !== undefined) { sets.push('group_name = ?'); vals.push(data.group_name ?? null) }
     if (data.updated_at) { sets.push('updated_at = ?'); vals.push(data.updated_at) }
     if (data.created_at) { sets.push('created_at = ?'); vals.push(data.created_at) }
     vals.push(existing.id)
@@ -541,6 +636,7 @@ export function upsertConversationMeta(data: {
     const id = uuidv4()
     const cols = ['id', 'doubao_id', 'vendor', 'vendor_id', 'title', 'source_url', 'message_count', 'max_msg_index', 'import_stage']
     const vals: any[] = [id, data.doubao_id || vendorId, vendor, vendorId, data.title, data.source_url || null, 0, 0, 'titles']
+    if (data.group_name !== undefined) { cols.push('group_name'); vals.push(data.group_name ?? null) }
     if (data.created_at) { cols.push('created_at'); vals.push(data.created_at) }
     if (data.updated_at) { cols.push('updated_at'); vals.push(data.updated_at) }
     const placeholders = cols.map(() => '?').join(', ')
@@ -558,6 +654,7 @@ export function upsertConversation(data: {
   created_at?: string
   updated_at?: string
   max_msg_index?: number
+  group_name?: string | null
   messages: { role: 'user' | 'assistant'; content: string }[]
 }): Conversation {
   const vendor = data.vendor || 'doubao'
@@ -580,9 +677,13 @@ export function upsertConversation(data: {
     // overwrite a junk/JSON-blob title left by an earlier pre-fix import.
     const newTitle = resolveImportTitle(existing.title || '', data.title)
     const maxIdx = data.max_msg_index || 0
+    // Only touch group_name when the caller supplied one — an import without
+    // group data must never clear a group captured earlier.
+    const groupSet = data.group_name !== undefined ? ', group_name = ?' : ''
+    const groupVals = data.group_name !== undefined ? [data.group_name ?? null] : []
     const updateConv = updatedAt
-      ? db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, import_stage = 'full', updated_at = ? WHERE id = ?`)
-      : db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, import_stage = 'full', updated_at = datetime('now','localtime') WHERE id = ?`)
+      ? db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, import_stage = 'full', updated_at = ?${groupSet} WHERE id = ?`)
+      : db().prepare(`UPDATE conversations SET title = ?, message_count = ?, max_msg_index = ?, import_stage = 'full', updated_at = datetime('now','localtime')${groupSet} WHERE id = ?`)
     db().prepare('DELETE FROM messages WHERE conversation_id = ?').run(existing.id)
 
     const insertMsg = db().prepare(`
@@ -592,9 +693,9 @@ export function upsertConversation(data: {
 
     const txn = db().transaction(() => {
       if (updatedAt) {
-        updateConv.run(newTitle, data.messages.length, maxIdx, updatedAt, existing.id)
+        updateConv.run(newTitle, data.messages.length, maxIdx, updatedAt, ...groupVals, existing.id)
       } else {
-        updateConv.run(newTitle, data.messages.length, maxIdx, existing.id)
+        updateConv.run(newTitle, data.messages.length, maxIdx, ...groupVals, existing.id)
       }
       data.messages.forEach((msg, i) => {
         insertMsg.run(uuidv4(), existing.id, msg.role, msg.content, i)
@@ -608,6 +709,7 @@ export function upsertConversation(data: {
     // Build INSERT dynamically based on which timestamps are provided
     const cols = ['id', 'doubao_id', 'vendor', 'vendor_id', 'title', 'source_url', 'message_count', 'max_msg_index', 'import_stage']
     const vals: any[] = [id, data.doubao_id || vendorId, vendor, vendorId, data.title, data.source_url || null, data.messages.length, data.max_msg_index || 0, 'full']
+    if (data.group_name !== undefined) { cols.push('group_name'); vals.push(data.group_name ?? null) }
     if (data.created_at) { cols.push('created_at'); vals.push(data.created_at) }
     if (data.updated_at) { cols.push('updated_at'); vals.push(data.updated_at) }
     const placeholders = cols.map(() => '?').join(', ')

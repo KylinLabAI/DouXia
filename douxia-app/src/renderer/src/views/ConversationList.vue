@@ -43,6 +43,21 @@
           <el-option v-for="v in vendorList" :key="v.name" :label="v.displayName" :value="v.name" />
         </el-select>
         <el-select
+          v-model="store.filterGroup"
+          data-testid="group-filter"
+          :placeholder="$t('conversationList.group')"
+          clearable
+          style="width: 160px"
+          @change="handleFilter"
+        >
+          <el-option
+            v-for="g in store.groups"
+            :key="g.group_name"
+            :label="`${g.group_name} (${g.count})`"
+            :value="g.group_name"
+          />
+        </el-select>
+        <el-select
           v-model="store.filterTagIds"
           :placeholder="$t('conversationList.tags')"
           clearable
@@ -160,6 +175,12 @@
       <el-table-column :label="$t('conversationList.platformColumn')" width="80" align="center">
         <template #default="{ row }">
           <el-tag size="small" type="info">{{ vendorLabel(row.vendor) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('conversationList.groupColumn')" width="140" align="center">
+        <template #default="{ row }">
+          <el-tag v-if="row.group_name" size="small" type="warning">{{ row.group_name }}</el-tag>
+          <span v-else>-</span>
         </template>
       </el-table-column>
       <el-table-column :label="$t('conversationList.messageCount')" prop="message_count" width="80" align="center" />
@@ -317,6 +338,8 @@ function handleFilter() {
   }
   store.currentPage = 1
   store.fetchList()
+  // Any filter change (incl. the status select) can shift the group counts.
+  store.fetchGroups(store.filterVendor || undefined)
 }
 
 function handleSelectAll() {
@@ -554,6 +577,8 @@ async function handleImportAll() {
         ElMessage.warning(t('conversationList.importErrors', { count: errors }))
       }
       store.fetchList()
+      // A fresh import may introduce new platform groups — refresh the dropdown.
+      store.fetchGroups(store.filterVendor || undefined)
     } else {
       ElMessage.warning(result.error?.message || t('conversationList.importFailed'))
     }
@@ -600,7 +625,12 @@ watch(
     } else {
       store.filterStatus = 'active'
     }
+    // 归档/回收站 hide the toolbar (incl. the group select), so a group picked
+    // on the active list would narrow those views invisibly — drop it there.
+    if (val === 'deleted' || val === 'archived') store.filterGroup = ''
     store.fetchList()
+    // The counts in the group dropdown are scoped to this status.
+    store.fetchGroups(store.filterVendor || undefined)
   },
   { immediate: true }
 )
@@ -615,6 +645,20 @@ watch(
     }
   },
   { immediate: true }
+)
+
+// The group dropdown follows the active platform, and a group selected for
+// another platform must not silently filter the new platform's list to zero.
+watch(
+  () => store.filterVendor,
+  () => {
+    if (store.filterGroup) {
+      store.filterGroup = ''
+      store.currentPage = 1
+      store.fetchList()
+    }
+    store.fetchGroups(store.filterVendor || undefined)
+  }
 )
 
 // Handle route param for tag filtering (sidebar tag tree)
@@ -636,6 +680,7 @@ let cleanupProgressListener: (() => void) | null = null
 
 onMounted(async () => {
   tagStore.fetchTags()
+  store.fetchGroups(store.filterVendor || undefined)
   cleanupProgressListener = window.api.capture.onImportProgress((data: any) => {
     // Electron does not guarantee capture:import-progress (webContents.send)
     // is delivered before the capture:import-* invoke reply. A progress event

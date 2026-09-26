@@ -373,7 +373,7 @@ function findSidebarScrollContainers(): HTMLElement[] {
  * Doubao groups conversations by date: 今天, 昨天, 7天内, 30天内, 更早, etc.
  * These may be collapsed and need clicking to expand.
  */
-async function expandAllSidebarSections(): Promise<void> {
+async function expandAllSidebarSections(shouldAbort?: () => boolean): Promise<void> {
   // Look for expand/collapse toggles, date group headers, etc.
   const expandSelectors = [
     // Common patterns for expandable sections
@@ -390,9 +390,11 @@ async function expandAllSidebarSections(): Promise<void> {
   ]
 
   for (const selector of expandSelectors) {
+    if (shouldAbort?.()) return
     try {
       const elements = document.querySelectorAll(selector)
       for (const el of elements) {
+        if (shouldAbort?.()) return
         const htmlEl = el as HTMLElement
         // Only click if it looks like a sidebar element (left side of page)
         const rect = htmlEl.getBoundingClientRect()
@@ -407,6 +409,7 @@ async function expandAllSidebarSections(): Promise<void> {
   // Also look for "显示更多" / "加载更多" / "more" type buttons in the sidebar
   const allButtons = document.querySelectorAll('button, [role="button"], span[class*="more"], div[class*="more"]')
   for (const btn of allButtons) {
+    if (shouldAbort?.()) return
     const text = (btn.textContent || '').trim()
     const htmlBtn = btn as HTMLElement
     const rect = htmlBtn.getBoundingClientRect()
@@ -578,5 +581,228 @@ ipcRenderer.on('capture:list-sidebar', async () => {
   } catch (err) {
     L.clogError("doubao-capture", '[douxia] sidebar scrape error:', err)
     ipcRenderer.send('capture:sidebar-result', [])
+  }
+})
+
+// ─── Platform group (「项目」) scraping — TODO-002 ─────────────────
+//
+// The importer asks which conversations live in which「项目」folder. Doubao's
+// classes are obfuscated and the section may be below the fold / partially
+// rendered, so every step here is best-effort: any failure returns [] (never
+// throws) and the importer then leaves the stored group values untouched.
+
+const PROJECT_SECTION_LABELS = ['项目', 'Projects', 'PROJECTS', '项目分组', 'Folders']
+
+function groupSleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+/** Matches a section header whose text is exactly a label (optionally + count). */
+function isProjectSectionLabel(text: string): boolean {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return PROJECT_SECTION_LABELS.some((label) => t === label || new RegExp(`^${label}\\s*\\d{1,4}$`).test(t))
+}
+
+// Stop button (capture:cancel-import → capture:groups-abort): the group
+// scrape runs long (expand clicks + sleeps) and must wind down promptly
+// instead of clicking around in the user's sidebar after the import stopped.
+let groupScrapeAbort = false
+ipcRenderer.on('capture:groups-abort', () => {
+  groupScrapeAbort = true
+})
+
+// Date-group headers (今天 / 昨天 / weekday / doubao's「7天内 / 30天内 /
+// 更早」buckets) that live in the recent list. The「项目」section never
+// contains them — if one shows up, the section was mis-detected and its name
+// must not be written as a group.
+const DATE_HEADER_NAME =
+  /^(今天|昨天|前天|本周|上周|本周[一-日]|上周[一-日]|本月|上月|星期[一二三四五六日天]|周[一二三四五六日天]|\d{1,3}天内|半年内|一年内|更早|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/i
+
+/**
+ * A folder row's own name. Chat links are stripped first (they only appear
+ * once the folder is expanded) so their titles never leak into the name, then
+ * a trailing bare item count ("Daily-Tool 3") is removed.
+ */
+function folderRowName(row: HTMLElement): string {
+  const clone = row.cloneNode(true) as HTMLElement
+  clone.querySelectorAll('a[href*="/chat/"]').forEach((a) => a.remove())
+  return (clone.textContent || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\s+\d{1,4}$/, '')
+    .slice(0, 60)
+}
+
+/**
+ * The「项目」section container — scrolls the sidebar to reveal it first.
+ * `scrollSnapshot` (if given) records each container's scrollTop before it is
+ * moved, so the caller can put the sidebar back exactly as it was.
+ */
+async function findProjectSection(
+  scrollSnapshot?: Map<HTMLElement, number>
+): Promise<HTMLElement | null> {
+  const query = (): HTMLElement | null => {
+    const headers = Array.from(
+      document.querySelectorAll<HTMLElement>('div, span, p, h1, h2, h3, button, a')
+    ).filter((el) => isProjectSectionLabel(el.textContent || ''))
+    if (headers.length === 0) return null
+    // Smallest match = the label itself, not a wrapper merely containing it.
+    const header = headers.sort(
+      (a, b) => (a.textContent || '').length - (b.textContent || '').length
+    )[0]
+    // Only a sidebar label counts — a chat/message node whose text happens to
+    // be「项目」in the main pane must not be mistaken for the section.
+    if (header.getBoundingClientRect().left >= 400) return null
+    return header.parentElement
+  }
+
+  const found = query()
+  if (found) return found
+
+  for (const container of findSidebarScrollContainers()) {
+    if (scrollSnapshot && !scrollSnapshot.has(container)) {
+      scrollSnapshot.set(container, container.scrollTop)
+    }
+    container.scrollTop = container.scrollHeight
+    container.dispatchEvent(new Event('scroll', { bubbles: true }))
+  }
+  await groupSleep(700)
+  return query()
+}
+
+/**
+ * The folder row a chat link lives in, or null when the chat sits outside any
+ * folder. Walking up from the link, the first element below `section` that is
+ * collapsible (itself or a descendant carries aria-expanded) and carries a
+ * name of its own is the folder row. A plain list container is never
+ * collapsible and its children match first on the way up, so the container can
+ * never be mistaken for a folder — that mistake would merge every folder into
+ * one bogus group whose ids overwrite the real per-folder values.
+ */
+function folderAncestorOf(link: HTMLElement, section: HTMLElement): HTMLElement | null {
+  let node = link.parentElement
+  while (node && node !== section && node !== document.body) {
+    const collapsible = node.matches('[aria-expanded]') || !!node.querySelector('[aria-expanded]')
+    if (collapsible) {
+      const name = rowText(node)
+      if (name && name.length <= 60) return node
+    }
+    node = node.parentElement
+  }
+  return null
+}
+
+/** Element text with chat links (expanded conversations) stripped out. */
+function rowText(el: HTMLElement): string {
+  const clone = el.cloneNode(true) as HTMLElement
+  clone.querySelectorAll('a[href*="/chat/"]').forEach((a) => a.remove())
+  return (clone.textContent || '').replace(/\s+/g, ' ').trim()
+}
+
+async function scrapeProjectGroups(): Promise<{ name: string; ids: string[] }[]> {
+  const groups: { name: string; ids: string[] }[] = []
+  groupScrapeAbort = false
+  // Everything this scrape changes must be undone: sidebar scroll positions
+  // and the section/ folder toggles it flips open.
+  const savedScroll = new Map<HTMLElement, number>()
+  const noteScroll = (list: HTMLElement[]) => {
+    for (const c of list) {
+      if (c.isConnected && !savedScroll.has(c)) savedScroll.set(c, c.scrollTop)
+    }
+  }
+  noteScroll(findSidebarScrollContainers())
+  const collapsedBefore = Array.from(
+    document.querySelectorAll<HTMLElement>('[aria-expanded="false"]')
+  ).filter((el) => {
+    const rect = el.getBoundingClientRect()
+    return rect.left < 400 && rect.width < 600
+  })
+  try {
+    await expandAllSidebarSections(() => groupScrapeAbort)
+    noteScroll(findSidebarScrollContainers())
+    const section = await findProjectSection(savedScroll)
+    if (groupScrapeAbort) return groups
+    if (!section) {
+      L.clog("doubao-capture", '[douxia] group scrape:「项目」section not found')
+      return groups
+    }
+
+    // Folders the bulk expand missed (still collapsed inside the section).
+    const collapsed = Array.from(
+      section.querySelectorAll<HTMLElement>('[aria-expanded="false"]')
+    ).slice(0, 30)
+    for (const el of collapsed) {
+      if (groupScrapeAbort) break
+      try {
+        el.click()
+      } catch {
+        continue
+      }
+      await groupSleep(300)
+    }
+    if (groupScrapeAbort) return groups
+
+    const chatLinks = section.querySelectorAll('a[href*="/chat/"]')
+    if (chatLinks.length === 0) {
+      L.clog("doubao-capture", '[douxia] group scrape: section has no chat links — nothing to map')
+      return groups
+    }
+
+    // Map every visible chat to its folder. Chats outside any folder stay
+    // ungrouped, and a name embedding an interior count ("Daily-Tool 3
+    // IndieDev-Project") is a merged container — skip it rather than let it
+    // overwrite the real per-folder values.
+    const byName = new Map<string, string[]>()
+    const seen = new Set<string>()
+    chatLinks.forEach((link) => {
+      const match = (link.getAttribute('href') || '').match(/\/chat\/(\d+)/)
+      if (!match || seen.has(match[1])) return
+      const folder = folderAncestorOf(link as HTMLElement, section)
+      if (!folder) return
+      const name = folderRowName(folder)
+      if (!name || /\s\d{1,4}\s/.test(name) || DATE_HEADER_NAME.test(name)) return
+      seen.add(match[1])
+      const ids = byName.get(name)
+      if (ids) ids.push(match[1])
+      else byName.set(name, [match[1]])
+    })
+    for (const [name, ids] of byName) groups.push({ name, ids })
+    L.clog(
+      "doubao-capture",
+      `[douxia] group scrape: section found, ${byName.size} folders, ${seen.size} conversations mapped`
+    )
+  } catch (err) {
+    L.clogError("doubao-capture", '[douxia] group scrape error:', err)
+  } finally {
+    // Re-collapse what this scrape expanded (the nodes it saw when collapsed).
+    for (const el of collapsedBefore) {
+      if (el.isConnected && el.getAttribute('aria-expanded') === 'true') {
+        try {
+          el.click()
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    // findProjectSection may have scrolled containers created after the first
+    // snapshot — record those too, then restore every known position.
+    noteScroll(findSidebarScrollContainers())
+    savedScroll.forEach((top, el) => {
+      if (el.isConnected) el.scrollTop = top
+    })
+  }
+  const total = groups.reduce((n, g) => n + g.ids.length, 0)
+  L.clog("doubao-capture", `[douxia] group scrape done: ${groups.length} groups, ${total} conversations`)
+  return groups
+}
+
+// Main process requests platform group membership during import (TODO-002).
+ipcRenderer.on('capture:list-groups', async () => {
+  try {
+    const groups = await scrapeProjectGroups()
+    ipcRenderer.send('capture:groups-result', groups)
+  } catch (err) {
+    L.clogError("doubao-capture", '[douxia] group scrape failed:', err)
+    ipcRenderer.send('capture:groups-result', [])
   }
 })

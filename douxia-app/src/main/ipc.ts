@@ -8,6 +8,8 @@ import { createHash } from 'crypto'
 import { v4 as uuidv4 } from 'uuid'
 import {
   listConversations,
+  listConversationGroups,
+  applyConversationGroupMapping,
   getConversation,
   getConversationByDoubaoId,
   getConversationByVendorId,
@@ -123,6 +125,15 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('conversations:list', async (_e, params) => {
     try {
       return ok(listConversations(params))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // Distinct platform groups for the list-view group filter dropdown
+  ipcMain.handle('conversations:groups', async (_e, vendor?: string, status?: string) => {
+    try {
+      return ok(listConversationGroups(vendor, status))
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
     }
@@ -1320,6 +1331,16 @@ export function registerIpcHandlers(): void {
     }
   })
 
+  // Receive platform group membership ({ name, ids }[]) from a preload scraper
+  // (Doubao「项目」folders / Yuanbao "Group") — see requestVendorGroups.
+  ipcMain.on('capture:groups-result', (_e, result) => {
+    const resolver = (global as any).__groupsResolver
+    if (resolver) {
+      ;(global as any).__groupsResolver = null
+      resolver(result)
+    }
+  })
+
   // Debug: log intercepted API calls to help discover doubao's actual API
   ipcMain.on('capture:api-intercepted', (_e, info) => {
     if (info.isList && info.fullData) {
@@ -1841,10 +1862,72 @@ export function registerIpcHandlers(): void {
   // Shared flag to support cancelling an in-progress import (set by capture:cancel-import).
   let importCancelled = false
 
+  // ── TODO-002: platform group capture ──────────────────────────────────
+  // Ask a vendor preload for the platform-side groups it can see and which
+  // conversations belong to each (Doubao「项目」folders, Yuanbao "Group").
+  // Mirrors the capture:sidebar-result round-trip. Best-effort by design:
+  // resolves [] on timeout or a malformed payload so a changed/hidden DOM can
+  // never block an import — the stored group values simply stay untouched.
+  // Tell the preload to wind its group scrape down whenever main stops
+  // waiting for it (Stop pressed, or the 45s timeout fired) — otherwise the
+  // page keeps expanding/clicking in the user's sidebar for nothing.
+  function abortGroupScrape(reason: string): void {
+    try {
+      const dv = (global as any).__doubaoView
+      if (dv && !dv.webContents.isDestroyed()) {
+        dv.webContents.send('capture:groups-abort')
+        L.clog("ipc", `[import] group capture abort sent (${reason})`)
+      }
+    } catch {
+      /* view already gone — nothing to abort */
+    }
+  }
+
+  function requestVendorGroups(
+    view: BrowserView,
+    timeoutMs: number
+  ): Promise<{ name: string; ids: string[] }[]> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const settle = (result: unknown) => {
+        if (timer) clearTimeout(timer)
+        if ((global as any).__groupsResolver === settle) (global as any).__groupsResolver = null
+        const groups = Array.isArray(result) ? result : []
+        const clean = groups
+          .filter((g: any) => g && typeof g.name === 'string' && g.name.trim() && Array.isArray(g.ids))
+          .map((g: any) => ({ name: g.name.trim(), ids: g.ids.filter((id: any) => typeof id === 'string' && id) }))
+          .filter((g: any) => g.ids.length > 0)
+        resolve(clean)
+      }
+      timer = setTimeout(() => {
+        if ((global as any).__groupsResolver === settle) (global as any).__groupsResolver = null
+        L.clog("ipc", `[import] group capture timed out after ${timeoutMs}ms`)
+        abortGroupScrape('timeout')
+        resolve([])
+      }, timeoutMs)
+      ;(global as any).__groupsResolver = settle
+      // The view can go away between the earlier capture calls and here;
+      // resolve [] instead of rejecting so this can never abort an import.
+      try {
+        if (view.webContents.isDestroyed()) throw new Error('view destroyed')
+        view.webContents.send('capture:list-groups')
+      } catch (err) {
+        L.clogError("ipc", '[import] group capture request failed:', err)
+        settle([])
+      }
+    })
+  }
+
   ipcMain.handle('capture:cancel-import', async () => {
     // Enumeration now runs in the main process (fetchDoubaoConversationList), so a
     // single module flag is enough — there is no in-page loop to mirror into.
     importCancelled = true
+    // Unblock an in-flight group capture (it waits up to 45s for the preload);
+    // settling it resolves [] and the importer re-checks importCancelled right
+    // after the await, so Stop is not stuck behind the scrape.
+    const pendingGroups = (global as any).__groupsResolver
+    if (typeof pendingGroups === 'function') pendingGroups(null)
+    abortGroupScrape('cancel')
     return ok({ cancelled: true })
   })
 
@@ -1939,6 +2022,28 @@ export function registerIpcHandlers(): void {
         return ok({ total: sidebarItems.length, imported: 0, skipped: 0, errors: 0, cancelled: true, mode: importMode })
       }
 
+      // ═══ TODO-002: capture the platform's「项目」group membership ═══
+      // Best-effort DOM scrape (see requestVendorGroups): resolves [] on
+      // timeout/changed DOM, and only ids actually found are touched — a
+      // conversation whose group cannot be determined keeps its stored value.
+      const doubaoGroups = await requestVendorGroups(doubaoView, 45000)
+      if (importCancelled) {
+        L.clog("ipc", '[import] Cancelled during group capture; skipping group sync')
+        return ok({ total: sidebarItems.length, imported: 0, skipped: 0, errors: 0, cancelled: true, mode: importMode })
+      }
+      const idToGroup = new Map<string, string | null>()
+      for (const g of doubaoGroups) {
+        for (const id of g.ids) {
+          if (id && !idToGroup.has(id)) idToGroup.set(id, g.name)
+        }
+      }
+      if (idToGroup.size > 0) {
+        const changed = applyConversationGroupMapping('doubao', idToGroup)
+        L.clog("ipc", `[import][checkpoint] groups: folders=${doubaoGroups.length} ids=${idToGroup.size} rowsUpdated=${changed} :: ${doubaoGroups.map((g) => `${g.name}(${g.ids.length})`).join(', ')}`)
+      } else {
+        L.clog("ipc", '[import] groups: none captured — stored group values left untouched')
+      }
+
       const imported: string[] = []
       const skipped: string[] = []
       const errors: string[] = []
@@ -1965,7 +2070,8 @@ export function registerIpcHandlers(): void {
               title: item.title || '未命名对话',
               source_url: `https://www.doubao.com/chat/${item.id}`,
               created_at: item.created_at,
-              updated_at: item.updated_at
+              updated_at: item.updated_at,
+              group_name: idToGroup.get(item.id) ?? undefined
             })
             titleCount++
           } catch (err: any) {
@@ -2166,6 +2272,7 @@ export function registerIpcHandlers(): void {
             created_at: createdAt,
             updated_at: updatedAt,
             max_msg_index: maxMsgIndex,
+            group_name: idToGroup.get(item.id) ?? undefined,
             messages
           })
           imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
@@ -2432,6 +2539,34 @@ export function registerIpcHandlers(): void {
 
       L.clog("ipc", `[import][${vendorName}] Total conversations to import: ${sidebarItems.length} (API: ${apiConversations.length}, DOM: ${domItems.length}, Fiber: ${fiberData.length})`)
 
+      // ═══ TODO-002: capture the platform's group membership (项目 / Group) ═══
+      // Yuanbao's preload reports groups inline via projectGroups, indexed into
+      // the ORIGINAL domItems order. Coverage rule:
+      //   seen inside a group  → group name
+      //   seen, in no group    → null (clears a stale group after a move-out)
+      //   not seen this pass   → absent from the map → stored group untouched
+      // (Doubao never reaches this handler — ConversationList routes it to
+      // capture:import-all, which owns the doubao group scrape.)
+      const idToGroup = new Map<string, string | null>()
+      if (projectGroups.length > 0) {
+        for (const item of domItems) idToGroup.set(item.id, null)
+        for (const pg of projectGroups) {
+          for (let k = pg.start; k < pg.start + pg.count; k++) {
+            if (k < domItems.length && domItems[k]) idToGroup.set(domItems[k].id, pg.name)
+          }
+        }
+        L.clog("ipc", `[import][${vendorName}] groups from preload sidebar:`, projectGroups.map(pg => `${pg.name}[${pg.start}+${pg.count}]`).join(', '))
+      }
+      if (importCancelled) {
+        L.clog("ipc", `[import][${vendorName}] Cancelled before group sync — stored group values left untouched`)
+      } else if (idToGroup.size > 0) {
+        const groupedCount = Array.from(idToGroup.values()).filter((g) => g).length
+        const groupRowsChanged = applyConversationGroupMapping(vendorName, idToGroup)
+        L.clog("ipc", `[import][${vendorName}] group sync: seen=${idToGroup.size} grouped=${groupedCount} rowsUpdated=${groupRowsChanged}`)
+      } else {
+        L.clog("ipc", `[import][${vendorName}] groups: none captured — stored group values left untouched`)
+      }
+
       // ═══ PHASE 3: For Yuanbao, call list API to get maxIndex for skip optimization ═══
       const yuanbaoMaxIndexMap = new Map<string, number>()
       if (vendorName === 'yuanbao') {
@@ -2481,19 +2616,10 @@ export function registerIpcHandlers(): void {
         sidebarItems.push(...chatItems, ...projectItems)
         yuanbaoChatCount = chatItems.length
 
-        // Recompute per-group boundaries after reorder using preload's group info.
-        // projectGroups[].start/count refer to positions in the original domItems array.
-        // Build id→group mapping from original domItems, then apply to reordered sidebarItems.
-        const idToGroup = new Map<string, string>()
-        L.clog("ipc", `[import][yuanbao] projectGroups from preload:`, projectGroups.map(pg => `${pg.name}[${pg.start}+${pg.count}]`).join(', '))
-        for (const pg of projectGroups) {
-          for (let k = pg.start; k < pg.start + pg.count; k++) {
-            if (k < domItems.length) {
-              idToGroup.set(domItems[k].id, pg.name)
-              L.clog("ipc", `[import][yuanbao]   idToGroup: ${domItems[k].id} -> "${pg.name}"`)
-            }
-          }
-        }
+        // Recompute per-group boundaries after reorder using the id→group map
+        // built above (from the original domItems order) against the reordered
+        // sidebarItems. Items with no group map to '' so consecutive ungrouped
+        // items never open a phantom range.
         // Scan project items in sidebarItems and group consecutive items by group name
         let groupStart = -1
         let currentGroup = ''
@@ -2542,7 +2668,8 @@ export function registerIpcHandlers(): void {
               title: item.title || '未命名对话',
               source_url: `${engine.homeUrl.replace(/\/$/, '')}/chat/${item.id}`,
               created_at: item.created_at,
-              updated_at: item.updated_at
+              updated_at: item.updated_at,
+              group_name: idToGroup.get(item.id) ?? undefined
             })
             titleCount++
           } catch (err: any) {
@@ -3117,6 +3244,7 @@ export function registerIpcHandlers(): void {
             created_at: createdAt,
             updated_at: updatedAt,
             max_msg_index: vendorName === 'yuanbao' ? (yuanbaoMaxIndexMap.get(item.id) || messages.length) : undefined,
+            group_name: idToGroup.get(item.id) ?? undefined,
             messages
           })
           imported.push(item.title + (messages.length > 0 ? '' : ' (title only)'))
