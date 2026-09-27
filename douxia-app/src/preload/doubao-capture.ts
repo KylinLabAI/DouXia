@@ -1,5 +1,6 @@
 import * as L from "../shared/logger";
 import { normalizeConversationTitle } from "../shared/title";
+import { folderRowName, isPlausibleGroupName, rowOwnText } from "../shared/doubao-group-name";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -611,28 +612,6 @@ ipcRenderer.on('capture:groups-abort', () => {
   groupScrapeAbort = true
 })
 
-// Date-group headers (今天 / 昨天 / weekday / doubao's「7天内 / 30天内 /
-// 更早」buckets) that live in the recent list. The「项目」section never
-// contains them — if one shows up, the section was mis-detected and its name
-// must not be written as a group.
-const DATE_HEADER_NAME =
-  /^(今天|昨天|前天|本周|上周|本周[一-日]|上周[一-日]|本月|上月|星期[一二三四五六日天]|周[一二三四五六日天]|\d{1,3}天内|半年内|一年内|更早|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/i
-
-/**
- * A folder row's own name. Chat links are stripped first (they only appear
- * once the folder is expanded) so their titles never leak into the name, then
- * a trailing bare item count ("Daily-Tool 3") is removed.
- */
-function folderRowName(row: HTMLElement): string {
-  const clone = row.cloneNode(true) as HTMLElement
-  clone.querySelectorAll('a[href*="/chat/"]').forEach((a) => a.remove())
-  return (clone.textContent || '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\s+\d{1,4}$/, '')
-    .slice(0, 60)
-}
-
 /**
  * The「项目」section container — scrolls the sidebar to reveal it first.
  * `scrollSnapshot` (if given) records each container's scrollTop before it is
@@ -684,19 +663,16 @@ function folderAncestorOf(link: HTMLElement, section: HTMLElement): HTMLElement 
   while (node && node !== section && node !== document.body) {
     const collapsible = node.matches('[aria-expanded]') || !!node.querySelector('[aria-expanded]')
     if (collapsible) {
-      const name = rowText(node)
+      // Selection stays on the row's own text (as before this fix): a folder
+      // whose label is not visible must still be selected here — and then be
+      // dropped by the name guard — instead of the walk continuing up to the
+      // folder container, which would merge every folder into one group.
+      const name = rowOwnText(node)
       if (name && name.length <= 60) return node
     }
     node = node.parentElement
   }
   return null
-}
-
-/** Element text with chat links (expanded conversations) stripped out. */
-function rowText(el: HTMLElement): string {
-  const clone = el.cloneNode(true) as HTMLElement
-  clone.querySelectorAll('a[href*="/chat/"]').forEach((a) => a.remove())
-  return (clone.textContent || '').replace(/\s+/g, ' ').trim()
 }
 
 async function scrapeProjectGroups(): Promise<{ name: string; ids: string[] }[]> {
@@ -749,23 +725,36 @@ async function scrapeProjectGroups(): Promise<{ name: string; ids: string[] }[]>
     }
 
     // Map every visible chat to its folder. Chats outside any folder stay
-    // ungrouped, and a name embedding an interior count ("Daily-Tool 3
-    // IndieDev-Project") is a merged container — skip it rather than let it
-    // overwrite the real per-folder values.
+    // ungrouped, and a name that is still a scrape artifact (duplicated label,
+    // sidebar chrome, a date header, or a merged container's interior count
+    // "Daily-Tool 3 IndieDev-Project") is dropped — writing nothing beats
+    // writing a wrong group that overwrites the real per-folder values.
     const byName = new Map<string, string[]>()
     const seen = new Set<string>()
+    const rejected = new Set<string>()
     chatLinks.forEach((link) => {
       const match = (link.getAttribute('href') || '').match(/\/chat\/(\d+)/)
       if (!match || seen.has(match[1])) return
       const folder = folderAncestorOf(link as HTMLElement, section)
       if (!folder) return
-      const name = folderRowName(folder)
-      if (!name || /\s\d{1,4}\s/.test(name) || DATE_HEADER_NAME.test(name)) return
+      const raw = folderRowName(folder)
+      if (!isPlausibleGroupName(raw)) {
+        rejected.add(raw || '(empty)')
+        return
+      }
       seen.add(match[1])
-      const ids = byName.get(name)
+      const ids = byName.get(raw)
       if (ids) ids.push(match[1])
-      else byName.set(name, [match[1]])
+      else byName.set(raw, [match[1]])
     })
+    // One line per scrape, not per row (contract §6.2): the raw values are the
+    // evidence needed when doubao changes its folder markup again.
+    if (rejected.size > 0) {
+      L.clogWarn(
+        "doubao-capture",
+        `[douxia] group scrape: ${rejected.size} folder name(s) rejected by guard, group(s) skipped: ${Array.from(rejected).join(' | ')}`
+      )
+    }
     for (const [name, ids] of byName) groups.push({ name, ids })
     L.clog(
       "doubao-capture",
