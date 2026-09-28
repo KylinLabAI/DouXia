@@ -500,7 +500,24 @@ function writeSink(rec: Envelope): void {
   const fn = pinoLogger[rec.level.toLowerCase()];
   if (typeof fn !== "function") return;
   const { message, ...rest } = redactRecord({ ...rec });
-  fn(rest, message);
+  // pino's level methods read envelope state off `this`; calling the function
+  // detached (`fn(...)`) leaves `this` undefined and throws, which — because
+  // initLogger flushes buffered records inside its own try — used to mark the
+  // sink as failed forever: the L0 file stayed empty and every forwarded
+  // renderer/preload record was dropped (TODO-004). Always invoke it as a method.
+  fn.call(pinoLogger, rest, message);
+}
+
+/**
+ * File-sink health (contract §6.6). Lets the startup self-check assert the L0
+ * sink actually came up instead of silently degrading to console-only logging.
+ *
+ * This is the **initialization snapshot**: the flags are set by `initLogger()`
+ * and are not flipped by later runtime stream errors, so it answers "did the
+ * sink come up?", not "is it still writable?".
+ */
+export function getSinkStatus(): { ready: boolean; failed: boolean } {
+  return { ready: fileSinkReady, failed: fileSinkFailed };
 }
 
 /**

@@ -1,6 +1,42 @@
-import { resolve } from 'path'
+import { resolve, basename } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
+import type { Plugin } from 'vite'
+
+/**
+ * Sandboxed preload scripts cannot `require()` relative files (Electron
+ * limitation). With several preload entries, Rollup hoists every module shared
+ * by 2+ entries into `out/preload/chunks/*.js`, and the entry then starts with
+ * `require("./chunks/...")` — which throws inside a sandboxed preload before any
+ * IPC listener is registered, so the whole capture flow dies (TODO-004).
+ *
+ * This plugin gives every preload entry its own copy of a `src/shared/*` module:
+ * the same file is resolved under a per-entry id, so Rollup sees a module with a
+ * single importer and inlines it instead of emitting a chunk. The emitted
+ * preload files stay CJS and keep the exact same runtime API — they just carry
+ * their own copy of the shared code.
+ */
+export function inlineSharedPreloadModules(): Plugin {
+  const norm = (p: string): string => p.replace(/\\/g, '/')
+  return {
+    name: 'douxia-inline-shared-preload-modules',
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      if (!importer || !source.startsWith('.')) return null
+      const file = importer.split('?')[0]
+      // An already-tagged shared module stays inside the same entry's copy, so
+      // shared→shared imports cannot fall back to a chunk either.
+      const tagged = /\?preload-entry=([^?]+)$/.exec(importer)
+      if (!tagged && !norm(file).includes('/src/preload/')) return null
+      const resolved = await this.resolve(source, file, { skipSelf: true })
+      if (!resolved) return null
+      // Matched on the resolved id so directory imports (`../shared`) count too.
+      if (!/\/src\/shared\//.test(norm(resolved.id))) return null
+      const entry = tagged ? tagged[1] : basename(file).replace(/\.[cm]?[jt]sx?$/, '')
+      return `${resolved.id}?preload-entry=${entry}`
+    }
+  }
+}
 
 export default defineConfig({
   main: {
@@ -12,7 +48,7 @@ export default defineConfig({
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), inlineSharedPreloadModules()],
     build: {
       rollupOptions: {
         input: {
