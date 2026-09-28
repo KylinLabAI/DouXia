@@ -4,6 +4,9 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase, runCleanup, getSetting, setSetting, getAllSettings } from './database'
 import { registerIpcHandlers } from './ipc'
+// Imported for its side effect (registerSchemesAsPrivileged runs before ready)
+// and to serve imported attachments to the renderer (TODO-001).
+import { registerAttachmentProtocolHandler } from './attachments'
 import { getEngine } from './engines/registry'
 import { logDir as resolveLogDir } from './paths'
 import * as os from 'os'
@@ -277,6 +280,7 @@ app.whenReady().then(async () => {
     config_sources: Object.keys(getAllSettings()),
   })
   registerIpcHandlers()
+  registerAttachmentProtocolHandler()
   Menu.setApplicationMenu(null)
   createWindow()
 

@@ -45,7 +45,8 @@ export default {
     exportCancelled: 'Export cancelled',
     exportFailed: 'Export failed: {msg}',
     user: '👤 User',
-    assistant: '🤖 Assistant'
+    assistant: '🤖 Assistant',
+    attachmentImage: 'Image'
   },
   conversationList: {
     searchPlaceholder: 'Search conversations...',

@@ -1,4 +1,5 @@
 import * as L from "../shared/logger";
+import { collectAttachmentsFromDom, collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -19,8 +20,8 @@ L.setForwarder((rec) => {
 
 // ── API Interception ────────────────────────────────
 
-// Store intercepted message data per conversation
-const interceptedMessages = new Map<string, { role: string; content: string }[]>()
+// Store intercepted message data per conversation (attachments: TODO-001)
+const interceptedMessages = new Map<string, { role: string; content: string; attachments: AttachmentCandidate[] }[]>()
 
 // Store the captured Bearer token for sync-delete
 ;(window as any).__deepseekCapturedToken = ''
@@ -65,7 +66,8 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
         const sessionId = urlObj.searchParams.get('chat_session_id') || ''
         const messages = data.data.messages.map((m: any) => ({
           role: m.role === 'user' || m.role === 'human' ? 'user' : 'assistant',
-          content: m.content || ''
+          content: m.content || '',
+          attachments: collectAttachmentsFromMessageContent(m, m.content || '')
         }))
         interceptedMessages.set(sessionId, messages)
         L.clog("deepseek-capture", `[deepseek-capture] Intercepted ${messages.length} messages for session ${sessionId}`)
@@ -103,7 +105,8 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
             const sessionId = urlObj.searchParams.get('chat_session_id') || ''
             const messages = data.data.messages.map((m: any) => ({
               role: m.role === 'user' || m.role === 'human' ? 'user' : 'assistant',
-              content: m.content || ''
+              content: m.content || '',
+              attachments: collectAttachmentsFromMessageContent(m, m.content || '')
             }))
             interceptedMessages.set(sessionId, messages)
             L.clog("deepseek-capture", `[deepseek-capture] XHR Intercepted ${messages.length} messages for session ${sessionId}`)
@@ -190,7 +193,7 @@ function scrapeSidebarConversations(): { id: string; title: string }[] {
   return items
 }
 
-function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string }[] } | null {
+function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] } | null {
   const url = window.location.href
   // DeepSeek URL pattern: /a/chat/s/{uuid}
   const m = url.match(/\/a\/chat\/s\/([a-f0-9-]+)/i)
@@ -198,7 +201,7 @@ function scrapeCurrentConversation(): { id: string; title: string; url: string; 
   if (!id) return null
 
   const title = document.title || 'Untitled'
-  const messages: { role: string; content: string }[] = []
+  const messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] = []
 
   // Try to find message containers
   const messageEls = document.querySelectorAll(
@@ -206,12 +209,13 @@ function scrapeCurrentConversation(): { id: string; title: string; url: string; 
   )
   for (const el of messageEls) {
     const text = el.textContent?.trim() || ''
-    if (text.length < 2) continue
+    const attachments = collectAttachmentsFromDom(el, text)
+    if (text.length < 2 && attachments.length === 0) continue
     // Try to determine role from class
     const role = el.classList.toString().includes('user') || el.classList.toString().includes('human')
       ? 'user'
       : 'assistant'
-    messages.push({ role, content: text.slice(0, 30000) })
+    messages.push({ role, content: text.slice(0, 30000), attachments })
   }
 
   return { id, title, url, messages }

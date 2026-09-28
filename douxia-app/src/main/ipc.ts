@@ -1,5 +1,7 @@
 import * as L from "../shared/logger";
 import { normalizeConversationTitle, extractTitleAndCreateTime } from "../shared/doubao-import";
+import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments"
+import { materializeAttachments } from "./attachments"
 import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join, dirname } from 'path'
@@ -1281,30 +1283,81 @@ export function registerIpcHandlers(): void {
 
   // ─── Capture ──────────────────────────────────────
 
+  // TODO-001: session cookies for attachment downloads. Both helpers return a
+  // LAZY resolver so a capture with nothing to import never touches the cookie
+  // jar (auto-capture runs every 5s).
+  function cookieHeaderForWebContents(
+    wc: Electron.WebContents
+  ): () => Promise<string | undefined> {
+    return async () => {
+      try {
+        if (wc.isDestroyed()) return undefined
+        const url = wc.getURL()
+        if (!url) return undefined
+        const cookies = await wc.session.cookies.get({ url })
+        return cookies.length ? cookies.map((c) => `${c.name}=${c.value}`).join('; ') : undefined
+      } catch {
+        return undefined
+      }
+    }
+  }
+
+  function cookieHeaderForView(view: BrowserView): () => Promise<string | undefined> {
+    return cookieHeaderForWebContents(view.webContents)
+  }
+
+  // TODO-001: serialize capture persistence. materializeAttachments awaits
+  // network downloads; without a queue an older payload could finish AFTER a
+  // newer one and overwrite it (upsert is delete-all-then-reinsert), losing
+  // messages. Both capture flows run through this single FIFO queue so the
+  // upsert order always equals the event arrival order.
+  let captureQueue: Promise<unknown> = Promise.resolve()
+  function enqueueCapture<T>(fn: () => Promise<T>): Promise<T> {
+    const run = captureQueue.then(fn, fn)
+    captureQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  async function persistAutoCapture(payload: any, sender: Electron.WebContents): Promise<void> {
+    if (!payload || !payload.id || !payload.messages || payload.messages.length === 0) return
+    const vendor = payload.vendor || 'doubao'
+    L.clog("ipc", `[capture] auto-captured[${vendor}]: id=${payload.id}, msgs=${payload.messages.length}, title="${payload.title}"`)
+
+    // TODO-001: import real attachments with the vendor session (link-type
+    // candidates are counted and never downloaded; cookies are host-scoped).
+    const homeUrl = getEngine(vendor)?.homeUrl
+    await materializeAttachments(payload.messages, {
+      referer: homeUrl,
+      cookieOrigin: homeUrl,
+      resolveCookie: cookieHeaderForWebContents(sender)
+    })
+
+    const conv = upsertConversation({
+      vendor: vendor,
+      vendor_id: payload.id,
+      doubao_id: vendor === 'doubao' ? payload.id : undefined,
+      title: payload.title || '未命名对话',
+      source_url: payload.url,
+      messages: payload.messages
+    })
+
+    // Notify renderer UI
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('capture:new-conversation', conv)
+    }
+  }
+
   // Receive auto-captured data from vendor preload DOM scrapers
   ipcMain.on('capture:auto-captured', (_e, payload) => {
-    try {
-      if (!payload || !payload.id || !payload.messages || payload.messages.length === 0) return
-      const vendor = payload.vendor || 'doubao'
-      L.clog("ipc", `[capture] auto-captured[${vendor}]: id=${payload.id}, msgs=${payload.messages.length}, title="${payload.title}"`)
-
-      const conv = upsertConversation({
-        vendor: vendor,
-        vendor_id: payload.id,
-        doubao_id: vendor === 'doubao' ? payload.id : undefined,
-        title: payload.title || '未命名对话',
-        source_url: payload.url,
-        messages: payload.messages
+    void enqueueCapture(() =>
+      persistAutoCapture(payload, _e.sender).catch((err) => {
+        L.clogError("ipc", '[capture] auto-capture error:', err)
       })
-
-      // Notify renderer UI
-      const mainWindow = (global as any).__mainWindow as BrowserWindow | null
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('capture:new-conversation', conv)
-      }
-    } catch (err) {
-      L.clogError("ipc", '[capture] auto-capture error:', err)
-    }
+    )
   })
 
   // Receive scrape result from manual capture
@@ -1356,8 +1409,9 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  // Manual capture — request the active vendor's preload to scrape the DOM
-  ipcMain.handle('capture:manual', async () => {
+  // Manual capture — request the active vendor's preload to scrape the DOM.
+  // The body lives in manualCaptureFlow so it can run through enqueueCapture.
+  async function manualCaptureFlow(): Promise<any> {
     const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
     if (gate) return fail('LICENSE_GATE', gate)
     const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
@@ -1401,6 +1455,14 @@ export function registerIpcHandlers(): void {
         return fail('NO_MESSAGES', '未能从页面中提取到对话内容。请确保已打开一个对话。')
       }
 
+      // TODO-001: import real attachments with the active vendor's session
+      // (cookies host-scoped to the vendor origin).
+      await materializeAttachments(result.messages, {
+        referer: getEngine(activeVendor)?.homeUrl,
+        cookieOrigin: getEngine(activeVendor)?.homeUrl,
+        resolveCookie: cookieHeaderForView(activeView)
+      })
+
       const conv = upsertConversation({
         vendor: activeVendor,
         vendor_id: result.id,
@@ -1414,7 +1476,11 @@ export function registerIpcHandlers(): void {
     } catch (err: any) {
       return fail('CAPTURE_ERROR', err.message)
     }
-  })
+  }
+
+  // Manual capture shares the FIFO with auto-capture: two capture flows must
+  // never interleave their delete+reinsert upserts (TODO-001 ordering).
+  ipcMain.handle('capture:manual', () => enqueueCapture(manualCaptureFlow))
 
   ipcMain.handle('capture:status', async () => {
     const autoEnabled = getSetting('auto_capture') === 'true'
@@ -1793,8 +1859,19 @@ export function registerIpcHandlers(): void {
   async function fetchDoubaoMessages(
     view: BrowserView,
     id: string
-  ): Promise<{ messages: { role: 'user' | 'assistant'; content: string }[]; maxIdx: number; firstTime: string; lastTime: string }> {
-    const all: { idx: number; role: 'user' | 'assistant'; content: string; createTime: number }[] = []
+  ): Promise<{
+    messages: { role: 'user' | 'assistant'; content: string; attachments: AttachmentCandidate[] }[]
+    maxIdx: number
+    firstTime: string
+    lastTime: string
+  }> {
+    const all: {
+      idx: number
+      role: 'user' | 'assistant'
+      content: string
+      attachments: AttachmentCandidate[]
+      createTime: number
+    }[] = []
     const seen = new Set<string>()
     let anchor = 9007199254740991
     let hasMore = true
@@ -1829,17 +1906,28 @@ export function registerIpcHandlers(): void {
         if (seen.has(mid)) continue
         seen.add(mid)
         let text = ''
+        let attachments: AttachmentCandidate[] = []
         try {
-          const c = JSON.parse(m.content || '{}')
-          text = c.text || ''
+          const parsed = JSON.parse(m.content || '{}')
+          text = (parsed && parsed.text) || ''
+          // TODO-001: pull image/video attachments out of the message payload
+          // (URLs already present in `text` are skipped by the collector).
+          attachments = collectAttachmentsFromMessageContent(parsed, text)
+          // The IM envelope may carry attachment fields beside `content`
+          // (image lists, file records) — walk it too, same URL dedup applies.
+          for (const extra of collectAttachmentsFromMessageContent(m, text)) {
+            if (attachments.length >= 50) break
+            if (!attachments.some((a) => a.url === extra.url)) attachments.push(extra)
+          }
         } catch (e) {
           text = m.content || ''
         }
-        if (!text) continue
+        // An image/video-only message has no text but must still be imported.
+        if (!text && attachments.length === 0) continue
         const idx = parseInt(m.index_in_conv) || 0
         const role = m.user_type === 1 ? 'user' : 'assistant'
         const ct = m.create_time != null ? Number(m.create_time) : 0
-        all.push({ idx, role, content: text, createTime: ct })
+        all.push({ idx, role, content: text, attachments, createTime: ct })
         if (idx > globalMaxIdx) globalMaxIdx = idx
         if (firstCreate === 0 || (ct > 0 && ct < firstCreate)) firstCreate = ct
         if (ct > lastCreate) lastCreate = ct
@@ -1852,7 +1940,7 @@ export function registerIpcHandlers(): void {
     }
     all.sort((a, b) => a.idx - b.idx)
     return {
-      messages: all.map((m) => ({ role: m.role, content: m.content })),
+      messages: all.map((m) => ({ role: m.role, content: m.content, attachments: m.attachments })),
       maxIdx: globalMaxIdx,
       firstTime: firstCreate ? formatDoubaoTime(String(firstCreate)) : '',
       lastTime: lastCreate ? formatDoubaoTime(String(lastCreate)) : ''
@@ -2229,7 +2317,7 @@ export function registerIpcHandlers(): void {
           // Fetch ALL messages via the Doubao IM API (main process). No navigation,
           // no DOM scraping, no renderer dependency — this replaces the old
           // loadURL + 3s wait + DOM Phase A + in-page Phase B pipeline entirely.
-          let messages: { role: 'user' | 'assistant'; content: string }[] = []
+          let messages: { role: 'user' | 'assistant'; content: string; attachments?: AttachmentCandidate[] }[] = []
           let maxMsgIndex = 0
           let apiFirstTime = ''
           let apiLastTime = ''
@@ -2264,6 +2352,15 @@ export function registerIpcHandlers(): void {
             skipped.push(item.title)
             continue
           }
+
+          // TODO-001: download real attachments to disk (data: URIs decoded,
+          // http(s) fetched with the doubao session); failures demote to link.
+          // Cookies are attached only for *.doubao.com hosts.
+          await materializeAttachments(messages, {
+            referer: `${DOUBAO_ORIGIN}/chat/`,
+            cookieOrigin: DOUBAO_ORIGIN,
+            resolveCookie: () => getDoubaoCookieHeader(doubaoView)
+          })
 
           upsertConversation({
             doubao_id: item.id,
@@ -2821,7 +2918,7 @@ export function registerIpcHandlers(): void {
           
           // DeepSeek: use direct API call from page's main world (has auth access)
           // Other vendors: navigate via sidebar click and scrape DOM
-          let messages: { role: 'user' | 'assistant'; content: string }[] = []
+          let messages: { role: 'user' | 'assistant'; content: string; attachments?: AttachmentCandidate[] }[] = []
           
           if (vendorName === 'deepseek' && dsAuthToken) {
             // Direct API call from page context
@@ -2871,7 +2968,11 @@ export function registerIpcHandlers(): void {
                     });
                     return {
                       messages: mapped,
-                      updated_at: (data.data && data.data.biz_data && data.data.biz_data.chat_session) ? data.data.biz_data.chat_session.updated_at : '',
+                      // Raw messages ride along so the main process can run the
+                      // shared attachment collector (TODO-001) — page-side JS
+                      // inside executeJavaScript cannot import modules.
+                      raw: chatMessages,
+                      updated_at: (data.data && data.data.biz_data && data.data.chat_session) ? data.data.biz_data.chat_session.updated_at : '',
                       _debug: {
                         total: chatMessages.length,
                         firstRole: chatMessages[0] ? chatMessages[0].role : '',
@@ -2890,7 +2991,13 @@ export function registerIpcHandlers(): void {
                 continue
               }
               if (apiResult?.messages?.length > 0) {
-                messages = apiResult.messages
+                // TODO-001: the page-side mapper returns raw messages so the
+                // shared attachment collector can run here (main process).
+                const rawMsgs: any[] = Array.isArray(apiResult.raw) ? apiResult.raw : []
+                messages = (apiResult.messages as any[]).map((m: any, i: number) => ({
+                  ...m,
+                  attachments: collectAttachmentsFromMessageContent(rawMsgs[i], m.content || '')
+                }))
                 // Diagnostic: log first message content length
                 const firstContentLen = messages[0]?.content?.length || 0
                 const debug = apiResult._debug
@@ -2978,7 +3085,7 @@ export function registerIpcHandlers(): void {
                                   L.clog("ipc", `[import][gpt]   content isArray=${Array.isArray(ct)}, keys=${Object.keys(ct || {}).join(',')}`)
                                 }
                               }
-                              const entries: { role: string; content: string; time: number }[] = []
+                              const entries: { role: string; content: string; attachments: AttachmentCandidate[]; time: number }[] = []
                               for (const key of Object.keys(mapping)) {
                                 const node = mapping[key]
                                 if (node?.message?.content) {
@@ -2994,14 +3101,16 @@ export function registerIpcHandlers(): void {
                                     } else if (typeof content === 'string') {
                                       ct = content
                                     }
-                                    if (ct.length > 0) {
-                                      entries.push({ role, content: ct.slice(0, 30000), time: node.message.create_time || 0 })
+                                    // TODO-001: image/video parts of this payload
+                                    const attachments = collectAttachmentsFromMessageContent(content, ct)
+                                    if (ct.length > 0 || attachments.length > 0) {
+                                      entries.push({ role, content: ct.slice(0, 30000), attachments, time: node.message.create_time || 0 })
                                     }
                                   }
                                 }
                               }
                               entries.sort((a, b) => a.time - b.time)
-                              const msgs = entries.map(e => ({ role: e.role as 'user' | 'assistant', content: e.content }))
+                              const msgs = entries.map(e => ({ role: e.role as 'user' | 'assistant', content: e.content, attachments: e.attachments }))
                               resolve({ messages: msgs, debug: `loadingFinished, msgs=${msgs.length}` })
                             } else {
                               resolve({ messages: [], debug: `no mapping, keys=${Object.keys(data || {}).join(',')}` })
@@ -3026,7 +3135,7 @@ export function registerIpcHandlers(): void {
                                   const data = JSON.parse(text)
                                   if (data?.mapping) {
                                     const mapping = data.mapping
-                                    const entries: { role: string; content: string; time: number }[] = []
+                                    const entries: { role: string; content: string; attachments: AttachmentCandidate[]; time: number }[] = []
                                     for (const key of Object.keys(mapping)) {
                                       const node = mapping[key]
                                       if (node?.message?.content) {
@@ -3039,14 +3148,16 @@ export function registerIpcHandlers(): void {
                                           } else if (typeof content === 'string') {
                                             ct = content
                                           }
-                                          if (ct.length > 0) {
-                                            entries.push({ role, content: ct.slice(0, 30000), time: node.message.create_time || 0 })
+                                          // TODO-001: image/video parts of this payload
+                                          const attachments = collectAttachmentsFromMessageContent(content, ct)
+                                          if (ct.length > 0 || attachments.length > 0) {
+                                            entries.push({ role, content: ct.slice(0, 30000), attachments, time: node.message.create_time || 0 })
                                           }
                                         }
                                       }
                                     }
                                     entries.sort((a, b) => a.time - b.time)
-                                    const msgs = entries.map(e => ({ role: e.role as 'user' | 'assistant', content: e.content }))
+                                    const msgs = entries.map(e => ({ role: e.role as 'user' | 'assistant', content: e.content, attachments: e.attachments }))
                                     resolve({ messages: msgs, debug: `retry, msgs=${msgs.length}` })
                                   } else {
                                     resolve({ messages: [], debug: `retry no mapping` })
@@ -3234,6 +3345,15 @@ export function registerIpcHandlers(): void {
             skipped.push(item.title)
             continue
           }
+
+          // TODO-001: import real attachments with the vendor session; link-type
+          // candidates (and failures) keep their URL untouched. Cookies are
+          // host-scoped to the vendor origin.
+          await materializeAttachments(messages, {
+            referer: engine.homeUrl,
+            cookieOrigin: engine.homeUrl,
+            resolveCookie: cookieHeaderForView(view)
+          })
 
           upsertConversation({
             vendor: vendorName,

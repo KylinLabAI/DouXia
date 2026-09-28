@@ -24,6 +24,12 @@ export function cacheDir(): string {
   return join(app.getPath('cache' as 'temp'), 'douxia')
 }
 
+/** Imported message attachments (images/videos) — persistent user data, kept
+ *  next to the DB so a conversation stays complete offline (TODO-001). */
+export function attachmentsDir(): string {
+  return join(configDir(), 'attachments')
+}
+
 /** SQLite database file — default location. A user override via settings `db_path`
  *  (stored inside the DB itself) cannot be read before the DB is opened, so the
  *  default path always applies at cold start; `db:set-path` migrates the file. */
