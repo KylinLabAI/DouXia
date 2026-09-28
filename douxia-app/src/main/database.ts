@@ -192,6 +192,30 @@ function runMigrations(): void {
     `)
     db().pragma('user_version = 6')
   }
+
+  if (version < 7) {
+    // Migration v7: message attachments (TODO-001) — images/videos carried by a
+    // message, either imported locally (source='local', bytes on disk) or kept
+    // as a link only (source='link', rendered from the URL, never downloaded).
+    // ON DELETE CASCADE: purging a conversation removes its messages, which in
+    // turn removes their attachment rows. Local files stay on disk — they are
+    // content-addressed (URL hash) and reused by the next import; removing
+    // orphaned files is a separate follow-up, never a DB concern.
+    db().exec(`
+      CREATE TABLE IF NOT EXISTS message_attachments (
+        id TEXT PRIMARY KEY,
+        message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        type TEXT NOT NULL CHECK(type IN ('image','video')),
+        source TEXT NOT NULL CHECK(source IN ('link','local')),
+        url TEXT,
+        local_path TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_message_attachments_message_id
+        ON message_attachments(message_id);
+    `)
+    db().pragma('user_version = 7')
+  }
 }
 
 // ─── Cleanup ──────────────────────────────────────────
@@ -234,6 +258,27 @@ export interface Message {
   content: string
   seq_order: number
   created_at: string
+  attachments?: MessageAttachment[]
+}
+
+/** One image/video attachment of a message (TODO-001). */
+export interface MessageAttachment {
+  id: string
+  message_id: string
+  type: 'image' | 'video'
+  /** 'local' = bytes imported under attachmentsDir(); 'link' = URL only. */
+  source: 'link' | 'local'
+  url: string | null
+  local_path: string | null
+  created_at: string
+}
+
+/** Attachment as supplied by a capture/import path before it is persisted. */
+export interface AttachmentInput {
+  type: 'image' | 'video'
+  source: 'link' | 'local'
+  url?: string | null
+  local_path?: string | null
 }
 
 export interface Tag {
@@ -428,7 +473,47 @@ export function getConversation(id: string): (Conversation & { messages: Message
     WHERE ct.conversation_id = ?
   `).all(id) as Tag[]
 
+  // Attach image/video attachments (TODO-001) so the detail view can render
+  // them inline — one extra query, grouped by message in memory.
+  const attachments = listAttachmentsByConversation(id)
+  for (const msg of messages) {
+    msg.attachments = attachments.get(msg.id) || []
+  }
+
   return { ...conv, messages, tags }
+}
+
+// ─── Message Attachments (TODO-001) ──────────────────
+
+/**
+ * Attachment rows of every message in a conversation, grouped by message id
+ * (insertion order preserved per message).
+ */
+export function listAttachmentsByConversation(conversationId: string): Map<string, MessageAttachment[]> {
+  const rows = db().prepare(`
+    SELECT a.* FROM message_attachments a
+    JOIN messages m ON m.id = a.message_id
+    WHERE m.conversation_id = ?
+    ORDER BY a.rowid
+  `).all(conversationId) as MessageAttachment[]
+  const grouped = new Map<string, MessageAttachment[]>()
+  for (const row of rows) {
+    const list = grouped.get(row.message_id)
+    if (list) list.push(row)
+    else grouped.set(row.message_id, [row])
+  }
+  return grouped
+}
+
+/** Persist the attachments of one message. Called inside the upsert transaction. */
+function insertMessageAttachments(messageId: string, attachments: AttachmentInput[]): void {
+  const stmt = db().prepare(`
+    INSERT INTO message_attachments (id, message_id, type, source, url, local_path)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `)
+  for (const a of attachments) {
+    stmt.run(uuidv4(), messageId, a.type, a.source, a.url ?? null, a.local_path ?? null)
+  }
 }
 
 export function searchConversations(params: {
@@ -655,7 +740,7 @@ export function upsertConversation(data: {
   updated_at?: string
   max_msg_index?: number
   group_name?: string | null
-  messages: { role: 'user' | 'assistant'; content: string }[]
+  messages: { role: 'user' | 'assistant'; content: string; attachments?: AttachmentInput[] }[]
 }): Conversation {
   const vendor = data.vendor || 'doubao'
   const vendorId = data.vendor_id || data.doubao_id || null
@@ -698,7 +783,11 @@ export function upsertConversation(data: {
         updateConv.run(newTitle, data.messages.length, maxIdx, ...groupVals, existing.id)
       }
       data.messages.forEach((msg, i) => {
-        insertMsg.run(uuidv4(), existing.id, msg.role, msg.content, i)
+        const msgId = uuidv4()
+        insertMsg.run(msgId, existing.id, msg.role, msg.content, i)
+        if (msg.attachments && msg.attachments.length > 0) {
+          insertMessageAttachments(msgId, msg.attachments)
+        }
       })
     })
     txn()
@@ -723,7 +812,11 @@ export function upsertConversation(data: {
     const txn = db().transaction(() => {
       insertConv.run(...vals)
       data.messages.forEach((msg, i) => {
-        insertMsg.run(uuidv4(), id, msg.role, msg.content, i)
+        const msgId = uuidv4()
+        insertMsg.run(msgId, id, msg.role, msg.content, i)
+        if (msg.attachments && msg.attachments.length > 0) {
+          insertMessageAttachments(msgId, msg.attachments)
+        }
       })
     })
     txn()

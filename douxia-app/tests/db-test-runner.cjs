@@ -48,6 +48,9 @@ app.on('ready', async () => {
   } = require('../src/main/database')
 
   const { encryptSecret } = require('../src/main/secretStore')
+  const { materializeAttachments } = require('../src/main/attachments')
+  const http = require('http')
+  const os = require('os')
 
   const TEST_DB = path.join(__dirname, 'test-electron.db')
   let passed = 0
@@ -81,6 +84,22 @@ app.on('ready', async () => {
     if (actual !== expected) {
       throw new Error(`${msg}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
     }
+  }
+
+  // Async variant for tests that await network I/O (materializeAttachments).
+  async function atest(name, fn) {
+    cleanup()
+    initDatabase(TEST_DB)
+    try {
+      await fn()
+      console.log(`  ✓ ${name}`)
+      passed++
+    } catch (err) {
+      console.log(`  ✗ ${name}: ${err.message}`)
+      failed++
+      failures.push(`${name}: ${err.message}`)
+    }
+    cleanup()
   }
 
   console.log('\n=== Database Unit Tests ===\n')
@@ -740,6 +759,272 @@ app.on('ready', async () => {
     }
     const none = searchConversations({ query: 'zephyrgrep', page: 1, pageSize: 10, group: 'NoSuchGroup' })
     assertEqual(none.total, 0, 'unknown group search total')
+  })
+
+  // ─── message attachments (TODO-001) ─────────────────────────────────
+
+  console.log('\n--- message attachments (TODO-001) ---')
+
+  test('schema v7 adds the message_attachments table', () => {
+    const version = getDb().pragma('user_version', { simple: true })
+    if (version < 7) throw new Error('user_version expected >= 7, got ' + version)
+    const cols = getDb().prepare('PRAGMA table_info(message_attachments)').all()
+    const names = cols.map((c) => c.name)
+    for (const required of ['id', 'message_id', 'type', 'source', 'url', 'local_path', 'created_at']) {
+      if (!names.includes(required)) throw new Error('missing column ' + required)
+    }
+  })
+
+  test('upsert stores attachments per message; getConversation returns them', () => {
+    const conv = upsertConversation({
+      vendor: 'doubao', vendor_id: 'att_1', title: '附件对话',
+      messages: [
+        {
+          role: 'user', content: '帮我看看这张图',
+          attachments: [{ type: 'image', source: 'link', url: 'https://example.com/a.png' }]
+        },
+        {
+          role: 'assistant', content: '好的',
+          attachments: [
+            { type: 'image', source: 'local', url: 'https://cdn.example.com/b.png', local_path: '/tmp/attachments/b.png' },
+            { type: 'video', source: 'local', url: 'https://cdn.example.com/c.mp4', local_path: '/tmp/attachments/c.mp4' }
+          ]
+        }
+      ]
+    })
+    const detail = getConversation(conv.id)
+    assertEqual(detail.messages.length, 2, 'message count')
+
+    const a0 = detail.messages[0].attachments
+    assertEqual(a0.length, 1, 'msg0 attachment count')
+    assertEqual(a0[0].type, 'image', 'msg0 type')
+    assertEqual(a0[0].source, 'link', 'msg0 source')
+    assertEqual(a0[0].url, 'https://example.com/a.png', 'msg0 url')
+    assertEqual(a0[0].local_path, null, 'msg0 local_path is null')
+    if (!a0[0].id) throw new Error('msg0 attachment id missing')
+
+    const a1 = detail.messages[1].attachments
+    assertEqual(a1.length, 2, 'msg1 attachment count')
+    assertEqual(a1[1].type, 'video', 'msg1 video type')
+    assertEqual(a1[1].local_path, '/tmp/attachments/c.mp4', 'msg1 local_path')
+    assertEqual(a1[0].message_id, detail.messages[1].id, 'attachment links to its message')
+  })
+
+  test('re-import replaces a message\'s attachments (no duplicates)', () => {
+    const conv = upsertConversation({
+      vendor: 'doubao', vendor_id: 'att_2', title: 'Reimport',
+      messages: [{
+        role: 'user', content: 'v1',
+        attachments: [{ type: 'image', source: 'link', url: 'https://example.com/1.png' }]
+      }]
+    })
+    upsertConversation({
+      vendor: 'doubao', vendor_id: 'att_2', title: 'Reimport',
+      messages: [{
+        role: 'user', content: 'v2',
+        attachments: [{ type: 'image', source: 'link', url: 'https://example.com/2.png' }]
+      }]
+    })
+    const detail = getConversation(conv.id)
+    assertEqual(detail.messages[0].attachments.length, 1, 'single attachment after re-import')
+    assertEqual(detail.messages[0].attachments[0].url, 'https://example.com/2.png', 'attachment replaced')
+  })
+
+  test('purging a conversation cascade-deletes its attachment rows', () => {
+    const conv = upsertConversation({
+      vendor: 'doubao', vendor_id: 'att_3', title: 'Purge me',
+      messages: [{
+        role: 'user', content: 'hi',
+        attachments: [{ type: 'image', source: 'link', url: 'https://example.com/3.png' }]
+      }]
+    })
+    const before = getDb().prepare('SELECT COUNT(*) AS c FROM message_attachments').get().c
+    if (before < 1) throw new Error('expected at least one attachment before purge')
+    purgeConversations([conv.id])
+    const after = getDb().prepare('SELECT COUNT(*) AS c FROM message_attachments').get().c
+    assertEqual(after, before - 1, 'attachment removed with its conversation')
+  })
+
+  test('messages without attachments get an empty list, not null', () => {
+    const conv = upsertConversation({
+      vendor: 'doubao', vendor_id: 'att_4', title: 'Plain',
+      messages: [{ role: 'user', content: 'plain text' }]
+    })
+    const detail = getConversation(conv.id)
+    if (!Array.isArray(detail.messages[0].attachments)) throw new Error('attachments must be an array')
+    assertEqual(detail.messages[0].attachments.length, 0, 'empty attachment list')
+  })
+
+  // ─── materializeAttachments (TODO-001) ──────────────────────────────
+  // Covers the import pipeline itself: download, failure→link demotion,
+  // data: decode, cache reuse, cookie host-scoping, private-host refusal and
+  // FS-error degradation (review round 1 findings).
+
+  console.log('\n--- materializeAttachments (TODO-001) ---')
+
+  const PNG_B64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const PNG_BYTES = Buffer.from(PNG_B64, 'base64')
+
+  async function withMediaServer(routes, fn) {
+    const hits = []
+    const server = http.createServer((req, res) => {
+      hits.push({ url: req.url, cookie: req.headers.cookie || null })
+      const route = routes[req.url]
+      if (route) {
+        res.writeHead(route.status, { 'Content-Type': route.type })
+        res.end(route.body)
+      } else {
+        res.writeHead(404, { 'Content-Type': 'text/plain' })
+        res.end('not found')
+      }
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const base = `http://127.0.0.1:${server.address().port}`
+    try {
+      await fn(base, hits)
+    } finally {
+      server.close()
+    }
+  }
+
+  function tempDir(prefix) {
+    return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  }
+
+  await atest('materialize: downloads, demotes failures, keeps links, never sends cookies cross-host', async () => {
+    await withMediaServer(
+      {
+        '/img.png': { status: 200, type: 'image/png', body: PNG_BYTES },
+        '/gone.png': { status: 404, type: 'text/plain', body: 'nope' },
+        '/login': { status: 200, type: 'text/html', body: '<html>login</html>' }
+      },
+      async (base, hits) => {
+        const dir = tempDir('douxia-attach-')
+        try {
+          const mk = () => [
+            {
+              attachments: [
+                { url: `${base}/img.png`, type: 'image', source: 'local' },
+                { url: `${base}/img.png`, type: 'image', source: 'local' },
+                { url: `${base}/gone.png`, type: 'image', source: 'local' },
+                { url: `${base}/login`, type: 'image', source: 'local' },
+                { url: 'https://example.invalid/keep-link.png', type: 'image', source: 'link' },
+                { url: `data:image/png;base64,${PNG_B64}`, type: 'image', source: 'local' }
+              ]
+            }
+          ]
+          const messages = mk()
+          const res = await materializeAttachments(messages, {
+            dir,
+            allowPrivateHosts: true,
+            cookieOrigin: 'https://vendor.example',
+            resolveCookie: async () => 'sessionid=TOPSECRET',
+            concurrency: 3
+          })
+          assertEqual(res.candidates, 6, 'candidates')
+          assertEqual(res.local, 3, 'img (x2 grouped) + data uri local')
+          assertEqual(res.failed, 2, '404 + html demoted')
+          assertEqual(res.link, 1, 'link candidate untouched')
+          assertEqual(res.downloaded, 3, 'downloaded count')
+          assertEqual(res.reused, 0, 'no reuse on first run')
+
+          const atts = messages[0].attachments
+          assertEqual(atts[0].source, 'local', 'downloaded stays local')
+          assertEqual(atts[0].local_path, atts[1].local_path, 'duplicate URL shares one file')
+          if (!atts[0].local_path || !fs.existsSync(atts[0].local_path)) {
+            throw new Error('imported file missing on disk')
+          }
+          assertEqual(Buffer.compare(fs.readFileSync(atts[0].local_path), PNG_BYTES), 0, 'bytes match')
+          assertEqual(atts[2].source, 'link', '404 demoted to link')
+          assertEqual(atts[2].url, `${base}/gone.png`, 'demotion preserves url')
+          assertEqual(atts[2].local_path, null, 'demoted has no local path')
+          assertEqual(atts[3].source, 'link', 'html login page demoted')
+          assertEqual(atts[4].source, 'link', 'link candidate untouched')
+          assertEqual(atts[4].local_path ?? null, null, 'link never gets a file')
+          assertEqual(atts[5].source, 'local', 'data uri imported')
+          if (!atts[5].local_path || !fs.existsSync(atts[5].local_path)) {
+            throw new Error('data uri file missing')
+          }
+
+          // Cookie scope: the vendor session must not follow a chat-supplied URL.
+          assertEqual(hits.filter((h) => h.url === '/img.png').length, 1, 'duplicate grouped into one request')
+          assertEqual(hits.find((h) => h.url === '/img.png').cookie, null, 'no cookie for non-vendor host')
+          assertEqual(hits.filter((h) => h.url === '/gone.png').length, 1, '404 requested once')
+
+          // Reuse: a second pass reads the cached files, no re-download.
+          const again = mk()
+          const res2 = await materializeAttachments(again, {
+            dir,
+            allowPrivateHosts: true,
+            cookieOrigin: 'https://vendor.example'
+          })
+          assertEqual(res2.reused, 3, 'cached files reused')
+          assertEqual(res2.downloaded, 0, 'nothing re-downloaded')
+          assertEqual(hits.filter((h) => h.url === '/img.png').length, 1, 'no second request for cached url')
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true })
+        }
+      }
+    )
+  })
+
+  await atest('materialize: sends the session cookie only to the vendor host', async () => {
+    await withMediaServer({ '/img2.png': { status: 200, type: 'image/png', body: PNG_BYTES } }, async (base, hits) => {
+      const dir = tempDir('douxia-attach-')
+      try {
+        const messages = [{ attachments: [{ url: `${base}/img2.png`, type: 'image', source: 'local' }] }]
+        const res = await materializeAttachments(messages, {
+          dir,
+          allowPrivateHosts: true,
+          cookieOrigin: base,
+          resolveCookie: async () => 'sessionid=TOPSECRET'
+        })
+        assertEqual(res.local, 1, 'downloaded')
+        const hit = hits.find((h) => h.url === '/img2.png')
+        assertEqual(hit.cookie, 'sessionid=TOPSECRET', 'cookie sent to the vendor host')
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  })
+
+  await atest('materialize: refuses loopback/private hosts unless explicitly allowed', async () => {
+    await withMediaServer({ '/img3.png': { status: 200, type: 'image/png', body: PNG_BYTES } }, async (base, hits) => {
+      const dir = tempDir('douxia-attach-')
+      try {
+        const messages = [{ attachments: [{ url: `${base}/img3.png`, type: 'image', source: 'local' }] }]
+        const res = await materializeAttachments(messages, { dir })
+        assertEqual(res.failed, 1, 'demoted to link')
+        assertEqual(res.local, 0, 'nothing imported')
+        assertEqual(messages[0].attachments[0].source, 'link', 'kept as link')
+        assertEqual(hits.filter((h) => h.url === '/img3.png').length, 0, 'no request was made')
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  })
+
+  await atest('materialize: a broken attachments dir degrades to links, never throws', async () => {
+    const blocker = path.join(os.tmpdir(), `douxia-attach-blocker-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    fs.writeFileSync(blocker, 'not a directory')
+    try {
+      const messages = [
+        {
+          attachments: [
+            { url: 'https://example.invalid/a.png', type: 'image', source: 'local' },
+            { url: 'https://example.invalid/b.png', type: 'image', source: 'local' }
+          ]
+        }
+      ]
+      const res = await materializeAttachments(messages, { dir: blocker, allowPrivateHosts: true, timeoutMs: 2000 })
+      assertEqual(res.local, 0, 'nothing imported')
+      assertEqual(res.failed, 2, 'both demoted')
+      assertEqual(messages[0].attachments[0].source, 'link', 'demoted candidate')
+      assertEqual(messages[0].attachments[0].url, 'https://example.invalid/a.png', 'url preserved')
+    } finally {
+      fs.rmSync(blocker, { force: true })
+    }
   })
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)

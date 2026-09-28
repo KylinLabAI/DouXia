@@ -27,6 +27,20 @@ export interface Message {
   content: string
   seq_order: number
   created_at: string
+  attachments?: MessageAttachment[]
+}
+
+/** Image/video attachment of a message (TODO-001). */
+export interface MessageAttachment {
+  id: string
+  message_id: string
+  type: 'image' | 'video'
+  /** 'local' = imported file (served via the douxia-media:// protocol);
+   *  'link' = original URL, rendered directly, never downloaded. */
+  source: 'link' | 'local'
+  url: string | null
+  local_path: string | null
+  created_at: string
 }
 
 export interface Tag {
