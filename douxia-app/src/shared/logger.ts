@@ -500,12 +500,22 @@ function writeSink(rec: Envelope): void {
   const fn = pinoLogger[rec.level.toLowerCase()];
   if (typeof fn !== "function") return;
   const { message, ...rest } = redactRecord({ ...rec });
-  // pino's level methods read envelope state off `this`; calling the function
-  // detached (`fn(...)`) leaves `this` undefined and throws, which — because
-  // initLogger flushes buffered records inside its own try — used to mark the
-  // sink as failed forever: the L0 file stayed empty and every forwarded
-  // renderer/preload record was dropped (TODO-004). Always invoke it as a method.
-  fn.call(pinoLogger, rest, message);
+  try {
+    // pino level methods read envelope state off `this` (msgPrefix/write
+    // symbols) — extracting the method and calling it detached leaves `this`
+    // undefined and throws, which (because initLogger flushes buffered records
+    // inside its own try) marks the sink as failed forever: the L0 file stays
+    // empty and every forwarded record is dropped (TODO-004). Keep the logger
+    // defect-proof per the contract: a sink failure must never break
+    // application logic.
+    fn.call(pinoLogger, rest, message);
+  } catch (err) {
+    try {
+      console.error("[logger] writeSink failed:", (err as Error)?.message ?? err);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /**

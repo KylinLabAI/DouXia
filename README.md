@@ -76,7 +76,31 @@ npm run dist
 | `npm run dist` | 构建并打包可分发版本 |
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run lint` | ESLint 代码检查 |
-| `npm run test` | 运行测试 |
+| `npm run test` | 运行测试（单元 + 数据库 + CLI） |
+| `npm run cli -- <cmd>` | 运行命令行接口（CLI），`-- help` 查看用法 |
+| `npm run cli:build` | 构建 CLI bundle（`out/cli/`） |
+| `npm run test:cli` | 运行 CLI 测试（Electron 运行时） |
+
+## 命令行接口（CLI）
+
+CLI 是 GUI 的 headless 封装：同一套数据库与采集逻辑，用命令参数替代界面操作，支持全部平台（doubao / yuanbao / deepseek / gpt），便于脚本与 AI agent 自动驱动。
+
+```bash
+cd douxia-app
+
+npm run cli -- help                     # 帮助（douxia help <command> 查看子命令）
+npm run cli -- list --vendor doubao --json
+npm run cli -- export --ids <id1,id2> --format md --out ./out
+npm run cli -- export --vendor doubao --format md --out ./out  # 按厂商导出（别名 aggregate）
+npm run cli -- import --vendor all --limit 20 --json
+npm run cli -- cleanup --expire 30 --dry-run
+npm run cli -- auth login --vendor doubao   # 无头导入前的登录态
+```
+
+- **JSON 模式**：`--json` 时 stdout 只输出一个 JSON 信封 `{ok, command, data?, error?}`，便于解析。
+- **退出码**：`0` 成功 · `1` 运行时错误 · `2` 用法错误。
+- **数据库**：与 GUI 共用同一文件（默认配置目录 `douxia.db`，可用 `--db` 或 `DOUXIA_DB_PATH` 覆盖）。
+- CLI 输出为英文，便于 AI 解析；详细用法见 `npm run cli -- help`。
 
 ## 使用说明
 
