@@ -300,7 +300,7 @@ onMounted(async () => {
       vendorList.value = result.data
     }
   } catch {
-    vendorList.value = [{ name: 'doubao', displayName: '\u8C46\u5305' }]
+    vendorList.value = [{ name: 'doubao', displayName: '豆包', enabled: true }]
   }
 
   try {

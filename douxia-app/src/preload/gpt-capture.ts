@@ -1,4 +1,5 @@
 import * as L from "../shared/logger";
+import { scrapeCurrentConversation, scrapeMessagesViaScroll, scrapeSidebarConversations } from "../shared/gpt-import";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -15,6 +16,10 @@ L.setForwarder((rec) => {
  *
  * Platform: chatgpt.com
  * Strategy: API interception for messages (DOM scraping fails due to virtual list)
+ *
+ * Page-side DOM extraction lives in src/shared/gpt-import.ts (TODO-003) so
+ * the CLI headless import reuses the same logic; this file keeps the
+ * fetch/XHR interception (bound to ipcRenderer) and the IPC glue.
  */
 
 // ── API Interception ────────────────────────────────
@@ -30,7 +35,7 @@ const originalFetch = window.fetch
 window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Response> {
   const url = typeof args[0] === 'string' ? args[0] : (args[0] as Request).url
   const options = args[1] as RequestInit | undefined
-  
+
   // Capture Authorization header from backend-api calls
   if (url.includes('/backend-api/') && !(window as any).__gptCapturedToken) {
     let auth: string | undefined
@@ -72,15 +77,15 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
       const cloned = response.clone()
       const data = await cloned.json()
       L.clog("gpt-capture", `[gpt-capture] conversation response keys:`, Object.keys(data || {}))
-      
+
       // Extract conversation ID from URL
       const urlMatch = url.match(/\/backend-api\/conversation\/([a-f0-9-]+)/i)
       const conversationId = urlMatch ? urlMatch[1] : ''
-      
+
       if (data?.mapping && conversationId) {
         const mapping = data.mapping
         const messages: { role: string; content: string }[] = []
-        
+
         for (const node of Object.values(mapping)) {
           const anyNode = node as any
           if (anyNode.message && anyNode.message.content) {
@@ -93,23 +98,23 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
               } else if (typeof content === 'string') {
                 text = content
               }
-              
+
               if (text.length > 0) {
                 messages.push({ role, content: text })
               }
             }
           }
         }
-        
+
         // Sort by creation time
         messages.sort((a, b) => {
-          const nodeA = Object.values(mapping).find((n: any) => n.message?.content && 
+          const nodeA = Object.values(mapping).find((n: any) => n.message?.content &&
             (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === a.content)
-          const nodeB = Object.values(mapping).find((n: any) => n.message?.content && 
+          const nodeB = Object.values(mapping).find((n: any) => n.message?.content &&
             (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === b.content)
           return ((nodeA as any)?.message?.create_time || 0) - ((nodeB as any)?.message?.create_time || 0)
         })
-        
+
         interceptedMessages.set(conversationId, messages)
         L.clog("gpt-capture", `[gpt-capture] Intercepted ${messages.length} messages for conversation ${conversationId}`)
       }
@@ -143,7 +148,7 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
 
   ;(XMLHttpRequest.prototype as any).send = function(this: any) {
     const url = this.__gpt_url || ''
-    
+
     // Capture Authorization header from backend-api calls
     if (url.includes('/backend-api/') && this.__gpt_headers) {
       const auth = this.__gpt_headers['authorization']
@@ -152,21 +157,21 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
         L.clog("gpt-capture", '[gpt-capture] Captured Bearer token from XHR')
       }
     }
-    
+
     if (url.includes('/backend-api/conversation/')) {
       L.clog("gpt-capture", `[gpt-capture] XHR: ${url}`)
       this.addEventListener('load', () => {
         try {
           const data = JSON.parse(this.responseText)
           L.clog("gpt-capture", `[gpt-capture] XHR conversation response keys:`, Object.keys(data || {}))
-          
+
           const urlMatch = url.match(/\/backend-api\/conversation\/([a-f0-9-]+)/i)
           const conversationId = urlMatch ? urlMatch[1] : ''
-          
+
           if (data?.mapping && conversationId) {
             const mapping = data.mapping
             const messages: { role: string; content: string }[] = []
-            
+
             for (const node of Object.values(mapping)) {
               const anyNode = node as any
               if (anyNode.message && anyNode.message.content) {
@@ -179,22 +184,22 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
                   } else if (typeof content === 'string') {
                     text = content
                   }
-                  
+
                   if (text.length > 0) {
                     messages.push({ role, content: text })
                   }
                 }
               }
             }
-            
+
             messages.sort((a, b) => {
-              const nodeA = Object.values(mapping).find((n: any) => n.message?.content && 
+              const nodeA = Object.values(mapping).find((n: any) => n.message?.content &&
                 (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === a.content)
-              const nodeB = Object.values(mapping).find((n: any) => n.message?.content && 
+              const nodeB = Object.values(mapping).find((n: any) => n.message?.content &&
                 (Array.isArray(n.message.content) ? n.message.content.map((c: any) => c.text || '').join('\n') : n.message.content) === b.content)
               return ((nodeA as any)?.message?.create_time || 0) - ((nodeB as any)?.message?.create_time || 0)
             })
-            
+
             interceptedMessages.set(conversationId, messages)
             L.clog("gpt-capture", `[gpt-capture] XHR Intercepted ${messages.length} messages for conversation ${conversationId}`)
           }
@@ -203,87 +208,10 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
         }
       })
     }
-    
+
     return origXHRSend.apply(this, arguments as any)
   }
 })()
-
-// ── DOM Scraping ───────────────────────────────────
-
-function scrapeSidebarConversations(): { id: string; title: string }[] {
-  const items: { id: string; title: string }[] = []
-  const seen = new Set<string>()
-
-  // Look for links with /c/ pattern
-  const links = document.querySelectorAll('a[href*="/c/"]')
-  L.clog("gpt-capture", '[gpt-capture] Found', links.length, 'links with /c/')
-  for (const link of links) {
-    const href = link.getAttribute('href') || ''
-    const m = href.match(/\/c\/([a-f0-9-]+)/i)
-    if (m) {
-      const id = m[1]
-      const title = link.textContent?.trim() || ''
-      if (id && title && title.length < 200 && !seen.has(id)) {
-        seen.add(id)
-        items.push({ id, title })
-        L.clog("gpt-capture", '[gpt-capture]   Found:', title, '->', id)
-      }
-    }
-  }
-
-  L.clog("gpt-capture", '[gpt-capture] Sidebar scrape found:', items.length, 'conversations')
-  return items
-}
-
-function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string }[] } | null {
-  const url = window.location.href
-  const m = url.match(/\/c\/([a-f0-9-]+)/i)
-  const id = m ? m[1] : ''
-  if (!id) return null
-
-  const title = document.title || 'Untitled'
-  const messages: { role: string; content: string }[] = []
-
-  // Use the correct selector for ChatGPT messages
-  const messageEls = document.querySelectorAll('[data-message-author-role]')
-  L.clog("gpt-capture", '[gpt-capture] Found', messageEls.length, 'messages with [data-message-author-role]')
-  
-  for (const el of messageEls) {
-    const role = el.getAttribute('data-message-author-role') || 'assistant'
-    const msgId = el.getAttribute('data-message-id') || ''
-    
-    // Get text content, excluding "ChatGPT said:" prefix
-    let text = el.textContent?.trim() || ''
-    if (text.startsWith('ChatGPT said:')) {
-      text = text.slice('ChatGPT said:'.length).trim()
-    }
-    
-    if (text.length < 2) continue
-    
-    // Filter out system/greeting messages (first assistant message with generic greeting)
-    const isGreeting = role === 'assistant' && (
-      text.startsWith('Hello!') ||
-      text.startsWith('Hi!') ||
-      text.startsWith('Hey!') ||
-      text.startsWith('How can I help') ||
-      text.startsWith('What can I help') ||
-      text.startsWith('I\'m running on') ||
-      text.startsWith('If you\'re using ChatGPT')
-    )
-    if (isGreeting) {
-      L.clog("gpt-capture", '[gpt-capture]   Skipping greeting:', text.slice(0, 50))
-      continue
-    }
-    
-    // Normalize role
-    const normalizedRole = role === 'user' ? 'user' : 'assistant'
-    messages.push({ role: normalizedRole, content: text.slice(0, 30000) })
-    L.clog("gpt-capture", '[gpt-capture]   Message:', normalizedRole, msgId, text.slice(0, 50))
-  }
-
-  L.clog("gpt-capture", '[gpt-capture] Scraped', messages.length, 'messages from conversation', id)
-  return { id, title, url, messages }
-}
 
 // ── IPC Handlers ────────────────────────────────────
 
@@ -307,13 +235,13 @@ ipcRenderer.on('capture:set-auto', (_e, _enabled: boolean) => {
 // Handle request for intercepted/scraped messages
 ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string) => {
   L.clog("gpt-capture", '[gpt-capture] capture:get-intercepted-messages received for session:', sessionId)
-  
+
   // Check if we have intercepted messages from preload's fetch/XHR override
   const preloadMessages = interceptedMessages.get(sessionId)
-  
+
   if (preloadMessages && preloadMessages.length > 0) {
     L.clog("gpt-capture", '[gpt-capture] Using intercepted messages from preload:', preloadMessages.length)
-    
+
     // Filter out greetings
     const filteredMessages = preloadMessages.filter((m) => {
       if (m.role === 'assistant') {
@@ -331,7 +259,7 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
       }
       return true
     })
-    
+
     L.clog("gpt-capture", '[gpt-capture] Returning', filteredMessages.length, 'messages (after filtering)')
     ipcRenderer.send('capture:intercepted-messages-result', {
       sessionId,
@@ -340,64 +268,10 @@ ipcRenderer.on('capture:get-intercepted-messages', async (_e, sessionId: string)
     })
     return
   }
-  
+
   L.clog("gpt-capture", '[gpt-capture] No intercepted messages, falling back to DOM scraping...')
-  
-  // Diagnostic: find scrollable containers
-  const allElements = document.querySelectorAll('*')
-  const scrollableElements: Element[] = []
-  for (const el of allElements) {
-    const style = window.getComputedStyle(el)
-    if (style.overflow === 'auto' || style.overflow === 'scroll' || 
-        style.overflowY === 'auto' || style.overflowY === 'scroll') {
-      if (el.scrollHeight > el.clientHeight) {
-        scrollableElements.push(el)
-        L.clog("gpt-capture", '[gpt-capture] Scrollable:', el.tagName, el.className?.slice?.(0, 50), 'scrollHeight:', el.scrollHeight, 'clientHeight:', el.clientHeight)
-      }
-    }
-  }
-  
-  // Find the correct scroll container
-  const scrollContainer = scrollableElements[0] || 
-                          document.querySelector('[class*="thread"]') || 
-                          document.querySelector('main') || 
-                          document.documentElement
-  
-  L.clog("gpt-capture", '[gpt-capture] Using scroll container:', scrollContainer.tagName, scrollContainer.className?.slice?.(0, 50))
-  
-  // First scroll to top to start from beginning
-  scrollContainer.scrollTop = 0
-  window.scrollTo(0, 0)
-  await new Promise(r => setTimeout(r, 1000))
-  
-  // Then scroll down slowly to load all messages
-  let prevCount = 0
-  let stableCount = 0
-  const maxAttempts = 20
-  
-  for (let i = 0; i < maxAttempts; i++) {
-    // Scroll down
-    scrollContainer.scrollTop += 500
-    window.scrollBy(0, 500)
-    await new Promise(r => setTimeout(r, 500))
-    
-    const currentCount = document.querySelectorAll('[data-message-author-role]').length
-    L.clog("gpt-capture", '[gpt-capture] Scroll', i + 1, ':', currentCount, 'messages')
-    
-    if (currentCount === prevCount) {
-      stableCount++
-      if (stableCount >= 3) {
-        L.clog("gpt-capture", '[gpt-capture] Message count stable at', currentCount)
-        break
-      }
-    } else {
-      stableCount = 0
-    }
-    prevCount = currentCount
-  }
-  
-  const result = scrapeCurrentConversation()
-  const domMessages = result ? result.messages : []
+
+  const domMessages = await scrapeMessagesViaScroll()
   L.clog("gpt-capture", '[gpt-capture] Returning', domMessages.length, 'messages for session:', sessionId)
   ipcRenderer.send('capture:intercepted-messages-result', {
     sessionId,

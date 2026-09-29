@@ -110,7 +110,7 @@ function renderNetwork(nodes: DataSet<any>, edges: DataSet<any>) {
     },
     interaction: { hover: true, tooltipDelay: 200 },
     nodes: { borderWidth: 2, shadow: true },
-    edges: { smooth: { type: 'continuous' } }
+    edges: { smooth: { enabled: true, type: 'continuous', roundness: 0.5 } }
   })
 
   network.on('click', async (params) => {

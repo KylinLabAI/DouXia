@@ -417,7 +417,8 @@ onMounted(async () => {
   // Run after loadSettings() so getAll()/decryptSecret has populated
   // getSecretStorageStatus().decryptFailed before we read the health signal.
   await loadSecretHealth()
-})</script>
+})
+</script>
 
 <style scoped>
 .settings-page {

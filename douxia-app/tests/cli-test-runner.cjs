@@ -1,0 +1,632 @@
+// CLI tests — runs via: npx electron tests/cli-test-runner.cjs
+// Uses Electron's Node.js which has the correct better-sqlite3 binary.
+// Covers DB-backed commands (list/export/cleanup/tags) through runCli and the
+// headless import orchestrator via a fake ImportPage (no browser/network).
+const { app } = require('electron')
+
+app.disableHardwareAcceleration()
+app.on('ready', async () => {
+  const path = require('path')
+  const fs = require('fs')
+  const os = require('os')
+
+  // Transpile TS on the fly. 'dynamic-import': false downlevels `import()`
+  // to require() so extensionless .ts specifiers resolve under CJS; native
+  // dynamic import would go through the ESM loader, which cannot resolve .ts.
+  require('esbuild-register/dist/node').register({
+    supported: { 'dynamic-import': false }
+  })
+
+  const { runCli } = require('../src/cli/index')
+  const { runVendorImport } = require('../src/cli/headless')
+  const { loadVendorSpec } = require('../src/cli/specs')
+  const database = require('../src/main/database')
+
+  const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-cli-test-'))
+  const DB_PATH = path.join(TMP_ROOT, 'cli.db')
+  const OUT_DIR = path.join(TMP_ROOT, 'export')
+
+  let passed = 0
+  let failed = 0
+  const failures = []
+
+  function io() {
+    return {
+      outText: '',
+      errText: '',
+      out(t) { this.outText += t + '\n' },
+      err(t) { this.errText += t + '\n' }
+    }
+  }
+
+  async function run(argv) {
+    const x = io()
+    const code = await runCli(argv, x)
+    return { code, out: x.outText, err: x.errText }
+  }
+
+  function parseEnvelope(r) {
+    try {
+      return JSON.parse(r.out)
+    } catch (e) {
+      throw new Error(`stdout is not a single JSON document: ${r.out.slice(0, 300)}`)
+    }
+  }
+
+  async function test(name, fn) {
+    try {
+      await fn()
+      console.log(`  \u2713 ${name}`)
+      passed++
+    } catch (err) {
+      console.log(`  \u2717 ${name}: ${err.message}`)
+      failed++
+      failures.push(`${name}: ${err.message}`)
+    }
+  }
+
+  function assert(cond, msg) {
+    if (!cond) throw new Error(msg)
+  }
+
+  function assertEq(actual, expected, msg) {
+    if (actual !== expected) {
+      throw new Error(`${msg}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
+    }
+  }
+
+  async function withOpenDb(fn) {
+    database.closeDatabase()
+    database.initDatabase(DB_PATH)
+    try {
+      return await fn()
+    } finally {
+      database.closeDatabase()
+    }
+  }
+
+  async function seed() {
+    await withOpenDb(() => {
+      database.upsertConversation({
+        vendor: 'doubao', vendor_id: 'd1', doubao_id: 'd1',
+        title: '豆包：Rust 学习路线', group_name: '学习',
+        messages: [
+          { role: 'user', content: '如何学习 Rust' },
+          { role: 'assistant', content: '从 The Book 开始' }
+        ]
+      })
+      database.upsertConversation({
+        vendor: 'yuanbao', vendor_id: 'y1',
+        title: '腾讯元宝：翻译对比', group_name: '工具',
+        messages: [{ role: 'user', content: '翻译一句话' }]
+      })
+      database.upsertConversation({
+        vendor: 'deepseek', vendor_id: 's1',
+        title: 'DeepSeek：算法题',
+        messages: [{ role: 'user', content: '快排复杂度' }, { role: 'assistant', content: '平均 O(n log n)' }]
+      })
+      const tag = database.createTag('重要', '#ff0000')
+      const conv = database.getConversationByVendorId('doubao', 'd1')
+      database.batchAssignTags([conv.id], [tag.id])
+    })
+  }
+
+  console.log('\n=== CLI Tests (electron) ===\n')
+  console.log('--- runCli DB commands ---')
+
+  await seed()
+
+  await test('list --json on seeded DB returns all vendors', async () => {
+    const r = await run(['list', '--db', DB_PATH, '--json'])
+    assertEq(r.code, 0, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, true, 'ok')
+    assertEq(env.command, 'list', 'command')
+    assertEq(env.data.total, 3, 'total')
+    const vendors = env.data.items.map((i) => i.vendor).sort()
+    assertEq(vendors.join(','), 'deepseek,doubao,yuanbao', 'cross-vendor rows')
+  })
+
+  await test('list --vendor filter', async () => {
+    const r = await run(['list', '--db', DB_PATH, '--vendor', 'doubao', '--json'])
+    assertEq(r.code, 0, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.data.total, 1, 'doubao total')
+    assertEq(env.data.items[0].title, '豆包：Rust 学习路线', 'title')
+    assertEq(env.data.items[0].group_name, '学习', 'group_name')
+  })
+
+  await test('list --group and --keyword filters', async () => {
+    const byGroup = parseEnvelope(await run(['list', '--db', DB_PATH, '--group', '工具', '--json']))
+    assertEq(byGroup.data.total, 1, 'group total')
+    assertEq(byGroup.data.items[0].vendor, 'yuanbao', 'group vendor')
+    const byKeyword = parseEnvelope(await run(['list', '--db', DB_PATH, '--keyword', 'Rust', '--json']))
+    assertEq(byKeyword.data.total, 1, 'keyword total')
+    assertEq(byKeyword.data.items[0].vendor, 'doubao', 'keyword vendor')
+  })
+
+  await test('list --tag filter', async () => {
+    const tags = await withOpenDb(() => database.listTags())
+    const r = await run(['list', '--db', DB_PATH, '--tag', String(tags[0].id), '--json'])
+    const env = parseEnvelope(r)
+    assertEq(env.data.total, 1, 'tagged total')
+    assertEq(env.data.items[0].vendor, 'doubao', 'tagged vendor')
+  })
+
+  await test('list rejects bad flags with usage error', async () => {
+    const r = await run(['list', '--db', DB_PATH, '--page', '0', '--json'])
+    assertEq(r.code, 2, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, false, 'ok')
+    assertEq(env.error.code, 'USAGE', 'error code')
+  })
+
+  await test('export --ids writes markdown files', async () => {
+    const conv = await withOpenDb(() => database.getConversationByVendorId('doubao', 'd1'))
+    const r = await run(['export', '--db', DB_PATH, '--ids', conv.id, '--out', OUT_DIR, '--json'])
+    assertEq(r.code, 0, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, true, 'ok')
+    assertEq(env.data.files.length, 1, 'files written')
+    const file = env.data.files[0].path
+    assert(fs.existsSync(file), `file missing: ${file}`)
+    const body = fs.readFileSync(file, 'utf8')
+    assert(body.includes('# 豆包：Rust 学习路线'), 'markdown title')
+    assert(body.includes('如何学习 Rust'), 'markdown content')
+  })
+
+  await test('export --stdout --json embeds content in envelope', async () => {
+    const conv = await withOpenDb(() => database.getConversationByVendorId('yuanbao', 'y1'))
+    const r = await run(['export', '--db', DB_PATH, '--ids', conv.id, '--stdout', '--json'])
+    assertEq(r.code, 0, 'exit code')
+    const env = parseEnvelope(r) // must be ONE parseable JSON doc
+    assertEq(env.ok, true, 'ok')
+    assert(env.data.content.includes('腾讯元宝：翻译对比'), 'content embedded')
+    assert(env.data.files[0].path === '<stdout>', 'stdout marker')
+  })
+
+  await test('export missing id -> exit 1, ok:false with data', async () => {
+    const r = await run(['export', '--db', DB_PATH, '--ids', 'nope-id', '--out', OUT_DIR, '--json'])
+    assertEq(r.code, 1, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, false, 'ok')
+    assertEq(env.error.code, 'IO', 'error code')
+    assertEq(env.data.missing.length, 1, 'missing reported')
+  })
+
+  await test('export requires --ids or --vendor', async () => {
+    const r = await run(['export', '--db', DB_PATH, '--out', OUT_DIR, '--json'])
+    assertEq(r.code, 2, 'exit code')
+    assertEq(parseEnvelope(r).error.code, 'USAGE', 'error code')
+  })
+
+  await test('export --vendor writes every conversation of that vendor', async () => {
+    const outDir = path.join(TMP_ROOT, 'export-vendor')
+    const r = await run(['export', '--db', DB_PATH, '--vendor', 'doubao', '--out', outDir, '--json'])
+    assertEq(r.code, 0, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, true, 'ok')
+    // seeded data: exactly one doubao conversation at this point
+    assertEq(env.data.files.length, 1, 'one doubao file')
+    assert(fs.existsSync(env.data.files[0].path), 'file written')
+  })
+
+  await test('aggregate aliases export with envelope command "aggregate"', async () => {
+    const conv = await withOpenDb(() => database.getConversationByVendorId('deepseek', 's1'))
+    const outDir = path.join(TMP_ROOT, 'export-aggregate')
+    const r = await run(['aggregate', '--db', DB_PATH, '--ids', conv.id, '--out', outDir, '--json'])
+    assertEq(r.code, 0, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, true, 'ok')
+    assertEq(env.command, 'aggregate', 'envelope command')
+    assertEq(env.data.files.length, 1, 'file written')
+  })
+
+  await test('cleanup report and dry-run', async () => {
+    const report = await run(['cleanup', '--db', DB_PATH, '--json'])
+    assertEq(report.code, 0, 'exit code')
+    const env = parseEnvelope(report)
+    assertEq(env.data.action, 'report', 'action')
+    assertEq(env.data.report.conversationCount, 3, 'conversations')
+
+    const dry = await run(['cleanup', '--db', DB_PATH, '--expire', '30', '--dry-run', '--json'])
+    assertEq(dry.code, 0, 'dry-run exit')
+    const dryEnv = parseEnvelope(dry)
+    assertEq(dryEnv.data.action, 'expire', 'dry action')
+    assertEq(dryEnv.data.dryRun, true, 'dryRun')
+    assertEq(dryEnv.data.expired, 0, 'nothing expired')
+  })
+
+  await test('cleanup rejects negative --expire', async () => {
+    const r = await run(['cleanup', '--db', DB_PATH, '--expire', '-1', '--json'])
+    assertEq(r.code, 2, 'exit code')
+    assertEq(parseEnvelope(r).error.code, 'USAGE', 'error code')
+  })
+
+  await test('tags list and csv export', async () => {
+    const list = await run(['tags', 'list', '--db', DB_PATH, '--json'])
+    assertEq(list.code, 0, 'exit code')
+    assertEq(parseEnvelope(list).data.total, 1, 'tag total')
+
+    const csvPath = path.join(TMP_ROOT, 'tags.csv')
+    const exp = await run(['tags', 'export', '--db', DB_PATH, '--format', 'csv', '--out', csvPath, '--json'])
+    assertEq(exp.code, 0, 'export exit')
+    assert(fs.existsSync(csvPath), 'csv written')
+    assert(fs.readFileSync(csvPath, 'utf8').includes('重要'), 'csv content')
+  })
+
+  await test('unknown command -> usage envelope', async () => {
+    const r = await run(['bogus', '--json'])
+    assertEq(r.code, 2, 'exit code')
+    assertEq(parseEnvelope(r).error.code, 'USAGE', 'error code')
+  })
+
+  console.log('\n--- headless import (fake page) ---')
+
+  function fakePage(handlers) {
+    const state = { url: '' }
+    return {
+      goto: async (url) => { state.url = url },
+      settle: async () => {},
+      evaluate: async (expr) => {
+        for (const h of handlers) {
+          if (expr.includes(h.match)) {
+            return typeof h.value === 'function' ? h.value(state) : h.value
+          }
+        }
+        return null
+      },
+      close: async () => {}
+    }
+  }
+
+  await test('runVendorImport imports conversations + doubao groups', async () => {
+    const spec = await loadVendorSpec('doubao')
+    const convs = {
+      c1: { title: '会话一', messages: [{ role: 'user', content: 'q1' }, { role: 'assistant', content: 'a1' }] },
+      c2: { title: '会话二', messages: [{ role: 'user', content: 'q2' }, { role: 'assistant', content: 'a2' }] }
+    }
+    const handlers = [
+      { match: 'scrollAndScrapeSidebar', value: { items: [{ id: 'c1', title: '会话一' }, { id: 'c2', title: '会话二' }] } },
+      { match: 'scrapeProjectGroups', value: [{ name: 'AI项目', ids: ['c1'] }] },
+      {
+        match: 'scrapeCurrentConversation',
+        value: (state) => {
+          const id = Object.keys(convs).find((k) => state.url.includes(`/chat/${k}`))
+          return id ? convs[id] : null
+        }
+      }
+    ]
+    const { result, c1, c2 } = await withOpenDb(async () => {
+      const result = await runVendorImport(spec, { groups: true, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      return {
+        result,
+        c1: database.getConversationByVendorId('doubao', 'c1'),
+        c2: database.getConversationByVendorId('doubao', 'c2')
+      }
+    })
+    assertEq(result.discovered, 2, 'discovered')
+    assertEq(result.imported, 2, 'imported')
+    assertEq(result.failed.length, 0, 'failed')
+    assert(result.groupNames.includes('AI项目'), 'group names')
+    assertEq(result.groupsApplied, 1, 'groups applied (c1 only)')
+
+    assertEq(c1.message_count, 2, 'c1 messages')
+    assertEq(c1.group_name, 'AI项目', 'c1 group')
+    assertEq(c2.group_name, null, 'c2 ungrouped')
+    assert(c2.message_count > 0, 'c2 messages')
+  })
+
+  await test('re-import with empty scrape skips (never overwrites messages)', async () => {
+    const spec = await loadVendorSpec('doubao')
+    const handlers = [
+      { match: 'scrollAndScrapeSidebar', value: { items: [{ id: 'c1', title: '会话一' }, { id: 'c2', title: '会话二' }] } },
+      { match: 'scrapeProjectGroups', value: [] },
+      { match: 'scrapeCurrentConversation', value: { title: '会话一', messages: [] } }
+    ]
+    const { result, c1 } = await withOpenDb(async () => {
+      const result = await runVendorImport(spec, { groups: true, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      return { result, c1: database.getConversationByVendorId('doubao', 'c1') }
+    })
+    assertEq(result.imported, 0, 'nothing imported')
+    assertEq(result.skipped, 2, 'both skipped')
+    assertEq(c1.message_count, 2, 'messages preserved')
+    // doubao group mapping: unseen ids are left alone when the group list is empty
+    assertEq(c1.group_name, 'AI项目', 'group preserved on empty group capture')
+  })
+
+  await test('empty sidebar -> SCRAPE error', async () => {
+    const spec = await loadVendorSpec('deepseek')
+    const handlers = [{ match: 'scrapeSidebarConversations', value: [] }]
+    let caught = null
+    try {
+      await withOpenDb(() =>
+        runVendorImport(spec, { groups: false, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      )
+    } catch (err) {
+      caught = err
+    }
+    assert(caught, 'expected a throw')
+    assertEq(caught.code, 'SCRAPE', 'error code')
+    assert(caught.message.includes('douxia auth login'), 'actionable message')
+  })
+
+  await test('yuanbao inline groups map start/count ranges', async () => {
+    const spec = await loadVendorSpec('yuanbao')
+    const convs = {
+      c3: { title: '会话三', messages: [{ role: 'user', content: 'q3' }] },
+      c4: { title: '会话四', messages: [{ role: 'user', content: 'q4' }] },
+      c5: { title: '会话五', messages: [{ role: 'user', content: 'q5' }] }
+    }
+    const handlers = [
+      {
+        match: 'scrollAndScrapeSidebar',
+        value: {
+          items: [{ id: 'c3', title: '会话三' }, { id: 'c4', title: '会话四' }, { id: 'c5', title: '会话五' }],
+          projectGroups: [{ name: 'ClaudeCode', start: 0, count: 2 }]
+        }
+      },
+      {
+        match: 'scrapeCurrentConversation',
+        value: (state) => {
+          const id = Object.keys(convs).find((k) => state.url.includes(k))
+          return id ? convs[id] : null
+        }
+      }
+    ]
+    const { result, c3, c4, c5 } = await withOpenDb(async () => {
+      const result = await runVendorImport(spec, { groups: true, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      return {
+        result,
+        c3: database.getConversationByVendorId('yuanbao', 'c3'),
+        c4: database.getConversationByVendorId('yuanbao', 'c4'),
+        c5: database.getConversationByVendorId('yuanbao', 'c5')
+      }
+    })
+    assertEq(result.imported, 3, 'imported')
+    assertEq(c3.group_name, 'ClaudeCode', 'c3 grouped')
+    assertEq(c4.group_name, 'ClaudeCode', 'c4 grouped')
+    assertEq(c5.group_name, null, 'c5 ungrouped')
+  })
+
+  await test('doubao overlapping groups: first group wins', async () => {
+    const spec = await loadVendorSpec('doubao')
+    const convs = {
+      c6: { title: '会话六', messages: [{ role: 'user', content: 'q6' }] },
+      c7: { title: '会话七', messages: [{ role: 'user', content: 'q7' }] }
+    }
+    const handlers = [
+      { match: 'scrollAndScrapeSidebar', value: { items: [{ id: 'c6', title: '会话六' }, { id: 'c7', title: '会话七' }] } },
+      // c6 appears in BOTH groups — the first seen group must win (ipc.ts semantics)
+      { match: 'scrapeProjectGroups', value: [{ name: '组A', ids: ['c6'] }, { name: '组B', ids: ['c6', 'c7'] }] },
+      {
+        match: 'scrapeCurrentConversation',
+        value: (state) => {
+          const id = Object.keys(convs).find((k) => state.url.includes(`/chat/${k}`))
+          return id ? convs[id] : null
+        }
+      }
+    ]
+    const { c6, c7 } = await withOpenDb(async () => {
+      await runVendorImport(spec, { groups: true, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      return {
+        c6: database.getConversationByVendorId('doubao', 'c6'),
+        c7: database.getConversationByVendorId('doubao', 'c7')
+      }
+    })
+    assertEq(c6.group_name, '组A', 'overlapping id keeps first group')
+    assertEq(c7.group_name, '组B', 'non-overlapping id maps to second group')
+  })
+
+  await test('doubao group capture failure is best-effort (import continues)', async () => {
+    const spec = await loadVendorSpec('doubao')
+    const convs = {
+      c8: { title: '会话八', messages: [{ role: 'user', content: 'q8' }] }
+    }
+    const handlers = [
+      { match: 'scrollAndScrapeSidebar', value: { items: [{ id: 'c8', title: '会话八' }] } },
+      {
+        match: 'scrapeCurrentConversation',
+        value: (state) => {
+          const id = Object.keys(convs).find((k) => state.url.includes(`/chat/${k}`))
+          return id ? convs[id] : null
+        }
+      }
+    ]
+    const page = fakePage(handlers)
+    const baseEvaluate = page.evaluate
+    page.evaluate = async (expr) => {
+      if (expr.includes('scrapeProjectGroups')) throw new Error('DOM changed')
+      return baseEvaluate(expr)
+    }
+    const { result, c8 } = await withOpenDb(async () => {
+      const result = await runVendorImport(spec, { groups: true, settleMs: 0, retries: 0, captureBundle: null }, async () => page)
+      return { result, c8: database.getConversationByVendorId('doubao', 'c8') }
+    })
+    assertEq(result.imported, 1, 'import still succeeds')
+    assertEq(result.groupsApplied, 0, 'no groups applied')
+    assertEq(c8.group_name, null, 'conversation stored ungrouped')
+  })
+
+  await test('yuanbao overlapping ranges: later range wins', async () => {
+    const spec = await loadVendorSpec('yuanbao')
+    const convs = {
+      o1: { title: '元宝一', messages: [{ role: 'user', content: 'qo1' }] },
+      o2: { title: '元宝二', messages: [{ role: 'user', content: 'qo2' }] },
+      o3: { title: '元宝三', messages: [{ role: 'user', content: 'qo3' }] }
+    }
+    const handlers = [
+      {
+        match: 'scrollAndScrapeSidebar',
+        value: {
+          items: [{ id: 'o1', title: '元宝一' }, { id: 'o2', title: '元宝二' }, { id: 'o3', title: '元宝三' }],
+          projectGroups: [
+            { name: 'G1', start: 0, count: 2 },
+            { name: 'G2', start: 1, count: 2 }
+          ]
+        }
+      },
+      {
+        match: 'scrapeCurrentConversation',
+        value: (state) => {
+          const id = Object.keys(convs).find((k) => state.url.includes(k))
+          return id ? convs[id] : null
+        }
+      }
+    ]
+    const { o1, o2, o3 } = await withOpenDb(async () => {
+      await runVendorImport(spec, { groups: true, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      return {
+        o1: database.getConversationByVendorId('yuanbao', 'o1'),
+        o2: database.getConversationByVendorId('yuanbao', 'o2'),
+        o3: database.getConversationByVendorId('yuanbao', 'o3')
+      }
+    })
+    assertEq(o1.group_name, 'G1', 'first range only')
+    assertEq(o2.group_name, 'G2', 'overlapped item: later range wins')
+    assertEq(o3.group_name, 'G2', 'second range only')
+  })
+
+  await test('--limit scopes the titles stage (no rows beyond the limit)', async () => {
+    const spec = await loadVendorSpec('doubao')
+    const convs = {
+      l1: { title: '限额一', messages: [{ role: 'user', content: 'ql1' }] },
+      l2: { title: '限额二', messages: [{ role: 'user', content: 'ql2' }] },
+      l3: { title: '限额三', messages: [{ role: 'user', content: 'ql3' }] }
+    }
+    const handlers = [
+      {
+        match: 'scrollAndScrapeSidebar',
+        value: { items: [{ id: 'l1', title: '限额一' }, { id: 'l2', title: '限额二' }, { id: 'l3', title: '限额三' }] }
+      },
+      { match: 'scrapeProjectGroups', value: [] },
+      {
+        match: 'scrapeCurrentConversation',
+        value: (state) => {
+          const id = Object.keys(convs).find((k) => state.url.includes(`/chat/${k}`))
+          return id ? convs[id] : null
+        }
+      }
+    ]
+    const { result, l1, l2, l3 } = await withOpenDb(async () => {
+      const result = await runVendorImport(spec, { limit: 1, groups: false, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      return {
+        result,
+        l1: database.getConversationByVendorId('doubao', 'l1'),
+        l2: database.getConversationByVendorId('doubao', 'l2'),
+        l3: database.getConversationByVendorId('doubao', 'l3')
+      }
+    })
+    assertEq(result.discovered, 3, 'discovered counts the whole sidebar')
+    assertEq(result.imported, 1, 'only one imported')
+    assert(!!l1, 'l1 imported')
+    assert(!l2, 'no title-only row for l2 beyond limit')
+    assert(!l3, 'no title-only row for l3 beyond limit')
+  })
+
+  await test('per-conversation scrape failure lands in result.failed', async () => {
+    const spec = await loadVendorSpec('doubao')
+    const convs = {
+      p1: { title: '好会话', messages: [{ role: 'user', content: 'qp1' }] }
+    }
+    const handlers = [
+      { match: 'scrollAndScrapeSidebar', value: { items: [{ id: 'p1', title: '好会话' }, { id: 'p2', title: '坏会话' }] } },
+      { match: 'scrapeProjectGroups', value: [] },
+      {
+        match: 'scrapeCurrentConversation',
+        value: (state) => (state.url.includes('/chat/p1') ? convs.p1 : null)
+      }
+    ]
+    const page = fakePage(handlers)
+    const baseGoto = page.goto
+    page.goto = async (url) => {
+      if (String(url).includes('/chat/p2')) throw new Error('navigation failed')
+      return baseGoto(url)
+    }
+    const result = await withOpenDb(() =>
+      runVendorImport(spec, { groups: false, settleMs: 0, retries: 0, captureBundle: null }, async () => page)
+    )
+    assertEq(result.imported, 1, 'p1 imported')
+    assertEq(result.failed.length, 1, 'p2 failed')
+    assertEq(result.failed[0].id, 'p2', 'failed id')
+    assert(result.failed[0].reason.includes('navigation failed'), 'failure reason captured')
+  })
+
+  await test('re-import never resurrects soft-deleted rows', async () => {
+    const spec = await loadVendorSpec('doubao')
+    const d1 = await withOpenDb(() => {
+      const row = database.getConversationByVendorId('doubao', 'd1')
+      database.batchUpdateStatus([row.id], 'deleted')
+      return database.getConversationByVendorId('doubao', 'd1')
+    })
+    assertEq(d1.status, 'deleted', 'precondition: soft-deleted')
+
+    const handlers = [
+      { match: 'scrollAndScrapeSidebar', value: { items: [{ id: 'd1', title: '豆包：Rust 学习路线' }] } },
+      { match: 'scrapeProjectGroups', value: [] },
+      { match: 'scrapeCurrentConversation', value: { title: '豆包：Rust 学习路线', messages: [{ role: 'user', content: '如何学习 Rust' }] } }
+    ]
+    const after = await withOpenDb(async () => {
+      await runVendorImport(spec, { groups: true, settleMs: 0, retries: 0, captureBundle: null }, async () => fakePage(handlers))
+      return database.getConversationByVendorId('doubao', 'd1')
+    })
+    assertEq(after.status, 'deleted', 'status preserved — no resurrection')
+  })
+
+  console.log('\n--- usage validation (runCli) ---')
+
+  await test('import --storage-state with multiple vendors -> usage error', async () => {
+    const r = await run(['import', '--vendor', 'all', '--storage-state', path.join(TMP_ROOT, 'x.json'), '--db', DB_PATH, '--json'])
+    assertEq(r.code, 2, 'exit code')
+    assertEq(parseEnvelope(r).error.code, 'USAGE', 'error code')
+  })
+
+  await test('cleanup --purge-deleted with --expire -> usage error', async () => {
+    const r = await run(['cleanup', '--db', DB_PATH, '--purge-deleted', '--expire', '30', '--json'])
+    assertEq(r.code, 2, 'exit code')
+    assertEq(parseEnvelope(r).error.code, 'USAGE', 'error code')
+  })
+
+  await test('list rejects unknown --vendor / --status', async () => {
+    const badVendor = await run(['list', '--db', DB_PATH, '--vendor', 'bogus', '--json'])
+    assertEq(badVendor.code, 2, 'vendor exit code')
+    assertEq(parseEnvelope(badVendor).error.code, 'USAGE', 'vendor error code')
+    const badStatus = await run(['list', '--db', DB_PATH, '--status', 'bogus', '--json'])
+    assertEq(badStatus.code, 2, 'status exit code')
+    assertEq(parseEnvelope(badStatus).error.code, 'USAGE', 'status error code')
+  })
+
+  console.log('\n--- registry & auth isolation ---')
+
+  await test('auth status --json iterates the full vendor registry', async () => {
+    const r = await run(['auth', 'status', '--json'])
+    assertEq(r.code, 0, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, true, 'ok')
+    const names = env.data.items.map((i) => i.vendor).sort()
+    assertEq(names.join(','), 'deepseek,doubao,gpt,yuanbao', 'all registered vendors present')
+  })
+
+  await test('import with missing auth state -> AUTH failure, exit 1', async () => {
+    const missingState = path.join(TMP_ROOT, 'no-such-state.json')
+    const r = await run([
+      'import', '--vendor', 'doubao', '--storage-state', missingState,
+      '--db', DB_PATH, '--json'
+    ])
+    assertEq(r.code, 1, 'exit code')
+    const env = parseEnvelope(r)
+    assertEq(env.ok, false, 'ok')
+    assertEq(env.data.results.length, 1, 'one vendor outcome')
+    assertEq(env.data.results[0].code, 'AUTH', 'auth failure code')
+    assert(String(env.data.results[0].error).includes('auth login'), 'actionable error')
+  })
+
+  console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
+  if (failures.length > 0) {
+    console.log('Failures:')
+    failures.forEach((f) => console.log(`  - ${f}`))
+  }
+
+  try { fs.rmSync(TMP_ROOT, { recursive: true, force: true }) } catch {}
+  app.exit(failed > 0 ? 1 : 0)
+})

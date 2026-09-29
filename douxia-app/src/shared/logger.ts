@@ -500,7 +500,18 @@ function writeSink(rec: Envelope): void {
   const fn = pinoLogger[rec.level.toLowerCase()];
   if (typeof fn !== "function") return;
   const { message, ...rest } = redactRecord({ ...rec });
-  fn(rest, message);
+  try {
+    // pino level methods read `this` (msgPrefix/write symbols) — extracting the
+    // method and calling it unbound crashes. Keep the logger defect-proof per
+    // the contract: a sink failure must never break application logic.
+    fn.call(pinoLogger, rest, message);
+  } catch (err) {
+    try {
+      console.error("[logger] writeSink failed:", (err as Error)?.message ?? err);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 /**
