@@ -46,6 +46,25 @@
       >
         <div class="message-role">{{ msg.role === 'user' ? $t('conversation.user') : getAssistantName(conversation?.vendor) }}</div>
         <div class="message-content" v-html="renderMarkdown(msg.content)"></div>
+        <!-- 图片/视频附件（TODO-001）：本地导入的走 douxia-media:// 协议，链接型直接用原链接渲染 -->
+        <div class="message-attachments" v-if="msg.attachments && msg.attachments.length">
+          <template v-for="att in msg.attachments" :key="att.id">
+            <img
+              v-if="att.type === 'image' && isRenderableAttachment(att)"
+              class="attachment-image"
+              :src="attachmentSrc(att)"
+              :alt="$t('conversation.attachmentImage')"
+              loading="lazy"
+            />
+            <video
+              v-else-if="att.type === 'video' && isRenderableAttachment(att)"
+              class="attachment-video"
+              :src="attachmentSrc(att)"
+              controls
+              preload="metadata"
+            ></video>
+          </template>
+        </div>
       </div>
     </div>
   </div>
@@ -59,7 +78,8 @@ import { Back, ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import type { Conversation, Message } from '@/stores/conversations'
+import { localAttachmentUrl, isRenderableAttachment } from '../../../shared/message-attachments'
+import type { Conversation, Message, MessageAttachment } from '@/stores/conversations'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -160,6 +180,15 @@ async function handleExtractCard() {
 function renderMarkdown(content: string): string {
   const raw = marked.parse(content, { async: false }) as string
   return DOMPurify.sanitize(raw)
+}
+
+/**
+ * 附件地址（TODO-001）：本地导入的文件经 douxia-media:// 协议读取，
+ * 链接型直接用平台原始 URL 渲染（不下载数据）。
+ */
+function attachmentSrc(att: MessageAttachment): string {
+  if (att.source === 'local' && att.local_path) return localAttachmentUrl(att.local_path)
+  return att.url || ''
 }
 
 function formatDate(dateStr: string): string {
@@ -277,5 +306,28 @@ onMounted(loadDetail)
 .message-content :deep(ul), .message-content :deep(ol) {
   padding-left: 20px;
   margin: 0 0 8px;
+}
+
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.attachment-image {
+  max-width: 320px;
+  max-height: 320px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid #e4e7ed;
+  background: #fff;
+}
+
+.attachment-video {
+  max-width: 480px;
+  border-radius: 6px;
+  border: 1px solid #e4e7ed;
+  background: #000;
 }
 </style>

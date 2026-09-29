@@ -1,5 +1,6 @@
 import * as L from "../shared/logger";
 import { scrapeCurrentConversation, scrapeMessagesViaScroll, scrapeSidebarConversations } from "../shared/gpt-import";
+import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -24,8 +25,8 @@ L.setForwarder((rec) => {
 
 // ── API Interception ────────────────────────────────
 
-// Store intercepted message data per conversation
-const interceptedMessages = new Map<string, { role: string; content: string }[]>()
+// Store intercepted message data per conversation (attachments: TODO-001)
+const interceptedMessages = new Map<string, { role: string; content: string; attachments: AttachmentCandidate[] }[]>()
 
 // Store the captured Authorization Bearer token for sync-delete
 ;(window as any).__gptCapturedToken = ''
@@ -84,8 +85,8 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
 
       if (data?.mapping && conversationId) {
         const mapping = data.mapping
-        const messages: { role: string; content: string }[] = []
-
+        const messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] = []
+        
         for (const node of Object.values(mapping)) {
           const anyNode = node as any
           if (anyNode.message && anyNode.message.content) {
@@ -98,9 +99,10 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
               } else if (typeof content === 'string') {
                 text = content
               }
-
-              if (text.length > 0) {
-                messages.push({ role, content: text })
+              
+              const attachments = collectAttachmentsFromMessageContent(content, text)
+              if (text.length > 0 || attachments.length > 0) {
+                messages.push({ role, content: text, attachments })
               }
             }
           }
@@ -170,8 +172,8 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
 
           if (data?.mapping && conversationId) {
             const mapping = data.mapping
-            const messages: { role: string; content: string }[] = []
-
+            const messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] = []
+            
             for (const node of Object.values(mapping)) {
               const anyNode = node as any
               if (anyNode.message && anyNode.message.content) {
@@ -184,9 +186,10 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
                   } else if (typeof content === 'string') {
                     text = content
                   }
-
-                  if (text.length > 0) {
-                    messages.push({ role, content: text })
+                  
+                  const attachments = collectAttachmentsFromMessageContent(content, text)
+                  if (text.length > 0 || attachments.length > 0) {
+                    messages.push({ role, content: text, attachments })
                   }
                 }
               }

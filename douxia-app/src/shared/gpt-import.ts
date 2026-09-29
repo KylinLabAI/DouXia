@@ -10,6 +10,7 @@
  * must run in a browser context (preload or injected page bundle).
  */
 import * as L from './logger'
+import { collectAttachmentsFromDom, type AttachmentCandidate } from './message-attachments'
 
 export function scrapeSidebarConversations(): { id: string; title: string }[] {
   const items: { id: string; title: string }[] = []
@@ -36,14 +37,14 @@ export function scrapeSidebarConversations(): { id: string; title: string }[] {
   return items
 }
 
-export function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string }[] } | null {
+export function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] } | null {
   const url = window.location.href
   const m = url.match(/\/c\/([a-f0-9-]+)/i)
   const id = m ? m[1] : ''
   if (!id) return null
 
   const title = document.title || 'Untitled'
-  const messages: { role: string; content: string }[] = []
+  const messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] = []
 
   // Use the correct selector for ChatGPT messages
   const messageEls = document.querySelectorAll('[data-message-author-role]')
@@ -59,7 +60,8 @@ export function scrapeCurrentConversation(): { id: string; title: string; url: s
       text = text.slice('ChatGPT said:'.length).trim()
     }
 
-    if (text.length < 2) continue
+    const attachments = collectAttachmentsFromDom(el, text)
+    if (text.length < 2 && attachments.length === 0) continue
 
     // Filter out system/greeting messages (first assistant message with generic greeting)
     const isGreeting = role === 'assistant' && (
@@ -78,7 +80,7 @@ export function scrapeCurrentConversation(): { id: string; title: string; url: s
 
     // Normalize role
     const normalizedRole = role === 'user' ? 'user' : 'assistant'
-    messages.push({ role: normalizedRole, content: text.slice(0, 30000) })
+    messages.push({ role: normalizedRole, content: text.slice(0, 30000), attachments })
     L.clog("gpt-capture", '[gpt-capture]   Message:', normalizedRole, msgId, text.slice(0, 50))
   }
 

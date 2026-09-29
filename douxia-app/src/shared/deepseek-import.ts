@@ -1,6 +1,8 @@
 /**
- * DeepSeek page-side extraction (moved verbatim from
- * src/preload/deepseek-capture.ts) — TODO-003 capture decoupling.
+ * DeepSeek page-side extraction (moved from
+ * src/preload/deepseek-capture.ts) — TODO-003 capture decoupling. The
+ * TODO-001 attachment collection rides along here so the GUI preload and the
+ * CLI share it.
  *
  * DeepSeek's real capture path is API interception (history_messages) plus the
  * Bearer token capture, which stays in the preload because it is bound to
@@ -11,6 +13,7 @@
  * must run in a browser context (preload or injected page bundle).
  */
 import * as L from './logger'
+import { collectAttachmentsFromDom, type AttachmentCandidate } from './message-attachments'
 
 export function scrapeSidebarConversations(): { id: string; title: string }[] {
   const items: { id: string; title: string }[] = []
@@ -75,7 +78,7 @@ export function scrapeSidebarConversations(): { id: string; title: string }[] {
   return items
 }
 
-export function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string }[] } | null {
+export function scrapeCurrentConversation(): { id: string; title: string; url: string; messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] } | null {
   const url = window.location.href
   // DeepSeek URL pattern: /a/chat/s/{uuid}
   const m = url.match(/\/a\/chat\/s\/([a-f0-9-]+)/i)
@@ -83,7 +86,7 @@ export function scrapeCurrentConversation(): { id: string; title: string; url: s
   if (!id) return null
 
   const title = document.title || 'Untitled'
-  const messages: { role: string; content: string }[] = []
+  const messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] = []
 
   // Try to find message containers
   const messageEls = document.querySelectorAll(
@@ -91,12 +94,13 @@ export function scrapeCurrentConversation(): { id: string; title: string; url: s
   )
   for (const el of messageEls) {
     const text = el.textContent?.trim() || ''
-    if (text.length < 2) continue
+    const attachments = collectAttachmentsFromDom(el, text)
+    if (text.length < 2 && attachments.length === 0) continue
     // Try to determine role from class
     const role = el.classList.toString().includes('user') || el.classList.toString().includes('human')
       ? 'user'
       : 'assistant'
-    messages.push({ role, content: text.slice(0, 30000) })
+    messages.push({ role, content: text.slice(0, 30000), attachments })
   }
 
   return { id, title, url, messages }

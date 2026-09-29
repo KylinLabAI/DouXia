@@ -4,6 +4,9 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase, runCleanup, getSetting, setSetting, getAllSettings } from './database'
 import { registerIpcHandlers } from './ipc'
+// Imported for its side effect (registerSchemesAsPrivileged runs before ready)
+// and to serve imported attachments to the renderer (TODO-001).
+import { registerAttachmentProtocolHandler } from './attachments'
 import { getEngine } from './engines/registry'
 import { logDir as resolveLogDir } from './paths'
 import * as os from 'os'
@@ -253,7 +256,19 @@ app.whenReady().then(async () => {
 
   initDatabase()
   // L0 file sink (pino-roll rotating JSON) — awaited so the first log lines hit disk (contract §4).
-  await L.initLogger({ logDir: resolveLogDir(), level: resolveLogLevel() })
+  const logDir = resolveLogDir()
+  await L.initLogger({ logDir, level: resolveLogLevel() })
+  // Sink self-check (contract §6.6): a broken file sink must be visible on
+  // startup, not only as dropped records later. Without this, a failed sink
+  // silently degrades to console-only logging and post-mortem debugging has no
+  // file to read (TODO-004).
+  const sink = L.getSinkStatus()
+  if (!sink.ready) {
+    L.error('main', 'log file sink unavailable — records will not be persisted', {
+      log_dir: logDir,
+      sink_failed: sink.failed,
+    })
+  }
   // Startup baseline log (contract §4): version, build info, runtime, mode, config sources — no secret values.
   L.info('main', 'app startup baseline', {
     version: app.getVersion(),
@@ -261,9 +276,11 @@ app.whenReady().then(async () => {
     runtime: `electron ${process.versions.electron} / node ${process.versions.node}`,
     mode: is.dev ? 'dev' : 'release',
     log_level: L.getLogLevel(),
+    log_sink_ready: sink.ready,
     config_sources: Object.keys(getAllSettings()),
   })
   registerIpcHandlers()
+  registerAttachmentProtocolHandler()
   Menu.setApplicationMenu(null)
   createWindow()
 

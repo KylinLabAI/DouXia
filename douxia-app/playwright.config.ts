@@ -9,6 +9,7 @@ export default defineConfig({
     'import-pagination.spec.ts',
     'doubao-import.e2e.spec.ts',
     'group-filter.spec.ts',
+    'attachments-e2e.spec.ts',
   ],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,

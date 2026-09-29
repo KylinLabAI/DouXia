@@ -15,6 +15,7 @@
 import * as L from './logger'
 import { normalizeConversationTitle } from './title'
 import { folderRowName, isPlausibleGroupName, rowOwnText } from './doubao-group-name'
+import { collectAttachmentsFromDom, type AttachmentCandidate } from './message-attachments'
 
 export interface RawDoubaoMessage {
   tts_content?: string
@@ -116,9 +117,10 @@ export function resolveImportTitle(existingTitle: string, newTitle: string): str
 /**
  * Extract all visible conversation messages from the doubao page.
  * Uses multiple heuristic strategies since doubao uses obfuscated class names.
+ * Image/video nodes inside a row become attachment candidates (TODO-001).
  */
-export function extractMessagesFromDOM(): { role: string; content: string }[] {
-  const messages: { role: string; content: string }[] = []
+export function extractMessagesFromDOM(): { role: string; content: string; attachments: AttachmentCandidate[] }[] {
+  const messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] = []
 
   // ═══ Primary: Find .list_items virtual list container ═══
   const listItems = document.querySelector('.list_items')
@@ -127,15 +129,17 @@ export function extractMessagesFromDOM(): { role: string; content: string }[] {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i] as HTMLElement
       const text = (row.textContent || '').trim()
-      if (text.length < 2) continue
       // Skip padding/indicator rows
       if (row.innerHTML.indexOf('v_list_top_indicator') !== -1) continue
       if (row.innerHTML.indexOf('v_list_bottom_indicator') !== -1) continue
+      const attachments = collectAttachmentsFromDom(row, text)
+      // A text-less row is kept when it carries media (image-only message).
+      if (text.length < 2 && attachments.length === 0) continue
       // Determine role: assistant messages have data-copy-telemetry attribute
       // (justify-end exists in ALL rows via a hidden spacer, so it's unreliable)
       let role: string = 'user'
       if (row.querySelector('[data-copy-telemetry]')) role = 'assistant'
-      messages.push({ role, content: text.slice(0, 30000) })
+      messages.push({ role, content: text.slice(0, 30000), attachments })
     }
   }
 
@@ -166,12 +170,13 @@ export function extractMessagesFromDOM(): { role: string; content: string }[] {
         for (let ri = 0; ri < rs.length; ri++) {
           const r = rs[ri] as HTMLElement
           const t = (r.textContent || '').trim()
-          if (t.length < 2) continue
           if (r.innerHTML.indexOf('v_list_top_indicator') !== -1) continue
           if (r.innerHTML.indexOf('v_list_bottom_indicator') !== -1) continue
+          const attachments = collectAttachmentsFromDom(r, t)
+          if (t.length < 2 && attachments.length === 0) continue
           let rl: string = 'user'
           if (r.querySelector('[data-copy-telemetry]')) rl = 'assistant'
-          messages.push({ role: rl, content: t.slice(0, 30000) })
+          messages.push({ role: rl, content: t.slice(0, 30000), attachments })
         }
       }
     }
@@ -250,7 +255,7 @@ export function scrapeCurrentConversation(): {
   id: string
   title: string
   url: string
-  messages: { role: string; content: string }[]
+  messages: { role: string; content: string; attachments: AttachmentCandidate[] }[]
 } | null {
   const id = extractConversationId()
   // Only capture if we're on an actual conversation page with a valid ID

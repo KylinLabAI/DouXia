@@ -8,12 +8,14 @@
  * browser context (preload or injected page bundle).
  */
 import * as L from './logger'
+import { collectAttachmentsFromDom, type AttachmentCandidate } from './message-attachments'
 
 /**
  * Extract conversation messages from the current yuanbao chat page.
+ * Image/video nodes inside a bubble become attachment candidates (TODO-001).
  */
-export function extractMessagesFromDOM(): { role: string; content: string }[] {
-  const messages: { role: string; content: string }[] = []
+export function extractMessagesFromDOM(): { role: string; content: string; attachments: AttachmentCandidate[] }[] {
+  const messages: { role: string; content: string; attachments: AttachmentCandidate[] }[] = []
 
   // Primary: look inside .agent-chat__list
   const chatList = document.querySelector('.agent-chat__list')
@@ -26,12 +28,13 @@ export function extractMessagesFromDOM(): { role: string; content: string }[] {
         if (!bubble) continue
         const contentEl = bubble.querySelector('.agent-chat__bubble__content')
         const text = (contentEl?.textContent || '').trim()
-        if (text.length < 2) continue
+        const attachments = collectAttachmentsFromDom(contentEl ?? bubble, text)
+        if (text.length < 2 && attachments.length === 0) continue
 
         const role = bubble.classList.contains('agent-chat__bubble--human')
           ? 'user'
           : 'assistant'
-        messages.push({ role, content: text.slice(0, 30000) })
+        messages.push({ role, content: text.slice(0, 30000), attachments })
       }
       if (messages.length > 0) return messages
     }
@@ -41,12 +44,13 @@ export function extractMessagesFromDOM(): { role: string; content: string }[] {
     for (const bubble of bubbles) {
       const contentEl = bubble.querySelector('.agent-chat__bubble__content')
       const text = (contentEl?.textContent || '').trim()
-      if (text.length < 2) continue
+      const attachments = collectAttachmentsFromDom(contentEl ?? bubble, text)
+      if (text.length < 2 && attachments.length === 0) continue
 
       const role = bubble.classList.contains('agent-chat__bubble--human')
         ? 'user'
         : 'assistant'
-      messages.push({ role, content: text.slice(0, 30000) })
+      messages.push({ role, content: text.slice(0, 30000), attachments })
     }
     if (messages.length > 0) return messages
   }
@@ -62,12 +66,13 @@ export function extractMessagesFromDOM(): { role: string; content: string }[] {
     for (const bubble of allBubbles) {
       const contentEl = bubble.querySelector('.agent-chat__bubble__content')
       const text = (contentEl?.textContent || '').trim()
-      if (text.length < 2) continue
+      const attachments = collectAttachmentsFromDom(contentEl ?? bubble, text)
+      if (text.length < 2 && attachments.length === 0) continue
 
       const role = bubble.classList.contains('agent-chat__bubble--human')
         ? 'user'
         : 'assistant'
-      messages.push({ role, content: text.slice(0, 30000) })
+      messages.push({ role, content: text.slice(0, 30000), attachments })
     }
   }
 
@@ -128,7 +133,7 @@ export function extractTitle(): string {
  * Full page scrape.
  */
 export function scrapeCurrentConversation(): {
-  id: string; title: string; url: string; messages: { role: string; content: string }[]
+  id: string; title: string; url: string; messages: { role: string; content: string; attachments: AttachmentCandidate[] }[]
 } | null {
   const id = extractConversationId()
   if (!id) return null

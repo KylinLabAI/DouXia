@@ -45,7 +45,8 @@ export default {
     exportCancelled: '导出已取消',
     exportFailed: '导出失败: {msg}',
     user: '👤 用户',
-    assistant: '🤖 豆包'
+    assistant: '🤖 豆包',
+    attachmentImage: '图片'
   },
   conversationList: {
     searchPlaceholder: '搜索对话内容...',

@@ -1,5 +1,6 @@
 import * as L from "../shared/logger";
 import { scrapeCurrentConversation, scrapeSidebarConversations } from "../shared/deepseek-import";
+import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -24,8 +25,8 @@ L.setForwarder((rec) => {
 
 // ── API Interception ────────────────────────────────
 
-// Store intercepted message data per conversation
-const interceptedMessages = new Map<string, { role: string; content: string }[]>()
+// Store intercepted message data per conversation (attachments: TODO-001)
+const interceptedMessages = new Map<string, { role: string; content: string; attachments: AttachmentCandidate[] }[]>()
 
 // Store the captured Bearer token for sync-delete
 ;(window as any).__deepseekCapturedToken = ''
@@ -70,7 +71,8 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
         const sessionId = urlObj.searchParams.get('chat_session_id') || ''
         const messages = data.data.messages.map((m: any) => ({
           role: m.role === 'user' || m.role === 'human' ? 'user' : 'assistant',
-          content: m.content || ''
+          content: m.content || '',
+          attachments: collectAttachmentsFromMessageContent(m, m.content || '')
         }))
         interceptedMessages.set(sessionId, messages)
         L.clog("deepseek-capture", `[deepseek-capture] Intercepted ${messages.length} messages for session ${sessionId}`)
@@ -108,7 +110,8 @@ window.fetch = async function (...args: Parameters<typeof fetch>): Promise<Respo
             const sessionId = urlObj.searchParams.get('chat_session_id') || ''
             const messages = data.data.messages.map((m: any) => ({
               role: m.role === 'user' || m.role === 'human' ? 'user' : 'assistant',
-              content: m.content || ''
+              content: m.content || '',
+              attachments: collectAttachmentsFromMessageContent(m, m.content || '')
             }))
             interceptedMessages.set(sessionId, messages)
             L.clog("deepseek-capture", `[deepseek-capture] XHR Intercepted ${messages.length} messages for session ${sessionId}`)
