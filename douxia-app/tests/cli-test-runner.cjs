@@ -625,21 +625,26 @@ app.on('ready', async () => {
     const { validMessages } = require('../src/cli/headless')
     const msgs = validMessages([
       { role: 'user', content: 'hi', attachments: [
-        { url: 'https://cdn.example/a.png', type: 'image', source: 'link' },
-        { url: 'https://cdn.example/bad.svg', type: 'svg', source: 'link' }
+        // scrapers classify http(s) as source 'local' — CLI must demote to 'link'
+        { url: 'https://cdn.example/a.png', type: 'image', source: 'local' },
+        { url: 'https://cdn.example/bad.svg', type: 'svg', source: 'local' },
+        { url: 'https://cdn.example/no-src', type: 'image', source: 'weird' },
+        { url: '', type: 'image', source: 'link' }
       ] },
       { role: 'assistant', content: '', attachments: [
-        { url: 'https://cdn.example/v.mp4', type: 'video', source: 'link' }
+        { url: 'https://cdn.example/v.mp4', type: 'video', source: 'local' }
       ] },
-      { role: 'nonsense', content: 'x', attachments: [{ url: 'u', type: 'image', source: 'link' }] },
+      { role: 'nonsense', content: 'x', attachments: [{ url: 'https://cdn.example/z.png', type: 'image', source: 'local' }] },
       { role: 'user', content: 'no media' }
     ])
     assertEq(msgs.length, 3, 'malformed role dropped, rest kept')
     assertEq(msgs[0].attachments.length, 1, 'only well-formed candidates kept')
     assertEq(msgs[0].attachments[0].url, 'https://cdn.example/a.png', 'valid candidate preserved')
-    assertEq(msgs[0].attachments[0].local_path, null, 'link row: local_path null until GUI materializes')
+    assertEq(msgs[0].attachments[0].source, 'link', 'http(s) without local_path demoted to link (GUI-renderable)')
+    assertEq(msgs[0].attachments[0].local_path, null, 'no download in headless: local_path null')
     assertEq(msgs[1].content, '', 'image-only message keeps empty content')
     assertEq(msgs[1].attachments[0].type, 'video', 'image-only message survives with its attachment')
+    assertEq(msgs[1].attachments[0].source, 'link', 'video row demoted to link too')
     assert(!msgs[2].attachments, 'message without media stays attachment-free')
   })
 

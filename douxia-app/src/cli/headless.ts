@@ -194,20 +194,28 @@ export function validMessages(raw: unknown): { role: 'user' | 'assistant'; conte
   return out
 }
 
-/** Keep only well-formed attachment candidates (TODO-001) so the CLI import
- *  persists them as link-type rows exactly like the GUI flow — the headless
- *  channel never downloads, so `local_path` stays null until the GUI
- *  materializes it. */
+/** Keep only well-formed attachment candidates (TODO-001). The headless
+ *  channel never downloads, so anything without a `local_path` is persisted
+ *  as source 'link' (the GUI renders straight from the URL): scrapers classify
+ *  http(s)/data URLs as source:'local' and rows carrying that verbatim are
+ *  non-renderable (`isRenderableAttachment` requires local_path for 'local')
+ *  because no GUI path materializes rows written by the CLI. `blob:` URLs die
+ *  with the page session and remain a known limitation. */
 function validAttachments(raw: unknown): AttachmentInput[] {
   if (!Array.isArray(raw)) return []
   const out: AttachmentInput[] = []
   for (const a of raw as { type?: unknown; source?: unknown; url?: unknown; local_path?: unknown }[]) {
-    if (a && (a.type === 'image' || a.type === 'video') && (a.source === 'link' || a.source === 'local')) {
+    if (
+      a && (a.type === 'image' || a.type === 'video') &&
+      (a.source === 'link' || a.source === 'local') &&
+      typeof a.url === 'string' && a.url
+    ) {
+      const localPath = typeof a.local_path === 'string' && a.local_path ? a.local_path : null
       out.push({
         type: a.type,
-        source: a.source,
-        url: typeof a.url === 'string' ? a.url : null,
-        local_path: typeof a.local_path === 'string' ? a.local_path : null
+        source: localPath ? 'local' : 'link',
+        url: a.url,
+        local_path: localPath
       })
     }
   }
