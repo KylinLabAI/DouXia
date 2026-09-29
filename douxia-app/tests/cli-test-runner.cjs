@@ -621,6 +621,28 @@ app.on('ready', async () => {
     assert(String(env.data.results[0].error).includes('auth login'), 'actionable error')
   })
 
+  await test('validMessages keeps attachments as link rows and image-only messages (TODO-001 x CLI)', async () => {
+    const { validMessages } = require('../src/cli/headless')
+    const msgs = validMessages([
+      { role: 'user', content: 'hi', attachments: [
+        { url: 'https://cdn.example/a.png', type: 'image', source: 'link' },
+        { url: 'https://cdn.example/bad.svg', type: 'svg', source: 'link' }
+      ] },
+      { role: 'assistant', content: '', attachments: [
+        { url: 'https://cdn.example/v.mp4', type: 'video', source: 'link' }
+      ] },
+      { role: 'nonsense', content: 'x', attachments: [{ url: 'u', type: 'image', source: 'link' }] },
+      { role: 'user', content: 'no media' }
+    ])
+    assertEq(msgs.length, 3, 'malformed role dropped, rest kept')
+    assertEq(msgs[0].attachments.length, 1, 'only well-formed candidates kept')
+    assertEq(msgs[0].attachments[0].url, 'https://cdn.example/a.png', 'valid candidate preserved')
+    assertEq(msgs[0].attachments[0].local_path, null, 'link row: local_path null until GUI materializes')
+    assertEq(msgs[1].content, '', 'image-only message keeps empty content')
+    assertEq(msgs[1].attachments[0].type, 'video', 'image-only message survives with its attachment')
+    assert(!msgs[2].attachments, 'message without media stays attachment-free')
+  })
+
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
   if (failures.length > 0) {
     console.log('Failures:')

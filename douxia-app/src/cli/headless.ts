@@ -23,6 +23,7 @@ import * as L from '../shared/logger'
 import { normalizeConversationTitle } from '../shared/title'
 import { CliError, type CliIo } from './output'
 import type { VendorSpec } from './specs'
+import type { AttachmentInput } from '../main/database'
 
 // ── Page adapter ───────────────────────────────────────────────────────────
 
@@ -176,12 +177,38 @@ function normalizeItem(item: SidebarItem): SidebarItem {
   }
 }
 
-function validMessages(raw: unknown): { role: 'user' | 'assistant'; content: string }[] {
+export function validMessages(raw: unknown): { role: 'user' | 'assistant'; content: string; attachments?: AttachmentInput[] }[] {
   if (!Array.isArray(raw)) return []
-  const out: { role: 'user' | 'assistant'; content: string }[] = []
-  for (const m of raw as { role?: unknown; content?: unknown }[]) {
+  const out: { role: 'user' | 'assistant'; content: string; attachments?: AttachmentInput[] }[] = []
+  for (const m of raw as { role?: unknown; content?: unknown; attachments?: unknown }[]) {
     if (m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') {
-      out.push({ role: m.role, content: m.content })
+      const msg: { role: 'user' | 'assistant'; content: string; attachments?: AttachmentInput[] } = {
+        role: m.role,
+        content: m.content
+      }
+      const attachments = validAttachments(m.attachments)
+      if (attachments.length > 0) msg.attachments = attachments
+      out.push(msg)
+    }
+  }
+  return out
+}
+
+/** Keep only well-formed attachment candidates (TODO-001) so the CLI import
+ *  persists them as link-type rows exactly like the GUI flow — the headless
+ *  channel never downloads, so `local_path` stays null until the GUI
+ *  materializes it. */
+function validAttachments(raw: unknown): AttachmentInput[] {
+  if (!Array.isArray(raw)) return []
+  const out: AttachmentInput[] = []
+  for (const a of raw as { type?: unknown; source?: unknown; url?: unknown; local_path?: unknown }[]) {
+    if (a && (a.type === 'image' || a.type === 'video') && (a.source === 'link' || a.source === 'local')) {
+      out.push({
+        type: a.type,
+        source: a.source,
+        url: typeof a.url === 'string' ? a.url : null,
+        local_path: typeof a.local_path === 'string' ? a.local_path : null
+      })
     }
   }
   return out

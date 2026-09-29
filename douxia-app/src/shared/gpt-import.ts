@@ -94,7 +94,7 @@ export function scrapeCurrentConversation(): { id: string; title: string; url: s
  * (Moved verbatim out of the preload's `capture:get-intercepted-messages`
  * handler.)
  */
-export async function scrapeMessagesViaScroll(): Promise<{ role: string; content: string }[]> {
+export async function scrapeMessagesViaScroll(): Promise<{ role: string; content: string; attachments: AttachmentCandidate[] }[]> {
   // Diagnostic: find scrollable containers
   const allElements = document.querySelectorAll('*')
   const scrollableElements: Element[] = []
