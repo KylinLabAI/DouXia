@@ -202,3 +202,10 @@ Rules:
   `$TMPDIR/<repo-name>/<purpose>/`, so artifacts stay isolated and cleanup-able.
 - Never `git add` temp artifacts. If a script emits debug output, write it to
   the temp folder and reference the path in chat instead of committing it.
+
+## Build script: optional `dev` subcommand
+
+`scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
+Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
+`cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
+`cmd_dev` / `run_step` dev phase.

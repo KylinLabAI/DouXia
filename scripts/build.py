@@ -268,7 +268,23 @@ def _test_electron():
         log("  skip [e2e]: no xvfb-run/display on this host (run on Linux CI for the gate)")
 
 
+def cmd_dev(args):
+    """ScriptContract section 2.6: local dev / hot-reload loop (optional). Placeholder.
+    Interactive / long-running; not a delivery producer. Implement the repo's dev
+    loop (flutter run / npm run dev / cargo run) here; until then it fails loudly."""
+    fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
+         "loop (ScriptContract section 2.6) before using `build.py dev`.")
+
+
 def run_step(lang, phase, root, platform_slug, config, version):
+    if phase == "dev":
+        # ScriptContract section 2.6 (optional dev subcommand) - placeholder.
+        # Each repo fills in its local dev / hot-reload loop (e.g. `flutter run` /
+        # `npm run dev` / `cargo run`) before `build.py dev` becomes usable; until
+        # then it fails loudly so CI / humans cannot silently skip it.
+        fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
+             "loop (ScriptContract section 2.6) before using `build.py dev`.")
+
     if lang != "node":
         log("  skip [%s] %s" % (lang, phase))
         return
@@ -396,13 +412,15 @@ def main():
                          help="artifact | obj | cache | all (default clears build/<p>/<c>)")
     add_common(p_clean)
 
+    p_dev = sub.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
+    add_common(p_dev)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 1
     return {
         "build": cmd_build, "test": cmd_test, "clean": cmd_clean,
-        "package": cmd_package, "publish": cmd_publish,
+        "package": cmd_package, "publish": cmd_publish, "dev": cmd_dev,
     }[args.command](args)
 
 
