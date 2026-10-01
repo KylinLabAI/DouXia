@@ -45,13 +45,10 @@ docs/production
 # Toolchain build intermediates captured under the single build/ root (OutputFolder §0).
 /build/
 
-# Vendored KylinMask SDK — the prebuilt NAPI addon is node-gyp build output
-# but MUST be committable (override the bare build/ rule above)
-!douxia-app/vendor/**/build/
-
-# The KylinMask *core* binary is pulled from KylinArtifacts via kyart install
-# and linked here — it is machine-local store state, never committed.
-douxia-app/vendor/kylinmask-core
+# Vendored KylinMask SDK — `kyart install` links the store's VERSION directory here
+# (A′: one language-agnostic link, the TS binding reached at vendor/kylinmask/ts).
+# It is machine-local store state, never committed.
+douxia-app/vendor/kylinmask
 
 # Python (tools/build.py is a local dev tool — its __pycache__ must not be committed)
 __pycache__/

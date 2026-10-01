@@ -4,8 +4,10 @@
     {
       "product": "kylinmask",
       "version": "v0.1.0-rc1",
-      "platform": "auto",
-      "link": "douxia-app/vendor/kylinmask-core"
+      "link": "douxia-app/vendor/kylinmask",
+      "languages": [
+        "ts"
+      ]
     }
   ]
 }
