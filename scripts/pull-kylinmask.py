@@ -14,7 +14,7 @@ it never calls `kyart pull --out` / curl / git-clone by hand:
   python scripts/pull-kylinmask.py          # declare + install + link + lock
   python scripts/pull-kylinmask.py --frozen  # CI: strict, lock-pinned
 
-It leaves the resolved binary package linked at `vendor/kylinmask-core` (the
+It leaves the resolved SDK linked at `douxia-app/vendor/kylinmask` (A': the store's
 `link` recorded in kylinartifacts.json) and prints the KYLINMASK_DIR env contract
 the wrapper build (binding.gyp) and loader read.
 
@@ -146,8 +146,8 @@ def main():
     ensure_manifest(repo_root, args.product, args.version)
 
     # `install` reads the committed kylinartifacts.json, pulls + links the pinned
-    # package into vendor/kylinmask-core (DEFAULT_LINK_DIR = "vendor", link =
-    # "kylinmask-core"), and writes the lock. NON-frozen on purpose: a single
+    # package at the `link` recorded in kylinartifacts.json
+    # (douxia-app/vendor/kylinmask), and writes the lock. NON-frozen on purpose: a single
     # committed lock records one host platform, so `--frozen` would link THAT
     # platform's binary on every runner. Non-frozen resolves each host's own arch
     # and still verifies sha256 (fail-closed, built into kyart).
