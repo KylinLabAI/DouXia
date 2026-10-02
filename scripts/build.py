@@ -207,10 +207,13 @@ def kyart_path():
 # build / test steps (thin wrappers, ScriptContract §0)
 # ----------------------------------------------------------------------
 def _consume_kylin_sdk():
-    """Materialize the KylinMask native core via `kyart install` (consume-kylin-sdk
-    skill) and export KYLINMASK_DIR so the addon's node-gyp build can locate it.
-    The wrapper at douxia-app/vendor/kylinmask consumes the core declared in
-    kylinartifacts.json; it must NOT be hand-copied."""
+    """Materialize the KylinMask SDK via `kyart install` (consume-kylin-sdk skill).
+
+    The wrapper at douxia-app/vendor/kylinmask is a link to the store's VERSION
+    directory and consumes the core declared in kylinartifacts.json; it must NOT be
+    hand-copied. No env contract is exported: binding.gyp resolves the core from the
+    assembled version root (../lib/<slug>), and KYLINMASK_LIB_DIR is the explicit
+    override, so the old KYLINMASK_DIR contract is retired."""
     pull = REPO_ROOT / "scripts" / "pull-kylinmask.py"
     if not pull.is_file():
         fail("scripts/pull-kylinmask.py missing — KylinMask SDK consumption is broken")
@@ -219,11 +222,7 @@ def _consume_kylin_sdk():
                           capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         fail("scripts/pull-kylinmask.py failed:\n" + (proc.stderr or proc.stdout))
-    # Propagate the printed KYLINMASK_DIR contract into the build environment.
-    for line in proc.stdout.splitlines():
-        if line.startswith("export KYLINMASK_DIR="):
-            os.environ["KYLINMASK_DIR"] = line.split("=", 1)[1].strip()
-            break
+    # No env contract to propagate: KYLINMASK_DIR is retired (see the docstring).
 
 
 def _build_electron(platform_slug, root, version):

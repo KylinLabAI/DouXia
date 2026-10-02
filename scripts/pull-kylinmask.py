@@ -32,13 +32,17 @@ from pathlib import Path
 KYLINARTIFACTS_REPO = "https://github.com/KylinLabAI/KylinArtifacts.git"
 MANIFEST_SCHEMA_VERSION = "1.0.0"
 
-# DouXia consumes kylinmask, pinned to the target release.
+# DouXia consumes kylinmask. The VERSION and the link path are owned by the
+# committed kylinartifacts.json (+ lock): this script must never re-declare or
+# overwrite them, or a stale pin here silently overrides the repo and breaks the
+# build once that release is gone (exactly what happened when this said
+# v0.1.0-rc1 after the store reset).
 PRODUCT = "kylinmask"
+# HISTORICAL ONLY — no longer authoritative and no longer a default.
 VERSION = "v0.1.0-rc1"
-# Linked package root (matches `link` in kylinartifacts.json). The wrapper
-# build reads this via the KYLINMASK_DIR env contract; never hard-coded as an
-# absolute path.
-LINK_DIR = Path("douxia-app") / "vendor" / "kylinmask-core"
+# Linked package root — must match `link` in kylinartifacts.json. Under A' that is
+# the store's VERSION directory (language-agnostic); the TS binding is at /ts.
+LINK_DIR = Path("douxia-app") / "vendor" / "kylinmask"
 
 
 def log(msg):
@@ -105,10 +109,13 @@ def ensure_manifest(repo_root, product, version):
             data["schema_version"] = MANIFEST_SCHEMA_VERSION
     for d in data["dependencies"]:
         if isinstance(d, dict) and d.get("product") == product:
-            d["version"] = version
-            break
-    else:
-        data["dependencies"].append({"product": product, "version": version})
+            # The committed manifest is the source of truth (version / link /
+            # languages). Leave it COMPLETELY alone — never re-declare it here.
+            log("keeping the committed declaration for %s in %s" % (product, path))
+            return
+    # Not declared yet: add it WITHOUT a version, so kyart resolves the latest
+    # published release instead of a stale hardcoded pin.
+    data["dependencies"].append({"product": product})
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8")
     log("declared %s@%s in %s" % (product, version, path))
@@ -122,7 +129,8 @@ def env_var_for(product):
 def main():
     ap = argparse.ArgumentParser(description="Consume the KylinMask SDK binary via kyart.")
     ap.add_argument("--product", default=PRODUCT)
-    ap.add_argument("--version", default=VERSION)
+    ap.add_argument("--version", default=None,
+                    help="declaration hint only; the committed manifest owns it")
     ap.add_argument("--kylinartifacts-dir")
     ap.add_argument("--frozen", action="store_true",
                     help="CI: run `kyart install --frozen` (strict, lock-pinned)")
@@ -153,10 +161,11 @@ def main():
         log("ERROR: kyart failed (exit %d)" % r.returncode)
         return r.returncode
 
-    contract = env_var_for(args.product)
+    # The KYLINMASK_DIR env contract is RETIRED: binding.gyp resolves the core
+    # from the assembled version root (../lib/<slug>) and KYLINMASK_LIB_DIR is the
+    # explicit override, so propagating a path into the environment is obsolete.
     link = Path(LINK_DIR)
-    log("binary ready at %s — load it via: export %s=%s" % (link, contract, link))
-    print("export %s=%s" % (contract, link.resolve()))
+    log("binary ready at %s (TS binding at %s/ts)" % (link, link))
     return 0
 
 
