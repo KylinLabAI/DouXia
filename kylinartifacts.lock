@@ -1,15 +1,22 @@
 {
   "schema_version": "1.0.0",
-  "locked_at": "2026-09-24T14:00:32Z",
+  "locked_at": "2026-10-02T03:10:10Z",
   "dependencies": [
     {
       "product": "kylinmask",
-      "version": "v0.1.0-rc1",
+      "version": "v0.1.0-rc4",
       "platform": "darwin-x64",
-      "sha256": "6939f6cb67fb26316369fcbb9bb581c644a0dfa0380c27d2fff7bf9581aefcba",
-      "link": "douxia-app/vendor/kylinmask-core",
+      "sha256": "eeacf06e06f74df752853e600f4fd107ba2b2fb1acdba54e415a122eada61c2b",
+      "link": "douxia-app/vendor/kylinmask",
       "link_mode": "softlink",
-      "store_entry": "store/kylinmask/v0.1.0-rc1/darwin-x64",
+      "store_entry": "store/kylinmask/v0.1.0-rc4",
+      "languages": [
+        "ts"
+      ],
+      "slots": [
+        "darwin-x64",
+        "ts-any"
+      ],
       "direct": true
     }
   ]
