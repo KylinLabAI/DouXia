@@ -4,6 +4,12 @@
 
 Project-specific guidance for agents working in the DouXia (豆匣) project.
 
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     PART 1 — STANDARD (generated & maintained by repo-instruction-files skill)
+     Do not hand-edit. Regenerate via the skill instead.
+     ════════════════════════════════════════════════════════════════════════ -->
+
 ## BLOCKING REQUIREMENT — READ THIS FIRST
 
 Before doing any work in any session, your FIRST action MUST be to use the
@@ -11,6 +17,7 @@ Read tool to read [README.md](README.md). README.md contains the project
 purpose, repository layout, common commands, and development workflow —
 all of which OVERRIDE your default assumptions about this repo. Do not
 skip this step.
+
 
 ## BLOCKING REQUIREMENT — Read Engineering Docs First
 
@@ -32,6 +39,7 @@ Which docs to read by task type:
 | Bug fix | `requirement.md` → `tech_design.md` |
 | UI change | `ui_design.md` → `requirement.md` |
 | Architecture change | `solution.md` → `core_module_design.md` |
+
 
 ## Behavioral Guidelines
 
@@ -90,6 +98,64 @@ Which docs to read by task type:
 - Write a Playwright test that reproduces the bug before fixing it.
 - Confirm the test fails without the fix and passes with it.
 
+
+## Editing Rules
+
+- Always run tests after changes.
+- Database operations go in `src/main/` — never access better-sqlite3 from the renderer.
+- Use IPC (contextBridge + ipcMain/ipcRenderer) for main–renderer communication.
+- Do not edit `douxia-app/dist/` or `douxia-app/out/` — they are generated.
+- **Never create temporary test/scratch files in the repo folder.** If temp files are needed (scratch scripts, test data, logs), write them to the system temp folder (`os.tmpdir()`, `%TEMP%`) instead, and clean them up afterwards.
+- Keep UI text in Chinese.
+- **Do NOT add `Co-Authored-By: Claude ...` to commit messages.** Commits are authored by the human committer only.
+
+
+## Quality Bar
+
+- All tests pass before committing — **never commit code that has failing test cases**. Run `npm run test:unit`, `npm run test:db`, and `npm run test:ipc`; all must be green before any commit.
+- TypeScript checks pass: `npm run typecheck`
+- No lint errors: `npm run lint`
+- E2E tests pass: `npm run test:e2e`
+
+
+## Runtime & Temp Files (MANDATORY)
+
+Any runtime-generated artifact — debug screenshots, logs, cloned working
+copies, sync/mirror scratch dirs, downloaded fixtures, Playwright profiles,
+caches — MUST be written to the **system temp folder**, NEVER into the
+repository tree:
+
+- macOS / Linux: `$TMPDIR` (e.g. `/tmp`, `/var/folders/.../T/`)
+- Windows: `$TEMP` (e.g. `%TEMP%\`)
+- Fallback when the env var is unset: `/tmp` (macOS/Linux) or `%TEMP%` (Windows)
+
+Rules:
+- Do NOT create temp files/screenshots inside `scripts/`, `assets/`, or any
+  repo subfolder. A prior incident left debug `.png` files committed under a
+  `scripts/` folder — this is forbidden.
+- Prefer a repo-scoped subdir of the temp folder, e.g.
+  `$TMPDIR/<repo-name>/<purpose>/`, so artifacts stay isolated and cleanup-able.
+- Never `git add` temp artifacts. If a script emits debug output, write it to
+  the temp folder and reference the path in chat instead of committing it.
+
+
+## Secrets In Config / Env Files (MANDATORY)
+
+When the user supplies a config or env file containing secrets, never expose those
+values in the chat session or as command-line arguments. Load them into the process
+environment at runtime and use them silently; keep `.env` / credential files
+gitignored and never commit them.
+
+<!-- ────────────────────────────────────────────────────────────────────────
+     END OF PART 1 — STANDARD
+     ──────────────────────────────────────────────────────────────────────── -->
+
+<!-- ════════════════════════════════════════════════════════════════════════
+     PART 2 — REPO-SPECIFIC GUIDELINES
+     Owned by the repo maintainer. Add repo-specific rules below this line.
+     You may freely edit here; try to keep PART 1 untouched.
+     ════════════════════════════════════════════════════════════════════════ -->
+
 ## Tech Stack Rules
 
 - Runtime: Electron 33.x with electron-vite 3.x build tooling
@@ -97,6 +163,7 @@ Which docs to read by task type:
 - Database: better-sqlite3 (synchronous API, FTS5 for full-text search)
 - Language: TypeScript throughout (main, preload, renderer)
 - Package manager: npm
+
 
 ## Coding Conventions
 
@@ -106,6 +173,7 @@ Which docs to read by task type:
 4. Database operations go in `src/main/` — never access better-sqlite3 from the renderer process.
 5. Use IPC (contextBridge + ipcMain/ipcRenderer) for main–renderer communication.
 6. Keep UI text in Chinese (this is a Chinese-user-facing product).
+
 
 ## Build & Run
 
@@ -117,6 +185,7 @@ npm run build    # production build
 npm run dist     # package for distribution
 npm run test     # run tests
 ```
+
 
 ## Documentation Reference
 
@@ -132,22 +201,6 @@ Before making changes, review the relevant doc:
 | `doc/20-plan.md` | Development phases and milestones |
 | `doc/30-user_manual.md` | End-user documentation |
 
-## Editing Rules
-
-- Always run tests after changes.
-- Database operations go in `src/main/` — never access better-sqlite3 from the renderer.
-- Use IPC (contextBridge + ipcMain/ipcRenderer) for main–renderer communication.
-- Do not edit `douxia-app/dist/` or `douxia-app/out/` — they are generated.
-- **Never create temporary test/scratch files in the repo folder.** If temp files are needed (scratch scripts, test data, logs), write them to the system temp folder (`os.tmpdir()`, `%TEMP%`) instead, and clean them up afterwards.
-- Keep UI text in Chinese.
-- **Do NOT add `Co-Authored-By: Claude ...` to commit messages.** Commits are authored by the human committer only.
-
-## Quality Bar
-
-- All tests pass before committing — **never commit code that has failing test cases**. Run `npm run test:unit`, `npm run test:db`, and `npm run test:ipc`; all must be green before any commit.
-- TypeScript checks pass: `npm run typecheck`
-- No lint errors: `npm run lint`
-- E2E tests pass: `npm run test:e2e`
 
 ## Troubleshooting
 
@@ -183,25 +236,6 @@ unset ELECTRON_RUN_AS_NODE && npx electron .
 echo $ELECTRON_RUN_AS_NODE   # should be empty
 ```
 
-## Runtime & Temp Files (MANDATORY)
-
-Any runtime-generated artifact — debug screenshots, logs, cloned working
-copies, sync/mirror scratch dirs, downloaded fixtures, Playwright profiles,
-caches — MUST be written to the **system temp folder**, NEVER into the
-repository tree:
-
-- macOS / Linux: `$TMPDIR` (e.g. `/tmp`, `/var/folders/.../T/`)
-- Windows: `$TEMP` (e.g. `%TEMP%\`)
-- Fallback when the env var is unset: `/tmp` (macOS/Linux) or `%TEMP%` (Windows)
-
-Rules:
-- Do NOT create temp files/screenshots inside `scripts/`, `assets/`, or any
-  repo subfolder. A prior incident left debug `.png` files committed under a
-  `scripts/` folder — this is forbidden.
-- Prefer a repo-scoped subdir of the temp folder, e.g.
-  `$TMPDIR/<repo-name>/<purpose>/`, so artifacts stay isolated and cleanup-able.
-- Never `git add` temp artifacts. If a script emits debug output, write it to
-  the temp folder and reference the path in chat instead of committing it.
 
 ## Build script: optional `dev` subcommand
 
@@ -209,3 +243,37 @@ Rules:
 Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
 `cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
 `cmd_dev` / `run_step` dev phase.
+
+## Unified Build
+
+- Single entrypoint: `python3 scripts/build.py build` from the repo root; it drives
+  the app under `douxia-app/` — prefer it over hand-running `npm` commands inside
+  that folder.
+
+- CI parity: use the same script entrypoint CI calls in `.github/workflows/ci.yml` (and
+  `release.yml` for release-shaped builds). CI adds its own selectors/flags (`--lang`,
+  `--platform`, `--version`, `--strict`) — the shared part is the script and the build
+  steps inside it, so changing those means changing both.
+
+- Dev build: `python3 scripts/build.py dev` (a placeholder in this repo — it fails loudly
+  until its dev phase is implemented).
+- Release-shaped build: `python3 scripts/build.py build` followed by
+  `python3 scripts/build.py package`, as `release.yml` invokes them.
+
+- Output lands in `build/` (the single artifact root, gitignored). Never `git add`
+  build artifacts.
+
+## SDK / Tool Detection & Install
+
+- Required: Node.js (`node`, `npm`) — `LANGS = ("node",)`.
+
+  External CLIs must resolve on `$PATH` (Windows `%PATH%`) at runtime, never via a
+  hardcoded absolute path.
+
+- Detect before build: `scripts/build.py` probes the toolchain of every language it is
+  about to build and reports what is missing; without `--strict` it skips the affected
+  language, so treat a `skip [lang]` line as a failure. There is no `doctor` subcommand.
+
+- Install: language toolchains via the platform package manager / version manager;
+  anything installed by hand goes to `~/dev-tools/<tool>-<version>` (one canonical
+  version per tool — see the `dev-tools-policy` skill).
