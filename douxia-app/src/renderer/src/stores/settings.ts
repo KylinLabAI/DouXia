@@ -16,6 +16,13 @@ export const useSettingsStore = defineStore('settings', () => {
   const autoCapture = ref<boolean>(false)
   const loading = ref(false)
 
+  // Knowledge notes (Phase 1)
+  const noteLocalFolder = ref<string>('')
+  const noteRepoUrl = ref<string>('')
+  const noteDefaultFormat = ref<string>('auto')
+  const noteGitAutoPush = ref<boolean>(false)
+  const noteSubdirByTopic = ref<boolean>(true)
+
   // Reflect the active provider's state into the editable fields: show the API Key
   // field as a mask when configured (real key is never held in the renderer), and
   // always show the base URL and model (stored override, else the provider default).
@@ -76,6 +83,27 @@ export const useSettingsStore = defineStore('settings', () => {
     return await window.api.settings.testAi(aiProvider.value, key, activeBaseUrl.value, activeModel.value)
   }
 
+  async function loadNoteSettings() {
+    const result = await window.api.notes.configGet()
+    if (result.success && result.data) {
+      noteLocalFolder.value = result.data.note_local_folder || ''
+      noteRepoUrl.value = result.data.note_repo_url || ''
+      noteDefaultFormat.value = result.data.note_default_format || 'auto'
+      noteGitAutoPush.value = !!result.data.note_git_auto_push
+      noteSubdirByTopic.value = !!result.data.note_subdir_by_topic
+    }
+  }
+
+  async function saveNoteSettings() {
+    return await window.api.notes.configSet({
+      note_local_folder: noteLocalFolder.value.trim(),
+      note_repo_url: noteRepoUrl.value.trim(),
+      note_default_format: noteDefaultFormat.value,
+      note_git_auto_push: noteGitAutoPush.value,
+      note_subdir_by_topic: noteSubdirByTopic.value
+    })
+  }
+
   function setActiveProvider(provider: string) {
     aiProvider.value = provider
     syncActiveField()
@@ -90,9 +118,16 @@ export const useSettingsStore = defineStore('settings', () => {
     providerDefaults,
     autoCapture,
     loading,
+    noteLocalFolder,
+    noteRepoUrl,
+    noteDefaultFormat,
+    noteGitAutoPush,
+    noteSubdirByTopic,
     loadSettings,
     saveSettings,
     testAiConnection,
+    loadNoteSettings,
+    saveNoteSettings,
     setActiveProvider
   }
 })

@@ -72,6 +72,7 @@ app.on('ready', async () => {
       passed++
     } catch (err) {
       console.log(`  ✗ ${name}: ${err.message}`)
+      if (process.env.IPC_TEST_STACK) console.log(err.stack)
       failed++
       failures.push(`${name}: ${err.message}`)
     }
@@ -315,6 +316,101 @@ app.on('ready', async () => {
 
     const afterStop = await invokeHandler('share:status')
     assertEqual(afterStop.data.running, false, 'not running after stop')
+  })
+
+  console.log('\n--- knowledge notes handlers ---')
+
+  await test('notes:config-get returns defaults', async () => {
+    const result = await invokeHandler('notes:config-get')
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data.note_local_folder, '', 'folder default')
+    assertEqual(result.data.note_default_format, 'auto', 'format default')
+    assertEqual(result.data.note_git_auto_push, false, 'auto-push default')
+    assertEqual(result.data.note_subdir_by_topic, true, 'subdir default (plan §3)')
+  })
+
+  await test('notes:config-set/get roundtrip + rejects unknown keys/formats', async () => {
+    const setResult = await invokeHandler('notes:config-set', {
+      note_local_folder: '/tmp/douxia-notes-ipc-test',
+      note_repo_url: 'https://gitee.com/x/y.git',
+      note_default_format: 'single',
+      note_git_auto_push: true,
+      note_subdir_by_topic: 'true'
+    })
+    assertEqual(setResult.success, true, 'set success')
+
+    const getResult = await invokeHandler('notes:config-get')
+    assertEqual(getResult.data.note_local_folder, '/tmp/douxia-notes-ipc-test', 'folder saved')
+    assertEqual(getResult.data.note_default_format, 'single', 'format saved')
+    assertEqual(getResult.data.note_git_auto_push, true, 'auto-push bool')
+    assertEqual(getResult.data.note_subdir_by_topic, true, 'subdir bool')
+
+    const badKey = await invokeHandler('notes:config-set', { evil_key: 'x' })
+    assertEqual(badKey.success, false, 'unknown key rejected')
+    assertEqual(badKey.error.code, 'INVALID_KEY', 'INVALID_KEY code')
+
+    const badFormat = await invokeHandler('notes:config-set', { note_default_format: 'nope' })
+    assertEqual(badFormat.success, false, 'bad format rejected')
+    assertEqual(badFormat.error.code, 'INVALID_FORMAT', 'INVALID_FORMAT code')
+  })
+
+  await test('notes:generate fails with NOTE_FOLDER_NOT_SET / FORMAT_UNSUPPORTED', async () => {
+    setSetting('note_local_folder', '')
+    const noFolder = await invokeHandler('notes:generate', { conversationIds: ['whatever'] })
+    assertEqual(noFolder.success, false, 'fails without folder')
+    assertEqual(noFolder.error.code, 'NOTE_FOLDER_NOT_SET', 'NOTE_FOLDER_NOT_SET code')
+
+    setSetting('note_local_folder', require('os').tmpdir())
+    const badFormat = await invokeHandler('notes:generate', {
+      conversationIds: ['whatever'],
+      format: 'brief'
+    })
+    assertEqual(badFormat.success, false, 'fails on brief format')
+    assertEqual(badFormat.error.code, 'FORMAT_UNSUPPORTED', 'FORMAT_UNSUPPORTED code')
+  })
+
+  await test('notes:generate happy path writes a markdown file via stubbed AI', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-ipc-'))
+    setSetting('note_local_folder', noteDir)
+    setSetting('note_subdir_by_topic', 'false')
+    setSetting('ai_provider', 'deepseek')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-unit-test' } }))
+
+    const conv = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: `e2e-notes-ipc-${Date.now()}`,
+      title: 'IPC 笔记测试对话',
+      messages: [
+        { role: 'user', content: '什么是 XSS？' },
+        { role: 'assistant', content: 'XSS 是跨站脚本攻击……' }
+      ]
+    })
+
+    const manifest = JSON.stringify({
+      title: 'XSS 笔记',
+      topic_slug: 'xss',
+      files: [{ rel_path: 'xss.md', content: '# XSS\n\n跨站脚本攻击。' }]
+    })
+    const realFetch = global.fetch
+    global.fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    try {
+      const result = await invokeHandler('notes:generate', { conversationIds: [conv.id] })
+      assertEqual(result.success, true, 'generate success')
+      assertEqual(result.data.written.length, 1, 'one file written')
+      assertEqual(result.data.format, 'single', 'format single')
+      const written = result.data.written[0]
+      if (!fs.existsSync(written)) throw new Error('written file missing')
+      const content = fs.readFileSync(written, 'utf-8')
+      if (!content.includes('# XSS')) throw new Error('content mismatch')
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+      global.fetch = realFetch
+    }
   })
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)

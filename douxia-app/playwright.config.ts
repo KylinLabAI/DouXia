@@ -10,6 +10,7 @@ export default defineConfig({
     'doubao-import.e2e.spec.ts',
     'group-filter.spec.ts',
     'attachments-e2e.spec.ts',
+    'notes-generate.e2e.spec.ts',
   ],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,

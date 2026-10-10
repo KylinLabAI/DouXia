@@ -79,6 +79,16 @@ contextBridge.exposeInMainWorld('api', {
     clearDefaultDir: () => ipcRenderer.invoke('export:clear-default-dir')
   },
 
+  // Knowledge notes (Phase 1: local generation)
+  notes: {
+    generate: (req: { conversationIds: string[]; format?: string }) =>
+      ipcRenderer.invoke('notes:generate', req),
+    configGet: () => ipcRenderer.invoke('notes:config-get'),
+    configSet: (entries: Record<string, string | boolean>) =>
+      ipcRenderer.invoke('notes:config-set', entries),
+    pickFolder: () => ipcRenderer.invoke('notes:pick-folder')
+  },
+
   // Logger (renderer → main L0 file sink bridge)
   logger: {
     forward: (rec: any) => ipcRenderer.send('log:forward', rec)

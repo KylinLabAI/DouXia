@@ -1,4 +1,5 @@
 import { resolve, basename } from 'path'
+import { mkdirSync, cpSync } from 'fs'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
 import type { Plugin } from 'vite'
@@ -38,9 +39,28 @@ export function inlineSharedPreloadModules(): Plugin {
   }
 }
 
+/**
+ * The knowledge-note skill markdown is loaded at runtime via fs.readFileSync
+ * (src/main/notes/skill.ts) so the same code path works in the bundled app,
+ * vitest and the esbuild-register based IPC runner. Copy the assets next to
+ * the bundled main entry so out/main can resolve them.
+ */
+export function copySkillMarkdown(): Plugin {
+  return {
+    name: 'douxia-copy-skill-markdown',
+    writeBundle(options) {
+      const outDir = options.dir || resolve(__dirname, 'out/main')
+      const src = resolve(__dirname, 'src/main/skills')
+      const dest = resolve(outDir, 'skills')
+      mkdirSync(dest, { recursive: true })
+      cpSync(src, dest, { recursive: true })
+    }
+  }
+}
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), copySkillMarkdown()],
     build: {
       rollupOptions: {
         external: ['better-sqlite3']

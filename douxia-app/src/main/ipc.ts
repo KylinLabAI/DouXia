@@ -74,6 +74,7 @@ import {
   generateSnippet,
   batchExportMarkdown
 } from './export'
+import { generateNote, NOTE_KEYS, type GenerateRequest } from './notes/generate'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
@@ -3589,6 +3590,96 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('export:clear-default-dir', async () => {
     setSetting('export_default_dir', '')
     return ok(null)
+  })
+
+  // ─── Knowledge Notes (Phase 1) ─────────────────────────────
+
+  const NOTE_DEFAULTS: Record<string, string> = {
+    note_local_folder: '',
+    note_repo_url: '',
+    note_default_format: 'auto',
+    note_git_auto_push: 'false',
+    note_subdir_by_topic: 'true'
+  }
+
+  ipcMain.handle(
+    'notes:generate',
+    async (_e, req: { conversationIds: string[]; format?: string }) => {
+      try {
+        const result = await generateNote({
+          conversationIds: Array.isArray(req?.conversationIds) ? req.conversationIds : [],
+          format: (req?.format ?? 'auto') as GenerateRequest['format']
+        })
+        return ok(result)
+      } catch (err: any) {
+        const code = err?.message || ''
+        if (code.startsWith('NOTE_FOLDER_NOT_SET')) {
+          return fail('NOTE_FOLDER_NOT_SET', '请先在设置中选择知识笔记目录')
+        }
+        if (code.startsWith('CONVERSATION_NOT_FOUND')) {
+          return fail('CONVERSATION_NOT_FOUND', '对话不存在或已被删除')
+        }
+        if (code.startsWith('FORMAT_UNSUPPORTED')) {
+          return fail('FORMAT_UNSUPPORTED', '该格式暂不支持（Phase 1 仅支持单文档）')
+        }
+        if (err?.message === 'AI_NOT_CONFIGURED') {
+          return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
+        }
+        if (code.startsWith('WRITE_FAILED')) {
+          return fail('WRITE_FAILED', code)
+        }
+        return fail('AI_ERROR', err?.message)
+      }
+    }
+  )
+
+  ipcMain.handle('notes:config-get', async () => {
+    try {
+      const raw: Record<string, string> = {}
+      for (const k of NOTE_KEYS) raw[k] = getSetting(k) || NOTE_DEFAULTS[k]
+      return ok({
+        note_local_folder: raw.note_local_folder,
+        note_repo_url: raw.note_repo_url,
+        note_default_format: raw.note_default_format,
+        note_git_auto_push: raw.note_git_auto_push === 'true',
+        note_subdir_by_topic: raw.note_subdir_by_topic === 'true'
+      })
+    } catch (err: any) {
+      return fail('INTERNAL_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('notes:config-set', async (_e, entries: Record<string, string | boolean>) => {
+    try {
+      if (!entries || typeof entries !== 'object') return fail('INVALID_INPUT', '参数无效')
+      for (const [k, v] of Object.entries(entries)) {
+        if (!(NOTE_KEYS as readonly string[]).includes(k)) {
+          return fail('INVALID_KEY', `未知配置项: ${k}`)
+        }
+        const val = String(v)
+        if (k === 'note_default_format' && !['auto', 'brief', 'single', 'folder'].includes(val)) {
+          return fail('INVALID_FORMAT', `未知格式: ${val}`)
+        }
+        setSetting(k, val)
+      }
+      return ok(true)
+    } catch (err: any) {
+      return fail('INTERNAL_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('notes:pick-folder', async () => {
+    try {
+      const window = BrowserWindow.getFocusedWindow()
+      const result = await dialog.showOpenDialog(window!, {
+        title: '选择知识笔记目录',
+        properties: ['openDirectory', 'createDirectory']
+      })
+      if (result.canceled || !result.filePaths[0]) return ok(null)
+      return ok(result.filePaths[0])
+    } catch (err: any) {
+      return fail('INTERNAL_ERROR', err.message)
+    }
   })
 
   // ─── Settings ─────────────────────────────────────

@@ -133,6 +133,7 @@
         <el-button size="small" :disabled="store.selectedIds.length === 0" @click="handleBatchExport">{{ $t('conversationList.batchExport') }}</el-button>
         <el-button size="small" :disabled="store.selectedIds.length === 0" @click="handleAiClassify" :loading="classifying">{{ $t('conversationList.aiClassify') }}</el-button>
         <el-button size="small" :disabled="store.selectedIds.length === 0" @click="handleExtractKnowledge" :loading="extracting">{{ $t('conversationList.extractNotes') }}</el-button>
+        <el-button size="small" data-testid="generate-note-batch" :disabled="store.selectedIds.length === 0" @click="openGenerateNoteDialog">{{ $t('conversationList.generateNote') }}</el-button>
         <template v-if="store.selectedIds.length > 0">
           <el-divider direction="vertical" />
           <span class="selected-hint">{{ $t('conversationList.selected', { count: store.selectedIds.length }) }}</span>
@@ -264,6 +265,12 @@
         <el-button type="danger" @click="confirmDelete">{{ $t('conversationList.confirmBtn') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- Generate Knowledge Note Dialog -->
+    <GenerateNoteDialog
+      v-model="showGenerateNoteDialog"
+      :conversation-ids="noteConversationIds"
+    />
   </div>
 </template>
 
@@ -286,6 +293,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useConversationStore } from '@/stores/conversations'
 import { useTagStore } from '@/stores/tags'
 import { useI18n } from 'vue-i18n'
+import GenerateNoteDialog from '@/components/GenerateNoteDialog.vue'
 
 const store = useConversationStore()
 const tagStore = useTagStore()
@@ -302,6 +310,13 @@ const selectedTagIds = ref<number[]>([])
 const syncDeleteVendor = ref(false)
 const classifying = ref(false)
 const extracting = ref(false)
+const showGenerateNoteDialog = ref(false)
+const noteConversationIds = ref<string[]>([])
+
+function openGenerateNoteDialog() {
+  noteConversationIds.value = [...store.selectedIds]
+  showGenerateNoteDialog.value = true
+}
 const vendorList = ref<{ name: string; displayName: string }[]>([])
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null

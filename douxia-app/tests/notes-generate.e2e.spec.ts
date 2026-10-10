@@ -1,0 +1,206 @@
+/**
+ * Phase 1 E2E (knowledge-note-generation-plan.md §2/§11): the happy path of
+ * 「生成知识笔记」 — batch-select a conversation in the real UI, confirm the
+ * dialog, and assert a .md file lands in the configured note folder.
+ *
+ * The AI call is stubbed at the main-process `fetch` level, so the full IPC →
+ * merge → callAi → JSON-manifest → write path runs against the real app build
+ * (only the network hop is canned).
+ *
+ * Run: npm run test:e2e   (builds ./out then `npx playwright test`)
+ */
+import { test, expect, _electron as electron } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
+import { join } from 'path'
+import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync } from 'fs'
+import { tmpdir } from 'os'
+
+let electronApp: ElectronApplication
+let page: Page
+let noteDir: string
+let snapshot: Record<string, string | null> = {}
+
+const runId = Date.now()
+const TITLE = `E2E-seed-notes-${runId}`
+const VENDOR_ID = `e2e-notes-${runId}`
+
+const MANIFEST = JSON.stringify({
+  title: 'E2E 测试笔记',
+  topic_slug: 'e2e-topic',
+  files: [
+    {
+      rel_path: 'e2e-note.md',
+      content: `# E2E 测试笔记\n\n由 e2e-notes 生成（run ${runId}）。`
+    }
+  ]
+})
+
+test.beforeAll(async () => {
+  noteDir = mkdtempSync(join(tmpdir(), 'douxia-notes-e2e-'))
+
+  electronApp = await electron.launch({
+    args: [join(__dirname, '../out/main/index.js')],
+    chromiumSandbox: false,
+    timeout: 60000,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+    }
+  })
+  page = await electronApp.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(2000)
+
+  // Seed one conversation with two messages through the app's own DB handle.
+  const seedError = await electronApp.evaluate(
+    (_electron: unknown, opts: { vendorId: string; title: string }) => {
+      try {
+        const db = (globalThis as any).__douxia_db
+        db.prepare("DELETE FROM conversations WHERE vendor_id LIKE 'e2e-notes-%'").run()
+        const id = opts.vendorId
+        db.prepare(
+          `INSERT INTO conversations
+             (id, doubao_id, vendor, vendor_id, title, source_url, status,
+              message_count, max_msg_index, import_stage, group_name,
+              created_at, updated_at)
+           VALUES (?, NULL, 'doubao', ?, ?, NULL, 'active',
+                   2, 2, 'full', NULL,
+                   datetime('now','localtime'), datetime('now','localtime'))`
+        ).run(id, id, opts.title)
+        db.prepare(
+          `INSERT INTO messages (id, conversation_id, role, content, seq_order)
+           VALUES (?, ?, 'user', ?, 0)`
+        ).run(`${id}-m0`, id, '什么是 XSS？')
+        db.prepare(
+          `INSERT INTO messages (id, conversation_id, role, content, seq_order)
+           VALUES (?, ?, 'assistant', ?, 1)`
+        ).run(`${id}-m1`, id, 'XSS 是跨站脚本攻击，应做输出编码。')
+        return null
+      } catch (e: any) {
+        return `seed failed: ${e && e.message}`
+      }
+    },
+    { vendorId: VENDOR_ID, title: TITLE }
+  )
+  expect(seedError, String(seedError)).toBeNull()
+
+  // Snapshot every setting this test touches (it runs against the developer's
+  // real app DB — credentials must be restored byte-for-byte afterwards).
+  const SETTINGS_KEYS = [
+    'ai_provider',
+    'ai_credentials',
+    'note_local_folder',
+    'note_repo_url',
+    'note_default_format',
+    'note_git_auto_push',
+    'note_subdir_by_topic'
+  ]
+  snapshot = (await electronApp.evaluate((_electron: unknown, keys: string[]) => {
+    const db = (globalThis as any).__douxia_db
+    const out: Record<string, string | null> = {}
+    for (const k of keys) {
+      const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as
+        | { value: string }
+        | undefined
+      out[k] = row ? row.value : null
+    }
+    return out
+  }, SETTINGS_KEYS)) as Record<string, string | null>
+
+  // Configure AI credentials + note folder directly in the app DB (raw SQL so
+  // the original values remain restorable — setAiCredential would encrypt the
+  // fake key irreversibly).
+  const cfgError = await electronApp.evaluate(
+    (_electron: unknown, opts: { noteDir: string }) => {
+      try {
+        const db = (globalThis as any).__douxia_db
+        const set = (k: string, v: string) =>
+          db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v)
+        set('ai_provider', 'deepseek')
+        set(
+          'ai_credentials',
+          JSON.stringify({ deepseek: { apiKey: 'sk-e2e-test-key', baseUrl: '', model: '' } })
+        )
+        set('note_local_folder', opts.noteDir)
+        set('note_repo_url', '')
+        set('note_default_format', 'auto')
+        set('note_git_auto_push', 'false')
+        set('note_subdir_by_topic', 'false')
+        return null
+      } catch (e: any) {
+        return `config failed: ${e && e.message}`
+      }
+    },
+    { noteDir }
+  )
+  expect(cfgError, String(cfgError)).toBeNull()
+
+  // Stub the main process fetch so callAi returns the canned manifest.
+  await electronApp.evaluate((_electron: unknown, manifest: string) => {
+    ;(globalThis as any).fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+  }, MANIFEST)
+
+  // The list fetched during boot predates the seed — reload and re-enter it.
+  await page.reload()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(2000)
+  await page.evaluate(() => {
+    window.location.hash = '#/manage'
+  })
+  await page.waitForTimeout(1000)
+})
+
+test.afterAll(async () => {
+  if (electronApp) {
+    try {
+      await electronApp.evaluate((_electron: unknown, snap: Record<string, string | null>) => {
+        const db = (globalThis as any).__douxia_db
+        if (!db) return
+        db.prepare("DELETE FROM conversations WHERE vendor_id LIKE 'e2e-notes-%'").run()
+        for (const [k, v] of Object.entries(snap)) {
+          if (v === null) {
+            db.prepare('DELETE FROM settings WHERE key = ?').run(k)
+          } else {
+            db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v)
+          }
+        }
+      }, snapshot)
+    } catch {
+      // best-effort cleanup
+    }
+    await electronApp.close()
+  }
+  if (noteDir) rmSync(noteDir, { recursive: true, force: true })
+})
+
+test('batch 生成知识笔记 writes a markdown file end-to-end', async () => {
+  test.setTimeout(120000)
+
+  // Wait for the seeded row in the conversation list.
+  const row = page.locator('.el-table__row').filter({ hasText: TITLE })
+  await expect(row).toBeVisible({ timeout: 15000 })
+
+  // Select it → the batch bar gains the note button (testid = language-independent).
+  await row.locator('.el-checkbox').first().click()
+  const noteBtn = page.locator('[data-testid="generate-note-batch"]')
+  await expect(noteBtn).toBeEnabled()
+  await noteBtn.click()
+
+  // Dialog opens; confirm enabled (folder preconfigured) and fires generation.
+  const confirmBtn = page.locator('[data-testid="generate-note-confirm"]')
+  await expect(confirmBtn).toBeVisible()
+  await expect(confirmBtn).toBeEnabled()
+  await confirmBtn.click()
+
+  // Success toast + file on disk.
+  await expect(page.locator('.el-message--success')).toBeVisible({ timeout: 60000 })
+
+  const written = join(noteDir, 'e2e-note.md')
+  expect(existsSync(written), `expected ${written}`).toBe(true)
+  expect(readFileSync(written, 'utf-8')).toContain('E2E 测试笔记')
+})

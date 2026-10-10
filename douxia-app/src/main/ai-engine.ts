@@ -77,7 +77,7 @@ export function getProviderConfig(): { provider: AiProvider; apiKey: string; bas
   return { provider, apiKey, baseUrl, model, apiFormat }
 }
 
-async function callAi(systemPrompt: string, userPrompt: string): Promise<AiResponse> {
+export async function callAi(systemPrompt: string, userPrompt: string): Promise<AiResponse> {
   const { apiKey, baseUrl, model, apiFormat } = getProviderConfig()
 
   if (!apiKey) {

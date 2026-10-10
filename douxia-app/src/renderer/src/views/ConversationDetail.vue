@@ -18,6 +18,7 @@
         </el-dropdown>
         <el-button @click="handleSummarize" :loading="summarizing">{{ $t('conversation.aiSummary') }}</el-button>
         <el-button @click="handleExtractCard" :loading="extractingCard">{{ $t('conversation.extractCard') }}</el-button>
+        <el-button @click="showGenerateNoteDialog = true">{{ $t('conversation.generateNote') }}</el-button>
       </div>
     </div>
 
@@ -67,6 +68,9 @@
         </div>
       </div>
     </div>
+
+    <!-- Generate Knowledge Note Dialog -->
+    <GenerateNoteDialog v-model="showGenerateNoteDialog" :conversation-ids="[route.params.id as string]" />
   </div>
 </template>
 
@@ -80,6 +84,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { localAttachmentUrl, isRenderableAttachment } from '../../../shared/message-attachments'
 import type { Conversation, Message, MessageAttachment } from '@/stores/conversations'
+import GenerateNoteDialog from '@/components/GenerateNoteDialog.vue'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -89,6 +94,7 @@ const conversationTags = ref<any[]>([])
 const loading = ref(false)
 const summarizing = ref(false)
 const extractingCard = ref(false)
+const showGenerateNoteDialog = ref(false)
 
 // Map vendor ID to display name for assistant role
 const vendorDisplayNames: Record<string, string> = {

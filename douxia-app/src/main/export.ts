@@ -70,7 +70,7 @@ export async function exportPdf(conversationId: string, defaultDir?: string): Pr
   await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`)
   const pdfData = await printWin.webContents.printToPDF({
     printBackground: true,
-    margins: { marginType: 'none' }
+    margins: { top: 0, bottom: 0, left: 0, right: 0 }
   })
   printWin.close()
 
