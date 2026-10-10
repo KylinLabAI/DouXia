@@ -261,6 +261,158 @@ app.on('ready', async () => {
     assertEq(parseEnvelope(r).error.code, 'USAGE', 'error code')
   })
 
+  console.log('\n--- notes (Phase 3) ---')
+
+  const NOTE_DIR = path.join(TMP_ROOT, 'notes')
+  const NOTE_MANIFEST = JSON.stringify({
+    title: 'CLI 测试笔记',
+    topic_slug: 'cli-topic',
+    files: [{ rel_path: 'note.md', content: '# CLI 测试笔记\n\n正文' }]
+  })
+
+  await test('notes list on an empty history reports total 0', async () => {
+    const env = parseEnvelope(await run(['notes', 'list', '--db', DB_PATH, '--json']))
+    assertEq(env.ok, true, 'ok')
+    assertEq(env.data.total, 0, 'no notes yet')
+  })
+
+  await test('notes config --set round-trips and rejects unknown keys', async () => {
+    const set = parseEnvelope(
+      await run(['notes', 'config', '--db', DB_PATH, '--set', `note_local_folder=${NOTE_DIR}`, '--json'])
+    )
+    assertEq(set.ok, true, 'set ok')
+
+    const got = parseEnvelope(await run(['notes', 'config', '--db', DB_PATH, '--json']))
+    assertEq(got.data.settings.note_local_folder, NOTE_DIR, 'folder persisted')
+
+    const bad = await run(['notes', 'config', '--db', DB_PATH, '--set', 'evil=1', '--json'])
+    assertEq(bad.code, 2, 'usage exit code')
+    assertEq(parseEnvelope(bad).error.code, 'USAGE', 'usage error')
+
+    const badValue = await run([
+      'notes', 'config', '--db', DB_PATH, '--set', 'note_default_format=nope', '--json'
+    ])
+    assertEq(badValue.code, 2, 'unknown format is a usage error')
+
+    const badBool = await run([
+      'notes', 'config', '--db', DB_PATH, '--set', 'note_git_auto_push=1', '--json'
+    ])
+    assertEq(badBool.code, 2, 'boolean key wants true|false')
+    assertEq(parseEnvelope(badBool).error.code, 'USAGE', 'boolean usage error')
+
+    const tilde = await run([
+      'notes', 'config', '--db', DB_PATH, '--set', 'note_local_folder=~/notes-tilde', '--json'
+    ])
+    assertEq(tilde.code, 0, 'tilde set accepted')
+    const tildeGot = parseEnvelope(await run(['notes', 'config', '--db', DB_PATH, '--json']))
+    assertEq(
+      tildeGot.data.settings.note_local_folder,
+      require('os').homedir() + '/notes-tilde',
+      'tilde expanded to the home dir'
+    )
+    // Restore the temp folder so later generate tests never write into $HOME.
+    await run(['notes', 'config', '--db', DB_PATH, '--set', `note_local_folder=${NOTE_DIR}`, '--json'])
+  })
+
+  await test('notes generate --ids writes a note, records it, and lists it', async () => {
+    const realFetch = global.fetch
+    global.fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: NOTE_MANIFEST } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    try {
+      await withOpenDb(() => {
+        database.setSetting('ai_provider', 'deepseek')
+        database.setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-cli-test', baseUrl: '', model: '' } }))
+        database.setSetting('note_subdir_by_topic', 'false')
+        database.setSetting('note_git_auto_push', 'false')
+      })
+
+      const conv = await withOpenDb(() => database.getConversationByVendorId('doubao', 'd1'))
+      const gen = parseEnvelope(
+        await run(['notes', 'generate', '--db', DB_PATH, '--ids', conv.id, '--json'])
+      )
+      assertEq(gen.ok, true, 'generate ok')
+      assertEq(gen.data.written.length, 1, 'one file written')
+      assert(fs.existsSync(gen.data.written[0]), 'file on disk')
+      assert(gen.data.noteId > 0, 'noteId recorded')
+      assertEq(gen.data.git.skipped, true, 'git skipped when auto push is off')
+
+      const list = parseEnvelope(await run(['notes', 'list', '--db', DB_PATH, '--json']))
+      assertEq(list.data.total, 1, 'one history row')
+      assertEq(list.data.items[0].title, 'CLI 测试笔记', 'title from the manifest')
+      assertEq(list.data.items[0].rel_paths.length, 1, 'rel path stored')
+      assertEq(list.data.items[0].source_conversation_ids[0], conv.id, 'source conversation stored')
+    } finally {
+      global.fetch = realFetch
+    }
+  })
+
+  await test('notes generate reports partial failure: ok=false + exit 1', async () => {
+    const realFetch = global.fetch
+    global.fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: NOTE_MANIFEST } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    try {
+      const conv = await withOpenDb(() => database.getConversationByVendorId('doubao', 'd1'))
+      const raw = await run(['notes', 'generate', '--db', DB_PATH, '--ids', `${conv.id},ghost-id`, '--json'])
+      assertEq(raw.code, 1, 'partial failure exits 1')
+      const env = parseEnvelope(raw)
+      assertEq(env.ok, false, 'partial failure is not ok')
+      assertEq(env.error.code, 'IO', 'IO failure code')
+      assert(
+        env.data.written.length === 1 && env.data.errors.some((e) => e.startsWith('CONVERSATION_NOT_FOUND')),
+        'data still emitted with the error listed'
+      )
+    } finally {
+      global.fetch = realFetch
+    }
+  })
+
+  await test('notes generate without --ids / with --out is a usage error', async () => {
+    const noIds = await run(['notes', 'generate', '--db', DB_PATH, '--json'])
+    assertEq(noIds.code, 2, 'missing --ids is a usage error')
+    assertEq(parseEnvelope(noIds).error.code, 'USAGE', 'usage code')
+
+    // Phase 2: brief/folder are supported now, so only an unknown format is a usage error.
+    const badFormat = await run([
+      'notes', 'generate', '--db', DB_PATH, '--ids', 'x', '--format', 'markdown', '--json'
+    ])
+    assertEq(badFormat.code, 2, 'unknown format is a usage error')
+  })
+
+  await test('notes generate --out overrides the configured folder', async () => {
+    const realFetch = global.fetch
+    const override = path.join(TMP_ROOT, 'notes-override')
+    global.fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: NOTE_MANIFEST } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    try {
+      const conv = await withOpenDb(() => database.getConversationByVendorId('doubao', 'd1'))
+      const gen = parseEnvelope(
+        await run([
+          'notes', 'generate', '--db', DB_PATH, '--ids', conv.id, '--out', override, '--json'
+        ])
+      )
+      assertEq(gen.ok, true, 'generate ok')
+      assert(gen.data.written[0].startsWith(override), 'written under --out')
+      assert(fs.existsSync(gen.data.written[0]), 'file on disk')
+    } finally {
+      global.fetch = realFetch
+    }
+  })
+
+  await test('unknown notes action is a usage error', async () => {
+    const r = await run(['notes', 'bogus', '--db', DB_PATH, '--json'])
+    assertEq(r.code, 2, 'exit code')
+    assertEq(parseEnvelope(r).error.code, 'USAGE', 'usage error')
+  })
+
   console.log('\n--- headless import (fake page) ---')
 
   function fakePage(handlers) {

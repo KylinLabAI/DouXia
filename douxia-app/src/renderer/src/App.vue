@@ -95,6 +95,10 @@
             <el-icon><Notebook /></el-icon>
             <span>{{ $t('sidebar.knowledgeCards') }}</span>
           </el-menu-item>
+          <el-menu-item index="/manage/notes">
+            <el-icon><Document /></el-icon>
+            <span>{{ $t('sidebar.knowledgeNotes') }}</span>
+          </el-menu-item>
           <el-menu-item index="/manage/cleanup">
             <el-icon><MagicStick /></el-icon>
             <span>{{ $t('sidebar.smartCleanup') }}</span>
@@ -144,7 +148,8 @@ import { useI18n } from 'vue-i18n'
 import {
   FolderOpened, PriceTag, Notebook, MagicStick, Box, Delete,
   ChatDotRound, Management, Setting, Check, ArrowDown, ArrowRight,
-  Connection, Share, ChatLineSquare, InfoFilled, EditPen, UserFilled
+  Connection, Share, ChatLineSquare, InfoFilled, EditPen, UserFilled,
+  Document
 } from '@element-plus/icons-vue'
 import { useTagStore } from '@/stores/tags'
 import { ElMessage } from 'element-plus'

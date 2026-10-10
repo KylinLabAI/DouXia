@@ -79,7 +79,7 @@ contextBridge.exposeInMainWorld('api', {
     clearDefaultDir: () => ipcRenderer.invoke('export:clear-default-dir')
   },
 
-  // Knowledge notes (Phase 1: local generation, Phase 2: three shapes + preview)
+  // Knowledge notes (Phase 1: generation, Phase 2: three shapes + preview, Phase 3: history + git + CLI)
   notes: {
     generate: (req: { conversationIds: string[]; format?: string }) =>
       ipcRenderer.invoke('notes:generate', req),
@@ -88,7 +88,12 @@ contextBridge.exposeInMainWorld('api', {
     configGet: () => ipcRenderer.invoke('notes:config-get'),
     configSet: (entries: Record<string, string | boolean>) =>
       ipcRenderer.invoke('notes:config-set', entries),
-    pickFolder: () => ipcRenderer.invoke('notes:pick-folder')
+    pickFolder: () => ipcRenderer.invoke('notes:pick-folder'),
+    list: (params?: { page?: number; pageSize?: number }) =>
+      ipcRenderer.invoke('notes:list', params),
+    openFolder: (id: number) => ipcRenderer.invoke('notes:open-folder', id),
+    regenerate: (id: number) => ipcRenderer.invoke('notes:regenerate', id),
+    deleteRecord: (id: number) => ipcRenderer.invoke('notes:delete-record', id)
   },
 
   // Logger (renderer → main L0 file sink bridge)

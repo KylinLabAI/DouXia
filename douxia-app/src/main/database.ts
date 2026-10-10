@@ -37,6 +37,22 @@ export function getDb(): Database.Database {
   return db()
 }
 
+/** Design §5 DDL for the knowledge-note history table (migration v8). */
+const GENERATED_NOTES_DDL = `
+  CREATE TABLE IF NOT EXISTS generated_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    format TEXT NOT NULL CHECK(format IN ('brief','single','folder')),
+    repo_url TEXT,
+    local_folder TEXT NOT NULL,
+    rel_paths TEXT NOT NULL,
+    source_conversation_ids TEXT NOT NULL,
+    content_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_gennotes_created ON generated_notes(created_at);
+`
+
 function runMigrations(): void {
   const version = db().pragma('user_version', { simple: true }) as number
 
@@ -215,6 +231,23 @@ function runMigrations(): void {
         ON message_attachments(message_id);
     `)
     db().pragma('user_version = 7')
+  }
+
+  if (version < 8) {
+    // Migration v8: knowledge-note generation history (design §5). One row per
+    // `notes:generate` run — the .md files stay on disk, this table only indexes
+    // them so the history view / `douxia notes list` can find them again.
+    // rel_paths / source_conversation_ids are JSON string arrays.
+    db().exec(GENERATED_NOTES_DDL)
+    db().pragma('user_version = 8')
+  } else {
+    // Pre-release reconcile: dev databases that ran an earlier v8 draft carry
+    // extra columns (topic_slug/last_git_commit/updated_at). That draft never
+    // shipped, so recreate the table against the design schema.
+    const cols = db().prepare('PRAGMA table_info(generated_notes)').all() as { name: string }[]
+    if (cols.some((c) => c.name === 'topic_slug')) {
+      db().exec(`DROP TABLE generated_notes;\n${GENERATED_NOTES_DDL}`)
+    }
   }
 }
 
@@ -965,6 +998,97 @@ export function updateKnowledgeCard(id: number, data: { title?: string; content?
 
 export function deleteKnowledgeCard(id: number): void {
   db().prepare('DELETE FROM knowledge_cards WHERE id = ?').run(id)
+}
+
+// ─── Generated Notes ──────────────────────────────────
+
+interface GeneratedNoteRow {
+  id: number
+  title: string
+  format: 'brief' | 'single' | 'folder'
+  repo_url: string | null
+  local_folder: string
+  rel_paths: string
+  source_conversation_ids: string
+  content_hash: string | null
+  created_at: string
+}
+
+export interface GeneratedNote extends Omit<GeneratedNoteRow, 'rel_paths' | 'source_conversation_ids'> {
+  rel_paths: string[]
+  source_conversation_ids: string[]
+}
+
+function parseJsonStringArray(raw: string): string[] {
+  try {
+    const value = JSON.parse(raw)
+    return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function toGeneratedNote(row: GeneratedNoteRow): GeneratedNote {
+  return {
+    ...row,
+    rel_paths: parseJsonStringArray(row.rel_paths),
+    source_conversation_ids: parseJsonStringArray(row.source_conversation_ids)
+  }
+}
+
+export function listGeneratedNotes(params?: {
+  page?: number
+  pageSize?: number
+}): PaginatedResult<GeneratedNote> {
+  const page = params?.page || 1
+  const pageSize = params?.pageSize || 50
+  const offset = (page - 1) * pageSize
+  const total = (db().prepare('SELECT COUNT(*) as total FROM generated_notes').get() as any).total
+  const rows = db()
+    .prepare(
+      'SELECT * FROM generated_notes ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'
+    )
+    .all(pageSize, offset) as GeneratedNoteRow[]
+  return { items: rows.map(toGeneratedNote), total }
+}
+
+export function getGeneratedNote(id: number): GeneratedNote | null {
+  const row = db().prepare('SELECT * FROM generated_notes WHERE id = ?').get(id) as
+    | GeneratedNoteRow
+    | undefined
+  return row ? toGeneratedNote(row) : null
+}
+
+export function createGeneratedNote(data: {
+  title: string
+  format?: 'brief' | 'single' | 'folder'
+  localFolder: string
+  relPaths: string[]
+  sourceConversationIds: string[]
+  repoUrl?: string | null
+  /** Snapshot hash of the source conversations (design §5; outdated check is Phase 2). */
+  contentHash?: string | null
+}): GeneratedNote {
+  const result = db()
+    .prepare(
+      `INSERT INTO generated_notes
+         (title, format, repo_url, local_folder, rel_paths, source_conversation_ids, content_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      data.title,
+      data.format || 'single',
+      data.repoUrl || null,
+      data.localFolder,
+      JSON.stringify(data.relPaths),
+      JSON.stringify(data.sourceConversationIds),
+      data.contentHash ?? null
+    )
+  return getGeneratedNote(result.lastInsertRowid as number)!
+}
+
+export function deleteGeneratedNote(id: number): void {
+  db().prepare('DELETE FROM generated_notes WHERE id = ?').run(id)
 }
 
 export function updateConversationSummary(id: string, summary: string): void {

@@ -171,18 +171,20 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (electronApp) {
     try {
-      await electronApp.evaluate((_electron: unknown, snap: Record<string, string | null>) => {
+      await electronApp.evaluate((_electron: unknown, opts: { snap: Record<string, string | null>; noteDir: string }) => {
         const db = (globalThis as any).__douxia_db
         if (!db) return
         db.prepare("DELETE FROM conversations WHERE vendor_id LIKE 'e2e-notes-%'").run()
-        for (const [k, v] of Object.entries(snap)) {
+        // Phase 3 records every generation run — drop the ones this test wrote.
+        db.prepare('DELETE FROM generated_notes WHERE local_folder = ?').run(opts.noteDir)
+        for (const [k, v] of Object.entries(opts.snap)) {
           if (v === null) {
             db.prepare('DELETE FROM settings WHERE key = ?').run(k)
           } else {
             db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v)
           }
         }
-      }, snapshot)
+      }, { snap: snapshot, noteDir })
     } catch {
       // best-effort cleanup
     }

@@ -34,6 +34,10 @@ app.on('ready', async () => {
     createKnowledgeCard,
     updateKnowledgeCard,
     deleteKnowledgeCard,
+    createGeneratedNote,
+    listGeneratedNotes,
+    getGeneratedNote,
+    deleteGeneratedNote,
     getSetting,
     setSetting,
     getAllSettings,
@@ -443,6 +447,61 @@ app.on('ready', async () => {
     deleteKnowledgeCard(card.id)
     const found = getKnowledgeCard(card.id)
     if (found !== null) throw new Error('should be null')
+  })
+
+  console.log('\n--- generated notes (Phase 3) ---')
+
+  test('migration v8 creates generated_notes', () => {
+    const version = getDb().pragma('user_version', { simple: true })
+    assertEqual(version, 8, 'user_version')
+    const table = getDb().prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='generated_notes'").get()
+    if (!table) throw new Error('generated_notes table missing')
+  })
+
+  test('create + get round-trips JSON arrays and content hash', () => {
+    const note = createGeneratedNote({
+      title: '测试笔记',
+      format: 'single',
+      localFolder: '/tmp/notes',
+      relPaths: ['web-security/note.md'],
+      sourceConversationIds: ['c1', 'c2'],
+      repoUrl: '/tmp/remote.git',
+      contentHash: 'abcdef0123456789'
+    })
+    assertEqual(note.title, '测试笔记', 'title')
+    assertEqual(note.local_folder, '/tmp/notes', 'folder')
+    assertEqual(note.rel_paths.length, 1, 'rel paths parsed')
+    assertEqual(note.rel_paths[0], 'web-security/note.md', 'rel path value')
+    assertEqual(note.source_conversation_ids.length, 2, 'sources parsed')
+    assertEqual(note.repo_url, '/tmp/remote.git', 'repo url')
+    assertEqual(note.content_hash, 'abcdef0123456789', 'content hash')
+  })
+
+  test('lists newest first and paginates', () => {
+    const first = createGeneratedNote({ title: 'one', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: [] })
+    const second = createGeneratedNote({ title: 'two', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: [] })
+    const page = listGeneratedNotes({ page: 1, pageSize: 1 })
+    assertEqual(page.total, 2, 'total')
+    assertEqual(page.items.length, 1, 'page size')
+    assertEqual(page.items[0].id, second.id, 'newest first')
+    const page2 = listGeneratedNotes({ page: 2, pageSize: 1 })
+    assertEqual(page2.items[0].id, first.id, 'older on page 2')
+  })
+
+  test('tolerates malformed JSON in the array columns', () => {
+    getDb().prepare(
+      "INSERT INTO generated_notes (title, format, local_folder, rel_paths, source_conversation_ids) VALUES ('broken', 'single', '/tmp/n', 'not-json', '[]')"
+    ).run()
+    const note = listGeneratedNotes({ page: 1, pageSize: 10 }).items.find((n) => n.title === 'broken')
+    if (!note) throw new Error('broken row missing')
+    assertEqual(note.rel_paths.length, 0, 'malformed JSON → empty array')
+  })
+
+  test('deletes a note record without touching files', () => {
+    const note = createGeneratedNote({ title: 'del', localFolder: '/tmp/n', relPaths: ['a.md'], sourceConversationIds: [] })
+    deleteGeneratedNote(note.id)
+    if (getGeneratedNote(note.id) !== null) throw new Error('should be null')
+    assertEqual(listGeneratedNotes({}).total, 0, 'table empty again')
   })
 
   console.log('\n--- settings ---')

@@ -3,15 +3,21 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
-const { settings, conversations, callAiMock } = vi.hoisted(() => {
+const { settings, conversations, callAiMock, savedNotes } = vi.hoisted(() => {
   const settings: Record<string, string | null> = {}
   const conversations: Record<string, any> = {}
   const callAiMock = vi.fn()
-  return { settings, conversations, callAiMock }
+  const savedNotes: any[] = []
+  return { settings, conversations, callAiMock, savedNotes }
 })
 vi.mock('../src/main/database', () => ({
   getSetting: (key: string) => (key in settings ? settings[key] : null),
-  getConversation: (id: string) => conversations[id] ?? null
+  getConversation: (id: string) => conversations[id] ?? null,
+  createGeneratedNote: (data: any) => {
+    const row = { id: savedNotes.length + 1, created_at: '2026-01-01 00:00:00', ...data }
+    savedNotes.push(row)
+    return row
+  }
 }))
 vi.mock('../src/main/ai-engine', () => ({ callAi: callAiMock }))
 vi.mock('../src/shared/logger', () => ({
@@ -51,6 +57,7 @@ let outDir: string
 beforeEach(() => {
   Object.keys(settings).forEach((k) => delete settings[k])
   Object.keys(conversations).forEach((k) => delete conversations[k])
+  savedNotes.length = 0
   callAiMock.mockReset()
   outDir = mkdtempSync(join(tmpdir(), 'douxia-notes-test-'))
   tmpDirs.push(outDir)
@@ -285,6 +292,67 @@ describe('generateNote', () => {
 
     expect(result.errors).toContain('AI_JSON_PARSE_FALLBACK')
     expect(existsSync(join(outDir, '01-only.md'))).toBe(false)
+  })
+
+  it('persists a generated_notes record with files and sources (Phase 3)', async () => {
+    settings['note_subdir_by_topic'] = 'true'
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+
+    const result = await generateNote({ conversationIds: ['c1'] })
+
+    expect(result.noteId).toBe(1)
+    expect(savedNotes).toHaveLength(1)
+    const record = savedNotes[0]
+    expect(record.title).toBe('测试笔记')
+    expect(record.localFolder).toBe(outDir)
+    expect(record.relPaths).toEqual(['web-security/note.md'])
+    expect(record.sourceConversationIds).toEqual(['c1'])
+    expect(record.contentHash).toMatch(/^[0-9a-f]{16}$/)
+  })
+
+  it('still records the fallback raw note so the run shows up in the history', async () => {
+    callAiMock.mockResolvedValue({ content: '不是 JSON，但内容接近笔记' })
+
+    const result = await generateNote({ conversationIds: ['c1'] })
+
+    expect(savedNotes).toHaveLength(1)
+    expect(savedNotes[0].relPaths).toHaveLength(1)
+    expect(result.noteId).toBe(1)
+  })
+
+  it('writes into overrideFolder instead of note_local_folder (CLI --out)', async () => {
+    const override = mkdtempSync(join(tmpdir(), 'douxia-notes-out-'))
+    tmpDirs.push(override)
+    settings['note_subdir_by_topic'] = 'false'
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+
+    const result = await generateNote({ conversationIds: ['c1'], overrideFolder: override })
+
+    expect(result.written[0]).toBe(join(override, 'note.md'))
+    expect(savedNotes[0].localFolder).toBe(override)
+    expect(existsSync(result.written[0])).toBe(true)
+  })
+
+  it('skips the git step when auto push is off (default)', async () => {
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+
+    const result = await generateNote({ conversationIds: ['c1'] })
+
+    expect(result.git?.skipped).toBe(true)
+    expect(result.git?.reason).toBe('AUTO_PUSH_DISABLED')
+    expect(result.errors).not.toContain('AI_JSON_PARSE_FALLBACK')
+  })
+
+  it('reports GIT_NOT_A_REPO without discarding the written note', async () => {
+    settings['note_git_auto_push'] = 'true'
+    settings['note_repo_url'] = 'https://example.invalid/notes.git'
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+
+    const result = await generateNote({ conversationIds: ['c1'] })
+
+    expect(result.written).toHaveLength(1)
+    expect(result.git?.error).toContain('GIT_NOT_A_REPO')
+    expect(result.errors).toContain('GIT_NOT_A_REPO')
   })
 })
 

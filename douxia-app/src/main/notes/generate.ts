@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { createHash } from 'crypto'
+import { dirname, join, relative } from 'path'
 import { callAi } from '../ai-engine'
-import { getConversation, getSetting } from '../database'
+import { createGeneratedNote, getConversation, getSetting } from '../database'
 import * as L from '../../shared/logger'
 import { buildSystemPrompt, USER_TASK_INSTRUCTION, type PromptShape } from './skill'
 import { mergeConversations, mergedPromptText } from './merge'
+import { syncNoteRepo, type GitSyncResult } from './git'
 import {
   prepareFiles,
   resolveShape,
@@ -29,12 +31,18 @@ export type { NoteFormat, NoteManifest, NoteShape } from './format'
 export interface GenerateRequest {
   conversationIds: string[]
   format?: NoteFormat
+  /** One-off output root (CLI `--out`); falls back to the `note_local_folder` setting. */
+  overrideFolder?: string
 }
 
 export interface GenerateResult {
   written: string[]
   format: NoteShape
   errors: string[]
+  /** `generated_notes.id` of the run, when the record was persisted. */
+  noteId?: number
+  /** Result of the optional Git sync (null-ish when nothing was written). */
+  git?: GitSyncResult
 }
 
 export interface PreviewResult {
@@ -48,6 +56,8 @@ export interface BuildOutcome {
   shape: NoteShape
   raw: string
   errors: string[]
+  /** The conversation ids that actually existed (history record source). */
+  conversationIds: string[]
 }
 
 const SUPPORTED_FORMATS: ReadonlySet<string> = new Set(['auto', 'brief', 'single', 'folder'])
@@ -101,7 +111,9 @@ async function callAiForManifest(
 ): Promise<BuildOutcome> {
   const first = await callAi(systemPrompt, userPrompt)
   const parsed = parseManifest(first.content, requested)
-  if (parsed) return { manifest: parsed.manifest, shape: parsed.shape, raw: first.content, errors: [] }
+  if (parsed) {
+    return { manifest: parsed.manifest, shape: parsed.shape, raw: first.content, errors: [], conversationIds: [] }
+  }
   L.warn('notes', 'generate: AI output not valid for the requested format, retrying once')
   const second = await callAi(systemPrompt, userPrompt)
   const retry = parseManifest(second.content, requested)
@@ -109,7 +121,8 @@ async function callAiForManifest(
     manifest: retry ? retry.manifest : null,
     shape: retry ? retry.shape : 'single',
     raw: second.content || first.content,
-    errors: []
+    errors: [],
+    conversationIds: []
   }
 }
 
@@ -137,7 +150,7 @@ export async function buildNoteManifest(req: GenerateRequest): Promise<BuildOutc
 
   const outcome = await callAiForManifest(systemPrompt, userPrompt, requested)
   const errors = missing.map((id) => `CONVERSATION_NOT_FOUND: ${id}`)
-  if (!outcome.manifest) return { ...outcome, errors }
+  if (!outcome.manifest) return { ...outcome, errors, conversationIds: found }
 
   const prepared = prepareFiles(outcome.manifest, outcome.shape)
   errors.push(...prepared.errors)
@@ -149,6 +162,7 @@ export async function buildNoteManifest(req: GenerateRequest): Promise<BuildOutc
   return {
     ...outcome,
     errors,
+    conversationIds: found,
     manifest: { ...outcome.manifest, format: outcome.shape, files: prepared.files }
   }
 }
@@ -163,21 +177,24 @@ export async function previewNote(req: GenerateRequest): Promise<PreviewResult> 
 }
 
 export async function generateNote(req: GenerateRequest): Promise<GenerateResult> {
-  const folder = getSetting('note_local_folder')
+  // Phase 3: the CLI `--out` wins over the configured folder.
+  const folder = req.overrideFolder || getSetting('note_local_folder')
   if (!folder) throw new Error('NOTE_FOLDER_NOT_SET')
 
+  const start = Date.now()
   const outcome = await buildNoteManifest(req)
   const written: string[] = []
   const errors = [...outcome.errors]
+  const shape = outcome.shape
+
+  const merged = mergeConversations(outcome.conversationIds)
+  let title = merged[0]?.title || 'note'
 
   if (!outcome.manifest) {
     // Plan §2 失败兜底 / §4.4: keep the AI's raw prose when it failed the JSON
     // contract (usually the near-miss note); fall back to the merged transcript
     // only when the model returned nothing usable.
-    const merged = mergeConversations(
-      [...new Set(req.conversationIds || [])].filter((id) => !!getConversation(id))
-    )
-    const fallbackName = `${sanitizeSlug(merged[0]?.title ?? 'note')}_raw.md`
+    const fallbackName = `${sanitizeSlug(title)}_raw.md`
     const target = join(folder, fallbackName)
     try {
       mkdirSync(folder, { recursive: true })
@@ -188,35 +205,84 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
     } catch (err: any) {
       throw new Error(`WRITE_FAILED: ${err.message}`)
     }
-    return { written, format: 'single', errors }
-  }
+  } else {
+    // Unset ⇒ default true (plan §3), matching notes:config-get's NOTE_DEFAULTS.
+    const subdirByTopic = (getSetting('note_subdir_by_topic') ?? 'true') === 'true'
+    const topicSlug = sanitizeSlug(outcome.manifest.topic_slug || outcome.manifest.title)
+    title = outcome.manifest.title
+    const baseDir = subdirByTopic ? join(folder, topicSlug) : folder
 
-  // Unset ⇒ default true (plan §3), matching notes:config-get's NOTE_DEFAULTS.
-  const subdirByTopic = (getSetting('note_subdir_by_topic') ?? 'true') === 'true'
-  const topicSlug = sanitizeSlug(outcome.manifest.topic_slug || outcome.manifest.title)
-  const baseDir = subdirByTopic ? join(folder, topicSlug) : folder
-
-  try {
-    mkdirSync(baseDir, { recursive: true })
-  } catch (err: any) {
-    throw new Error(`WRITE_FAILED: ${err.message}`)
-  }
-
-  for (const file of outcome.manifest.files) {
-    const target = join(baseDir, file.rel_path)
     try {
-      mkdirSync(dirname(target), { recursive: true })
-      writeFileSync(target, file.content, 'utf-8')
-      written.push(target)
+      mkdirSync(baseDir, { recursive: true })
     } catch (err: any) {
-      errors.push(`WRITE_FAILED: ${file.rel_path}: ${err.message}`)
+      throw new Error(`WRITE_FAILED: ${err.message}`)
+    }
+
+    // `rel_path` was already normalized + made absolute-relative by prepareFiles.
+    for (const file of outcome.manifest.files) {
+      const target = join(baseDir, file.rel_path)
+      try {
+        mkdirSync(dirname(target), { recursive: true })
+        writeFileSync(target, file.content, 'utf-8')
+        written.push(target)
+      } catch (err: any) {
+        errors.push(`WRITE_FAILED: ${file.rel_path}: ${err.message}`)
+      }
     }
   }
 
-  L.info('notes', 'generate: done', {
-    format: outcome.shape,
+  // Phase 3 (plan §5/§2 step 6): index the run in `generated_notes` and, when
+  // auto-push is configured, commit/push the files we just written. Both steps
+  // are best-effort — the files on disk already exist, so a failure here
+  // surfaces in `errors` instead of discarding the note.
+  const postStart = Date.now()
+  L.info('notes', 'generate: record/git start', {
     written: written.length,
-    errors: errors.length
+    files_under_folder: folder
   })
-  return { written, format: outcome.shape, errors }
+  let noteId: number | undefined
+  let git: GitSyncResult | undefined
+  try {
+    const relPaths = written.map((p) => relative(folder, p).replace(/\\/g, '/'))
+    const record = createGeneratedNote({
+      title,
+      format: shape,
+      localFolder: folder,
+      relPaths,
+      sourceConversationIds: outcome.conversationIds,
+      repoUrl: getSetting('note_repo_url') || null,
+      // Design §5: snapshot of the *source conversations* (used by Phase 2's
+      // outdated detection), not of the AI-produced file content.
+      contentHash: createHash('sha256').update(mergedPromptText(merged)).digest('hex').slice(0, 16)
+    })
+    noteId = record.id
+
+    if (written.length > 0) {
+      git = await syncNoteRepo({ dir: folder, files: written, message: record.title })
+      if (git.error) errors.push(git.error)
+    }
+    L.info('notes', 'generate: record/git done', {
+      note_id: noteId,
+      status: git?.error ? 'error' : 'ok',
+      git_status: git ? (git.error ? 'error' : 'ok') : 'skipped',
+      duration_ms: Date.now() - postStart
+    })
+  } catch (err: any) {
+    L.warn('notes', 'generate: record/git failed', {
+      error: err?.message,
+      status: 'error',
+      duration_ms: Date.now() - postStart
+    })
+    errors.push(`NOTE_RECORD_FAILED: ${err?.message}`)
+  }
+
+  L.info('notes', 'generate: done', {
+    format: shape,
+    written: written.length,
+    errors: errors.length,
+    note_id: noteId ?? null,
+    status: errors.length ? 'error' : 'ok',
+    duration_ms: Date.now() - start
+  })
+  return { written, format: shape, errors, noteId, git }
 }

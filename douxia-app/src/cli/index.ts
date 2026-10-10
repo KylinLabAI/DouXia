@@ -28,6 +28,7 @@ const COMMANDS: Record<string, CommandSpec> = {
   cleanup: { needsDb: true, load: () => import('./commands/cleanup') },
   tags: { needsDb: true, load: () => import('./commands/tags') },
   cards: { needsDb: true, load: () => import('./commands/cards') },
+  notes: { needsDb: true, load: () => import('./commands/notes') },
   auth: { needsDb: false, load: () => import('./commands/auth') },
   help: { needsDb: false, load: () => import('./commands/help') }
 }

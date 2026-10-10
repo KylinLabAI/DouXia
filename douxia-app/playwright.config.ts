@@ -11,6 +11,7 @@ export default defineConfig({
     'group-filter.spec.ts',
     'attachments-e2e.spec.ts',
     'notes-generate.e2e.spec.ts',
+    'notes-history.e2e.spec.ts',
   ],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
