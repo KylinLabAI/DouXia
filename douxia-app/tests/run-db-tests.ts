@@ -6,8 +6,6 @@
 import { join } from 'path'
 import { unlinkSync, existsSync } from 'fs'
 
-// Mock electron's app module for testing
-const mockApp = { getPath: () => '' }
 try {
   // Prevent database.ts from importing electron.app at module level
   require('module')._cache = require('module')._cache || {}

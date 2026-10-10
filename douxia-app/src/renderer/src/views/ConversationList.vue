@@ -156,6 +156,16 @@
           <router-link :to="`/manage/detail/${row.id}`" class="conv-title">
             {{ row.title || $t('conversation.untitled') }}
           </router-link>
+          <el-tag
+            v-if="noteDocCounts[row.id]"
+            size="small"
+            type="success"
+            effect="plain"
+            data-testid="note-doc-badge"
+            class="note-doc-badge"
+          >
+            {{ $t('conversationList.noteGenerated') }}
+          </el-tag>
           <div v-if="row.matchSnippet" class="match-snippet" v-html="row.matchSnippet" />
         </template>
       </el-table-column>
@@ -270,6 +280,7 @@
     <GenerateNoteDialog
       v-model="showGenerateNoteDialog"
       :conversation-ids="noteConversationIds"
+      @generated="refreshNoteDocCounts"
     />
   </div>
 </template>
@@ -312,6 +323,19 @@ const classifying = ref(false)
 const extracting = ref(false)
 const showGenerateNoteDialog = ref(false)
 const noteConversationIds = ref<string[]>([])
+
+// Design Phase 1/§7 has-doc-map: static per-row badge counting generated notes.
+const noteDocCounts = ref<Record<string, number>>({})
+
+async function refreshNoteDocCounts() {
+  try {
+    const ids = (store.items || []).map((c: { id: string }) => c.id)
+    const result = await window.api.notes.hasDocs(ids)
+    if (result.success && result.data) noteDocCounts.value = result.data
+  } catch {
+    // The list must never break on a badge refresh failure.
+  }
+}
 
 function openGenerateNoteDialog() {
   noteConversationIds.value = [...store.selectedIds]
@@ -693,6 +717,14 @@ watch(
 
 let cleanupProgressListener: (() => void) | null = null
 
+// The badge tracks whichever rows are on screen — refresh whenever the list
+// page is replaced (fetchList swaps the items array reference).
+watch(
+  () => store.items,
+  () => refreshNoteDocCounts(),
+  { immediate: true }
+)
+
 onMounted(async () => {
   tagStore.fetchTags()
   store.fetchGroups(store.filterVendor || undefined)
@@ -764,6 +796,10 @@ onUnmounted(() => {
 
 .conv-title:hover {
   color: #409eff;
+}
+
+.note-doc-badge {
+  margin-left: 8px;
 }
 
 .match-snippet {

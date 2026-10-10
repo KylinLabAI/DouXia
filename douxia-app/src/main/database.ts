@@ -1091,6 +1091,33 @@ export function deleteGeneratedNote(id: number): void {
   db().prepare('DELETE FROM generated_notes WHERE id = ?').run(id)
 }
 
+/** Design Phase 1/§7: per-conversation note-doc counts feeding the list badge
+ *  (has-doc-map). Scans generated_notes' source id arrays — cheap at desktop
+ *  scale, and keeps the JSON source list as the single source of truth. */
+export function getNoteDocCountMap(conversationIds: string[]): Record<string, number> {
+  const map: Record<string, number> = {}
+  if (conversationIds.length === 0) return map
+  const wanted = new Set(conversationIds)
+  const rows = db()
+    .prepare('SELECT source_conversation_ids FROM generated_notes')
+    .all() as { source_conversation_ids: string }[]
+  for (const row of rows) {
+    let ids: unknown
+    try {
+      ids = JSON.parse(row.source_conversation_ids)
+    } catch {
+      continue
+    }
+    if (!Array.isArray(ids)) continue
+    for (const id of ids) {
+      if (typeof id === 'string' && wanted.has(id)) {
+        map[id] = (map[id] || 0) + 1
+      }
+    }
+  }
+  return map
+}
+
 export function updateConversationSummary(id: string, summary: string): void {
   db().prepare("UPDATE conversations SET summary = ?, updated_at = datetime('now','localtime') WHERE id = ?").run(summary, id)
 }

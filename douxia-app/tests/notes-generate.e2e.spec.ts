@@ -12,7 +12,7 @@
 import { test, expect, _electron as electron } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
-import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync } from 'fs'
+import { mkdtempSync, existsSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 
 let electronApp: ElectronApplication
@@ -218,6 +218,9 @@ test('batch 生成知识笔记 writes a markdown file end-to-end', async () => {
   const written = join(noteDir, 'e2e-note.md')
   expect(existsSync(written), `expected ${written}`).toBe(true)
   expect(readFileSync(written, 'utf-8')).toContain('E2E 测试笔记')
+
+  // Design Phase 4 E2E: the source row gains the static「已生成」badge.
+  await expect(row.locator('[data-testid="note-doc-badge"]')).toBeVisible({ timeout: 15000 })
 })
 
 test('生成知识笔记 supports the folder shape with README + bottom navigation', async () => {

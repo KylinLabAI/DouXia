@@ -429,6 +429,23 @@ app.on('ready', async () => {
     }
   })
 
+  await test('notes:has-docs returns per-conversation note counts (badge map)', async () => {
+    const { createGeneratedNote } = require('../src/main/database')
+    createGeneratedNote({ title: 'badge-a', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: ['conv-1', 'conv-2'] })
+    createGeneratedNote({ title: 'badge-b', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: ['conv-2'] })
+
+    const result = await invokeHandler('notes:has-docs', ['conv-1', 'conv-2', 'conv-3'])
+    assertEqual(result.success, true, 'success')
+    assertEqual(result.data['conv-1'], 1, 'conv-1 counted once')
+    assertEqual(result.data['conv-2'], 2, 'conv-2 counted twice')
+    assertEqual('conv-3' in result.data, false, 'conv-3 absent when it has no notes')
+
+    // Malformed input must not throw — the badge is best-effort UI.
+    const bad = await invokeHandler('notes:has-docs', 'not-an-array')
+    assertEqual(bad.success, true, 'non-array tolerated')
+    assertEqual(Object.keys(bad.data).length, 0, 'empty map')
+  })
+
   await test('notes:generate happy path writes a markdown file via stubbed AI', async () => {
     const os = require('os')
     const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-ipc-'))

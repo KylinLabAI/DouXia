@@ -39,6 +39,7 @@ import {
   listGeneratedNotes,
   getGeneratedNote,
   deleteGeneratedNote,
+  getNoteDocCountMap,
   updateConversationSummary,
   getSetting,
   setSetting,
@@ -3698,6 +3699,18 @@ export function registerIpcHandlers(): void {
   })
 
   // Phase 3: generation history (plan §5/§7) — list / open / regenerate / drop record.
+
+  // Design Phase 1/§7 has-doc-map: per-conversation note counts for the list badge.
+  ipcMain.handle('notes:has-docs', async (_e, conversationIds?: string[]) => {
+    try {
+      const ids = Array.isArray(conversationIds)
+        ? conversationIds.filter((x): x is string => typeof x === 'string')
+        : []
+      return ok(getNoteDocCountMap(ids))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
 
   ipcMain.handle('notes:list', async (_e, params?: { page?: number; pageSize?: number }) => {
     try {

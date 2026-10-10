@@ -105,7 +105,7 @@ function formatDate(dateStr: string): string {
 async function saveClusters() {
   try {
     await window.api.settings.set('topic_clusters_data', JSON.stringify(clusters.value))
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 async function loadSavedClusters() {
@@ -118,7 +118,7 @@ async function loadSavedClusters() {
         expandedTopics.value = saved.map((_: any, i: number) => i)
       }
     }
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 onMounted(loadSavedClusters)

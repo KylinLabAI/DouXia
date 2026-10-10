@@ -75,6 +75,7 @@ export default {
     aiClassify: 'AI Classify',
     extractNotes: 'Extract Notes',
     generateNote: 'Generate Note',
+    noteGenerated: 'Noted',
     restore: 'Restore',
     title: 'Title',
     tagColumn: 'Tags',

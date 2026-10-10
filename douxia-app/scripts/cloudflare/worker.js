@@ -88,7 +88,7 @@ ${description}`,
       });
 
       return new Response("ok", { status: 200 });
-    } catch (err) {
+    } catch {
       return new Response("error", { status: 500 });
     }
   }

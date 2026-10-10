@@ -49,6 +49,7 @@ export function extractMessageText(m: RawDoubaoMessage): string {
     text = m.text
   }
   // Collapse newlines / control chars and excess whitespace into one clean line.
+  // eslint-disable-next-line no-control-regex -- stripping control chars is the point
   return text.replace(/[\r\n\t\u0000-\u001f]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
 }
 

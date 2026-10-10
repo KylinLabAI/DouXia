@@ -7,7 +7,7 @@
  * Run: npx vitest run tests/yuanbao-import.test.ts
  */
 import { describe, it, expect } from 'vitest'
-import type { VendorEngine, DeleteRequest, DeleteResult, VendorInfo } from '../src/main/engines/types'
+import type { VendorEngine, VendorInfo } from '../src/main/engines/types'
 import { YuanbaoEngine } from '../src/main/engines/yuanbao'
 import { DoubaoEngine } from '../src/main/engines/doubao'
 
@@ -57,7 +57,7 @@ describe('Engine Registration', () => {
   })
 
   it('all registered engines implement VendorEngine interface', () => {
-    for (const [name, engine] of registry) {
+    for (const [, engine] of registry) {
       expect(engine.name).toBeTruthy()
       expect(engine.displayName).toBeTruthy()
       expect(engine.homeUrl).toBeTruthy()
@@ -309,7 +309,6 @@ describe('Multi-Vendor Conversation Data Model', () => {
     }
   ): SimulatedConversation {
     // Look up by vendor + vendor_id
-    const key = `${data.vendor}:${data.vendor_id}`
     let existing: SimulatedConversation | undefined
     for (const conv of store.values()) {
       if (conv.vendor === data.vendor && conv.vendor_id === data.vendor_id) {

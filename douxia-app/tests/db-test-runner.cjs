@@ -38,6 +38,7 @@ app.on('ready', async () => {
     listGeneratedNotes,
     getGeneratedNote,
     deleteGeneratedNote,
+    getNoteDocCountMap,
     getSetting,
     setSetting,
     getAllSettings,
@@ -502,6 +503,16 @@ app.on('ready', async () => {
     deleteGeneratedNote(note.id)
     if (getGeneratedNote(note.id) !== null) throw new Error('should be null')
     assertEqual(listGeneratedNotes({}).total, 0, 'table empty again')
+  })
+
+  test('getNoteDocCountMap counts notes per source conversation (badge map)', () => {
+    createGeneratedNote({ title: 'map-1', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: ['conv-a', 'conv-b'] })
+    createGeneratedNote({ title: 'map-2', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: ['conv-b'] })
+    const map = getNoteDocCountMap(['conv-a', 'conv-b', 'conv-c'])
+    assertEqual(map['conv-a'], 1, 'conv-a counted once')
+    assertEqual(map['conv-b'], 2, 'conv-b counted twice')
+    assertEqual('conv-c' in map, false, 'conv-c absent when it has no notes')
+    assertEqual(Object.keys(getNoteDocCountMap([])).length, 0, 'empty request → empty map')
   })
 
   console.log('\n--- settings ---')

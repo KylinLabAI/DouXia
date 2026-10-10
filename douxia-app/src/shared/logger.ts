@@ -203,7 +203,9 @@ let maskEngineTried = false;
 // Minimal built-in fallback deny-list (mirrors @kylinlab/kylinmask
 // profiles/logger-v1.json structured.key_denylist; keep in sync). Used ONLY
 // when the native engine cannot load, so the main process still fails closed.
-const FALLBACK_KEY_DENYLIST = [
+// Exported for tests: SDK builds that don't bundle the profile assert against
+// this list so redaction coverage stays single-source-verified either way.
+export const FALLBACK_KEY_DENYLIST = [
   "password",
   "token",
   "authorization",

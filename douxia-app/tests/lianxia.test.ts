@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { resolveConfig, LIANXIA_DEFAULT_BASE_URL, LIANXIA_DEFAULT_APP_ID, LIANXIA_DEFAULT_PUBLIC_KEY } from '../src/main/lianxia/config'
 import { getOrCreateDevice, deriveDeviceSn, LIANXIA_SETTING_DEVICE } from '../src/main/lianxia/dispath'
 import { createClient } from '../src/main/lianxia/client'

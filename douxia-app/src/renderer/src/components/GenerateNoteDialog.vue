@@ -11,6 +11,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
+  (e: 'generated'): void
 }>()
 
 const { t } = useI18n()
@@ -121,6 +122,8 @@ async function handleGenerate() {
         ElMessage.success(t('knowledgeNotes.dialog.success', { count: written.length, path: written[0] || '' }))
       }
       visible.value = false
+      // Main records the note even on the JSON-fallback path — refresh the list badge.
+      emit('generated')
     } else {
       showError(result.error?.code, result.error?.message)
     }

@@ -24,6 +24,8 @@ import { join } from 'path'
 
 let electronApp: ElectronApplication
 let page: Page
+let profileLocale: string | null = null
+let localeSeeded = false
 
 test.beforeAll(async () => {
   electronApp = await electron.launch({
@@ -38,6 +40,21 @@ test.beforeAll(async () => {
   })
 
   page = await electronApp.firstWindow()
+  // Deterministic zh-CN UI: the suite asserts Chinese labels, but the app runs
+  // against the real userData (main pins app.setPath('userData')), whose stored
+  // douxia-locale can flip the whole UI to English. Seed zh-CN into localStorage
+  // before every load, then reload so the app boots with it; the original value
+  // is restored in afterAll.
+  profileLocale = await page.evaluate(() => localStorage.getItem('douxia-locale')).catch(() => null)
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('douxia-locale', 'zh-CN')
+    } catch {
+      /* ignore */
+    }
+  })
+  localeSeeded = true
+  await page.reload()
   // Wait for renderer to load
   await page.waitForLoadState('domcontentloaded')
   await page.waitForTimeout(2000)
@@ -45,6 +62,15 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (electronApp) {
+    if (localeSeeded) {
+      const restore = profileLocale
+      await page
+        .evaluate((v) => {
+          if (v === null) localStorage.removeItem('douxia-locale')
+          else localStorage.setItem('douxia-locale', v)
+        }, restore)
+        .catch(() => {})
+    }
     await electronApp.close()
   }
 })
@@ -100,8 +126,10 @@ test.describe('DouXia E2E Tests', () => {
     const captureSection = page.locator('.el-card').filter({ hasText: '采集设置' })
     await expect(captureSection).toBeVisible()
 
-    const aboutSection = page.locator('.el-card').filter({ hasText: '关于' })
-    await expect(aboutSection).toBeVisible()
+    // The About card no longer exists in Settings; the knowledge-notes config
+    // card (Phase 1) replaced it as the last content section.
+    const notesSection = page.locator('.el-card').filter({ hasText: '知识笔记' })
+    await expect(notesSection).toBeVisible()
   })
 
   test('4. Conversation list loads with toolbar', async () => {
@@ -157,7 +185,6 @@ test.describe('DouXia E2E Tests', () => {
       // so seed via the settings IPC to store test data, then
       // use extractKnowledge which creates a card.
       // Instead, we'll just directly invoke IPC
-      const { ipcRenderer } = require('electron')
     }).catch(() => {})
 
     // Navigate to knowledge cards
@@ -386,10 +413,9 @@ test.describe('DouXia E2E Tests', () => {
     await expect(progressAlert).toHaveCount(0)
 
     // Emit a capture:import-progress event from the main process, simulating a
-    // late event delivered after the invoke reply resolved.
-    await electronApp.evaluate(() => {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { BrowserWindow } = require('electron')
+    // late event delivered after the invoke reply resolved. Playwright hands the
+    // electron module to evaluate() — `require` is not defined in that context.
+    await electronApp.evaluate(async ({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0]
       if (win && !win.isDestroyed()) {
         win.webContents.send('capture:import-progress', {

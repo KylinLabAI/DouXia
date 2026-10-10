@@ -17,7 +17,7 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
-    "lint": "eslint . --ext .js,.ts,.vue",
+    "lint": "eslint .",
     "test": "vitest run && node scripts/no-run-as-node.js npx electron tests/db-test-runner.cjs && node scripts/no-run-as-node.js npx electron tests/cli-test-runner.cjs",
     "test:unit": "vitest run",
     "test:db": "node scripts/no-run-as-node.js npx electron tests/db-test-runner.cjs",

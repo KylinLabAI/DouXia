@@ -130,7 +130,6 @@ describe('lianxia CRL revocation', () => {
 })
 
 describe('lianxia status evaluation', () => {
-  const kp = makeKeyPair()
   const now = new Date('2026-09-02T00:00:00Z')
 
   function cached(over: Partial<LicenseCheckResult>): CachedLicense {

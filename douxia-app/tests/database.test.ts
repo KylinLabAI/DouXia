@@ -13,7 +13,6 @@ import {
   batchAssignTags,
   searchConversations,
   purgeConversations,
-  runCleanup,
   getConversationByDoubaoId,
   getConversationByVendorId,
   updateTag,
@@ -353,7 +352,7 @@ describe('listConversations', () => {
   })
 
   it('filters by status', () => {
-    const c1 = upsertConversation({
+    upsertConversation({
       doubao_id: 'active1',
       title: 'Active',
       messages: [{ role: 'user', content: 'a' }]

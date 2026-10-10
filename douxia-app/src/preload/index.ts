@@ -93,7 +93,9 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.invoke('notes:list', params),
     openFolder: (id: number) => ipcRenderer.invoke('notes:open-folder', id),
     regenerate: (id: number) => ipcRenderer.invoke('notes:regenerate', id),
-    deleteRecord: (id: number) => ipcRenderer.invoke('notes:delete-record', id)
+    deleteRecord: (id: number) => ipcRenderer.invoke('notes:delete-record', id),
+    hasDocs: (conversationIds: string[]) =>
+      ipcRenderer.invoke('notes:has-docs', conversationIds)
   },
 
   // Logger (renderer → main L0 file sink bridge)

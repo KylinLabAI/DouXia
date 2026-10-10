@@ -14,8 +14,6 @@
 
 const { spawnSync } = require('node:child_process')
 
-const MATCH = /douxia-app.*(electron|electron-vite)/i
-
 function run(cmd, args) {
   return spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true })
 }

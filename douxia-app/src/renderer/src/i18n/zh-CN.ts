@@ -75,6 +75,7 @@ export default {
     aiClassify: 'AI 分类',
     extractNotes: '提炼笔记',
     generateNote: '生成知识笔记',
+    noteGenerated: '已生成',
     restore: '恢复',
     title: '标题',
     tagColumn: '标签',

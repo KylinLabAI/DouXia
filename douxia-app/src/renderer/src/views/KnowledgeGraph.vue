@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
 async function saveGraph() {
   try {
     await window.api.settings.set('knowledge_graph_data', JSON.stringify(clusterData))
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 async function loadSavedGraph() {
@@ -186,7 +186,7 @@ async function loadSavedGraph() {
         hasData.value = true
       }
     }
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 onMounted(loadSavedGraph)
