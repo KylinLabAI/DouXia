@@ -2,7 +2,7 @@ import * as L from "../shared/logger";
 import { normalizeConversationTitle, extractTitleAndCreateTime } from "../shared/doubao-import";
 import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments"
 import { materializeAttachments } from "./attachments"
-import { ipcMain, BrowserView, BrowserWindow, app, dialog } from 'electron'
+import { ipcMain, BrowserView, BrowserWindow, app, dialog, shell } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join, dirname } from 'path'
 import * as os from 'os'
@@ -36,6 +36,9 @@ import {
   createKnowledgeCard,
   updateKnowledgeCard,
   deleteKnowledgeCard,
+  listGeneratedNotes,
+  getGeneratedNote,
+  deleteGeneratedNote,
   updateConversationSummary,
   getSetting,
   setSetting,
@@ -3592,7 +3595,7 @@ export function registerIpcHandlers(): void {
     return ok(null)
   })
 
-  // ─── Knowledge Notes (Phase 1) ─────────────────────────────
+  // ─── Knowledge Notes (Phase 1: generation, Phase 3: history/git/CLI) ──
 
   const NOTE_DEFAULTS: Record<string, string> = {
     note_local_folder: '',
@@ -3602,36 +3605,38 @@ export function registerIpcHandlers(): void {
     note_subdir_by_topic: 'true'
   }
 
-  ipcMain.handle(
-    'notes:generate',
-    async (_e, req: { conversationIds: string[]; format?: string }) => {
-      try {
-        const result = await generateNote({
-          conversationIds: Array.isArray(req?.conversationIds) ? req.conversationIds : [],
-          format: (req?.format ?? 'auto') as GenerateRequest['format']
-        })
-        return ok(result)
-      } catch (err: any) {
-        const code = err?.message || ''
-        if (code.startsWith('NOTE_FOLDER_NOT_SET')) {
-          return fail('NOTE_FOLDER_NOT_SET', '请先在设置中选择知识笔记目录')
-        }
-        if (code.startsWith('CONVERSATION_NOT_FOUND')) {
-          return fail('CONVERSATION_NOT_FOUND', '对话不存在或已被删除')
-        }
-        if (code.startsWith('FORMAT_UNSUPPORTED')) {
-          return fail('FORMAT_UNSUPPORTED', '该格式暂不支持（Phase 1 仅支持单文档）')
-        }
-        if (err?.message === 'AI_NOT_CONFIGURED') {
-          return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
-        }
-        if (code.startsWith('WRITE_FAILED')) {
-          return fail('WRITE_FAILED', code)
-        }
-        return fail('AI_ERROR', err?.message)
-      }
+  // Shared by notes:generate / notes:regenerate — the failure vocabulary is one.
+  function notesFail(err: any) {
+    const code = err?.message || ''
+    if (code.startsWith('NOTE_FOLDER_NOT_SET')) {
+      return fail('NOTE_FOLDER_NOT_SET', '请先在设置中选择知识笔记目录')
     }
-  )
+    if (code.startsWith('CONVERSATION_NOT_FOUND')) {
+      return fail('CONVERSATION_NOT_FOUND', '对话不存在或已被删除')
+    }
+    if (code.startsWith('FORMAT_UNSUPPORTED')) {
+      return fail('FORMAT_UNSUPPORTED', '该格式暂不支持（Phase 1 仅支持单文档）')
+    }
+    if (err?.message === 'AI_NOT_CONFIGURED') {
+      return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
+    }
+    if (code.startsWith('WRITE_FAILED')) {
+      return fail('WRITE_FAILED', code)
+    }
+    return fail('AI_ERROR', err?.message)
+  }
+
+  ipcMain.handle('notes:generate', async (_e, req: { conversationIds: string[]; format?: string }) => {
+    try {
+      const result = await generateNote({
+        conversationIds: Array.isArray(req?.conversationIds) ? req.conversationIds : [],
+        format: (req?.format ?? 'auto') as GenerateRequest['format']
+      })
+      return ok(result)
+    } catch (err: any) {
+      return notesFail(err)
+    }
+  })
 
   ipcMain.handle('notes:config-get', async () => {
     try {
@@ -3679,6 +3684,66 @@ export function registerIpcHandlers(): void {
       return ok(result.filePaths[0])
     } catch (err: any) {
       return fail('INTERNAL_ERROR', err.message)
+    }
+  })
+
+  // Phase 3: generation history (plan §5/§7) — list / open / regenerate / drop record.
+
+  ipcMain.handle('notes:list', async (_e, params?: { page?: number; pageSize?: number }) => {
+    try {
+      const page = Math.max(1, Number(params?.page) || 1)
+      const pageSize = Math.min(200, Math.max(1, Number(params?.pageSize) || 50))
+      return ok(listGeneratedNotes({ page, pageSize }))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('notes:open-folder', async (_e, id: number) => {
+    try {
+      const note = getGeneratedNote(Number(id))
+      if (!note) return fail('NOT_FOUND', '笔记记录不存在')
+      // Design §6: 所在目录 — the folder holding the note's own files (which may
+      // be a per-topic subdir), not the configured root.
+      const first = note.rel_paths[0]
+      const dir = first ? dirname(join(note.local_folder, first)) : note.local_folder
+      // shell.openPath resolves to an empty string on success, else the error text.
+      const error = await shell.openPath(dir)
+      if (error) return fail('OPEN_FAILED', error)
+      return ok(true)
+    } catch (err: any) {
+      return fail('INTERNAL_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('notes:regenerate', async (_e, id: number) => {
+    try {
+      const note = getGeneratedNote(Number(id))
+      if (!note) return fail('NOT_FOUND', '笔记记录不存在')
+      if (note.source_conversation_ids.length === 0) {
+        return fail('CONVERSATION_NOT_FOUND', '对话不存在或已被删除')
+      }
+      const result = await generateNote({
+        conversationIds: note.source_conversation_ids,
+        format: (note.format === 'brief' || note.format === 'folder' ? note.format : 'single') as
+          GenerateRequest['format'],
+        // Re-generate into the folder the note was written to, not the current setting.
+        overrideFolder: note.local_folder
+      })
+      return ok(result)
+    } catch (err: any) {
+      return notesFail(err)
+    }
+  })
+
+  ipcMain.handle('notes:delete-record', async (_e, id: number) => {
+    try {
+      const note = getGeneratedNote(Number(id))
+      if (!note) return fail('NOT_FOUND', '笔记记录不存在')
+      deleteGeneratedNote(note.id)
+      return ok(true)
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
     }
   })
 

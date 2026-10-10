@@ -16,6 +16,7 @@ Commands:
   cleanup     Report / expire / purge conversations
   tags        list (default) | export tags
   cards       list (default) | export knowledge cards
+  notes       generate | list (default) | config knowledge notes
   auth        status | login | import | logout platform auth state
   help        Show this help (douxia help <command> for details)
 
@@ -95,6 +96,18 @@ Options (default: report only, no changes):
   export   write each card as a Markdown file
     --out <dir>          Output directory (default ./cards-export)
     --page/--page-size   Pagination for list`,
+  notes: `douxia notes [generate|list|config]
+
+  list     (default) list generated knowledge notes
+    --page <n>           Page number (default 1)
+    --page-size <n>      Rows per page (default 20)
+  generate turn conversations into a Markdown note (Phase 1: single doc)
+    --ids <id[,id...]>   Conversation ids (required)
+    --format <fmt>       auto|single (default auto; brief/folder not yet)
+    --out <dir>          Override the note folder for this run
+  config   show note settings, or set one
+    --set <key>=<value>  note_local_folder|note_repo_url|note_default_format
+                         |note_git_auto_push|note_subdir_by_topic`,
   auth: `douxia auth [status|login|import|logout]
 
   status   (default) show auth state per vendor

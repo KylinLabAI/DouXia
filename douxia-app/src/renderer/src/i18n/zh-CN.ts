@@ -17,6 +17,7 @@ export default {
     tagManagement: '标签管理',
     browseByTag: '按标签浏览',
     knowledgeCards: '知识卡片',
+    knowledgeNotes: '知识笔记',
     smartCleanup: '智能清理',
     topicClusters: '主题聚合',
     knowledgeGraph: '知识图谱',
@@ -272,7 +273,7 @@ export default {
     knowledgeNoteFormat: '默认格式',
     knowledgeNoteFormatTip: '生成对话的默认输出格式（生成时可在弹窗中临时调整）',
     knowledgeNoteAutoPush: '生成后自动推送',
-    knowledgeNoteAutoPushTip: '生成后自动 git push（第一阶段暂不生效，仅保存配置）',
+    knowledgeNoteAutoPushTip: '生成后自动在笔记目录执行 git add / commit / push（笔记目录需已是 Git 仓库，且已配置远程）',
     knowledgeNoteSubdir: '按主题子目录',
     knowledgeNoteSubdirTip: '开启后笔记写入「目录/主题slug/」子目录',
     knowledgeNoteSaved: '知识笔记设置已保存'
@@ -302,6 +303,30 @@ export default {
       aiNotConfigured: '请先在设置中配置 AI 服务',
       conversationNotFound: '对话不存在或已被删除',
       formatUnsupported: '该格式暂不支持（第一阶段仅支持单文档）'
+    },
+    history: {
+      title: '知识笔记历史',
+      empty: '还没有生成过知识笔记，去对话列表批量选中对话后生成',
+      goGenerate: '去生成',
+      refresh: '刷新',
+      total: '共 {count} 条',
+      columnTitle: '笔记标题',
+      columnFormat: '格式',
+      columnFiles: '文件数',
+      columnSources: '来源对话',
+      columnFolder: '保存目录',
+      columnTime: '生成时间',
+      columnActions: '操作',
+      openFolder: '打开目录',
+      regenerate: '重新生成',
+      deleteRecord: '删除记录',
+      confirmDelete: '删除这条笔记记录？（磁盘上的 Markdown 文件不会被删除）',
+      regenerateDone: '已重新生成 {count} 个文件：{path}',
+      regenerateFailed: '重新生成失败',
+      deleted: '已删除笔记记录',
+      deleteFailed: '删除笔记记录失败',
+      openFailed: '打开目录失败',
+      loadFailed: '加载笔记历史失败'
     }
   },
   prompts: {

@@ -413,6 +413,75 @@ app.on('ready', async () => {
     }
   })
 
+  await test('notes:list / regenerate / delete-record round-trip (Phase 3)', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-ipc-hist-'))
+    setSetting('note_local_folder', noteDir)
+    setSetting('note_subdir_by_topic', 'false')
+    setSetting('note_git_auto_push', 'false')
+    setSetting('ai_provider', 'deepseek')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-unit-test' } }))
+
+    const conv = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: `e2e-notes-hist-${Date.now()}`,
+      title: 'IPC 笔记历史对话',
+      messages: [
+        { role: 'user', content: '什么是 CSRF？' },
+        { role: 'assistant', content: 'CSRF 是跨站请求伪造……' }
+      ]
+    })
+
+    const manifest = JSON.stringify({
+      title: 'CSRF 笔记',
+      topic_slug: 'csrf',
+      files: [{ rel_path: 'csrf.md', content: '# CSRF\n\n跨站请求伪造。' }]
+    })
+    const realFetch = global.fetch
+    global.fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    try {
+      const gen = await invokeHandler('notes:generate', { conversationIds: [conv.id] })
+      assertEqual(gen.success, true, 'generate success')
+      assertEqual(typeof gen.data.noteId, 'number', 'noteId returned')
+
+      const list = await invokeHandler('notes:list')
+      assertEqual(list.success, true, 'list success')
+      assertEqual(list.data.total, 1, 'one history row')
+      const row = list.data.items[0]
+      assertEqual(row.title, 'CSRF 笔记', 'title stored')
+      assertEqual(row.format, 'single', 'format stored')
+      assertEqual(row.rel_paths.length, 1, 'rel paths parsed')
+      assertEqual(row.rel_paths[0], 'csrf.md', 'rel path value')
+      assertEqual(row.source_conversation_ids[0], conv.id, 'source conversation stored')
+      assertEqual(row.local_folder, noteDir, 'folder stored')
+
+      const regen = await invokeHandler('notes:regenerate', row.id)
+      assertEqual(regen.success, true, 'regenerate success')
+      assertEqual(regen.data.written.length, 1, 'regenerated one file')
+      if (!fs.existsSync(regen.data.written[0])) throw new Error('regenerated file on disk')
+
+      const listAfterRegen = await invokeHandler('notes:list')
+      assertEqual(listAfterRegen.data.total, 2, 'regeneration adds a history row')
+
+      const unknown = await invokeHandler('notes:open-folder', 999999)
+      assertEqual(unknown.success, false, 'unknown id rejected')
+      assertEqual(unknown.error.code, 'NOT_FOUND', 'NOT_FOUND code')
+
+      const del = await invokeHandler('notes:delete-record', row.id)
+      assertEqual(del.success, true, 'delete success')
+      const listAfterDelete = await invokeHandler('notes:list')
+      assertEqual(listAfterDelete.data.total, 1, 'record removed')
+      if (!fs.existsSync(gen.data.written[0])) throw new Error('markdown file on disk is untouched')
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+      global.fetch = realFetch
+    }
+  })
+
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
   if (failures.length > 0) {
     console.log('Failures:')
