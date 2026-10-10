@@ -35,6 +35,19 @@ const MANIFEST = JSON.stringify({
   ]
 })
 
+// Phase 2 (plan §4.3): the folder shape — README index + numbered documents.
+// No bottom-navigate block is emitted: the app appends it deterministically.
+const FOLDER_MANIFEST = JSON.stringify({
+  format: 'folder',
+  title: 'E2E 主题合集',
+  topic_slug: 'e2e-folder',
+  files: [
+    { rel_path: 'README.md', content: '# E2E 主题合集\n\n- 总览\n- 深入' },
+    { rel_path: '01-overview.md', content: '# Overview\n\n总览正文。' },
+    { rel_path: '02-deep-dive.md', content: '# Deep Dive\n\n深入正文。' }
+  ]
+})
+
 test.beforeAll(async () => {
   noteDir = mkdtempSync(join(tmpdir(), 'douxia-notes-e2e-'))
 
@@ -205,4 +218,52 @@ test('batch 生成知识笔记 writes a markdown file end-to-end', async () => {
   const written = join(noteDir, 'e2e-note.md')
   expect(existsSync(written), `expected ${written}`).toBe(true)
   expect(readFileSync(written, 'utf-8')).toContain('E2E 测试笔记')
+})
+
+test('生成知识笔记 supports the folder shape with README + bottom navigation', async () => {
+  test.setTimeout(120000)
+
+  // Re-stub the main-process fetch with a multi-file folder manifest.
+  await electronApp.evaluate((_electron: unknown, manifest: string) => {
+    ;(globalThis as any).fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+  }, FOLDER_MANIFEST)
+
+  const row = page.locator('.el-table__row').filter({ hasText: TITLE })
+  await expect(row).toBeVisible({ timeout: 15000 })
+  const noteBtn = page.locator('[data-testid="generate-note-batch"]')
+  if (await noteBtn.isDisabled()) await row.locator('.el-checkbox').first().click()
+  await expect(noteBtn).toBeEnabled()
+  await noteBtn.click()
+
+  // Pick the folder shape explicitly (testid = language-independent).
+  const folderRadio = page.locator('[data-testid="format-option-folder"]')
+  await expect(folderRadio).toBeVisible()
+  await folderRadio.click()
+  await expect(folderRadio).toHaveClass(/is-checked/)
+
+  await page.locator('[data-testid="generate-note-confirm"]').click()
+  // `.last()` — the previous test's success toast may still be fading out.
+  await expect(page.locator('.el-message--success').last()).toBeVisible({ timeout: 60000 })
+
+  const readme = join(noteDir, 'README.md')
+  const first = join(noteDir, '01-overview.md')
+  const last = join(noteDir, '02-deep-dive.md')
+  expect(existsSync(readme), `expected ${readme}`).toBe(true)
+  expect(existsSync(first), `expected ${first}`).toBe(true)
+  expect(existsSync(last), `expected ${last}`).toBe(true)
+
+  // README indexes the guide and never carries the navigation block.
+  expect(readFileSync(readme, 'utf-8')).toContain('# E2E 主题合集')
+  expect(readFileSync(readme, 'utf-8')).not.toContain('|:---|---:|')
+
+  // Every numbered document gained its previous/next navigation.
+  const firstContent = readFileSync(first, 'utf-8')
+  const lastContent = readFileSync(last, 'utf-8')
+  expect(firstContent).toContain('| [← Back to README](README.md) | [Next: Deep Dive →](02-deep-dive.md) |')
+  expect(firstContent.trimEnd().endsWith('|:---|---:|')).toBe(true)
+  expect(lastContent).toContain('| [← Previous: Overview](01-overview.md) | [Back to README →](README.md) |')
 })

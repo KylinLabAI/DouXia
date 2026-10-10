@@ -377,10 +377,11 @@ app.on('ready', async () => {
     assertEq(noIds.code, 2, 'missing --ids is a usage error')
     assertEq(parseEnvelope(noIds).error.code, 'USAGE', 'usage code')
 
+    // Phase 2: brief/folder are supported now, so only an unknown format is a usage error.
     const badFormat = await run([
-      'notes', 'generate', '--db', DB_PATH, '--ids', 'x', '--format', 'brief', '--json'
+      'notes', 'generate', '--db', DB_PATH, '--ids', 'x', '--format', 'markdown', '--json'
     ])
-    assertEq(badFormat.code, 2, 'unsupported format is a usage error')
+    assertEq(badFormat.code, 2, 'unknown format is a usage error')
   })
 
   await test('notes generate --out overrides the configured folder', async () => {

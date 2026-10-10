@@ -77,7 +77,7 @@ import {
   generateSnippet,
   batchExportMarkdown
 } from './export'
-import { generateNote, NOTE_KEYS, type GenerateRequest } from './notes/generate'
+import { generateNote, previewNote, NOTE_KEYS, type GenerateRequest } from './notes/generate'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
@@ -3605,7 +3605,12 @@ export function registerIpcHandlers(): void {
     note_subdir_by_topic: 'true'
   }
 
-  // Shared by notes:generate / notes:regenerate — the failure vocabulary is one.
+  const noteRequest = (req: { conversationIds: string[]; format?: string }): GenerateRequest => ({
+    conversationIds: Array.isArray(req?.conversationIds) ? req.conversationIds : [],
+    format: (req?.format ?? 'auto') as GenerateRequest['format']
+  })
+
+  // Shared by notes:generate / notes:preview / notes:regenerate — the failure vocabulary is one.
   function notesFail(err: any) {
     const code = err?.message || ''
     if (code.startsWith('NOTE_FOLDER_NOT_SET')) {
@@ -3615,7 +3620,7 @@ export function registerIpcHandlers(): void {
       return fail('CONVERSATION_NOT_FOUND', '对话不存在或已被删除')
     }
     if (code.startsWith('FORMAT_UNSUPPORTED')) {
-      return fail('FORMAT_UNSUPPORTED', '该格式暂不支持（Phase 1 仅支持单文档）')
+      return fail('FORMAT_UNSUPPORTED', '未知的输出格式')
     }
     if (err?.message === 'AI_NOT_CONFIGURED') {
       return fail('AI_NOT_CONFIGURED', '请先在设置中配置 AI 服务')
@@ -3628,11 +3633,16 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('notes:generate', async (_e, req: { conversationIds: string[]; format?: string }) => {
     try {
-      const result = await generateNote({
-        conversationIds: Array.isArray(req?.conversationIds) ? req.conversationIds : [],
-        format: (req?.format ?? 'auto') as GenerateRequest['format']
-      })
-      return ok(result)
+      return ok(await generateNote(noteRequest(req)))
+    } catch (err: any) {
+      return notesFail(err)
+    }
+  })
+
+  // Phase 2 (plan §6): generate without touching disk, for UI preview/confirm.
+  ipcMain.handle('notes:preview', async (_e, req: { conversationIds: string[]; format?: string }) => {
+    try {
+      return ok(await previewNote(noteRequest(req)))
     } catch (err: any) {
       return notesFail(err)
     }

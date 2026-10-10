@@ -363,10 +363,70 @@ app.on('ready', async () => {
     setSetting('note_local_folder', require('os').tmpdir())
     const badFormat = await invokeHandler('notes:generate', {
       conversationIds: ['whatever'],
-      format: 'brief'
+      format: 'markdown'
     })
-    assertEqual(badFormat.success, false, 'fails on brief format')
+    assertEqual(badFormat.success, false, 'fails on unknown format')
     assertEqual(badFormat.error.code, 'FORMAT_UNSUPPORTED', 'FORMAT_UNSUPPORTED code')
+  })
+
+  await test('notes:preview returns the manifest without writing to disk', async () => {
+    const os = require('os')
+    const previewDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-preview-'))
+    setSetting('note_local_folder', previewDir)
+    setSetting('note_subdir_by_topic', 'false')
+    setSetting('ai_provider', 'deepseek')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-unit-test' } }))
+
+    const conv = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: `e2e-notes-preview-${Date.now()}`,
+      title: 'IPC 预览测试对话',
+      messages: [
+        { role: 'user', content: '什么是 CSRF？' },
+        { role: 'assistant', content: 'CSRF 是跨站请求伪造……' }
+      ]
+    })
+
+    const manifest = JSON.stringify({
+      format: 'folder',
+      title: 'CSRF 合集',
+      topic_slug: 'csrf',
+      files: [
+        { rel_path: 'README.md', content: '# CSRF 合集\n\n索引' },
+        { rel_path: '01-overview.md', content: '# Overview\n\n总览' },
+        { rel_path: '02-defenses.md', content: '# Defenses\n\n防御' }
+      ]
+    })
+    const realFetch = global.fetch
+    global.fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    try {
+      const result = await invokeHandler('notes:preview', {
+        conversationIds: [conv.id],
+        format: 'folder'
+      })
+      assertEqual(result.success, true, 'preview success')
+      assertEqual(result.data.format, 'folder', 'preview resolves the folder shape')
+      assertEqual(result.data.json.files.length, 3, 'three files previewed')
+      const readme = result.data.json.files.find((f) => f.rel_path === 'README.md')
+      if (!readme) throw new Error('README missing from preview')
+      const first = result.data.json.files.find((f) => f.rel_path === '01-overview.md')
+      if (!first.content.includes('|:---|---:|')) {
+        throw new Error('bottom navigation missing from the previewed folder doc')
+      }
+      if (readme.content.includes('|:---|---:|')) {
+        throw new Error('README must never carry bottom navigation')
+      }
+      if (fs.readdirSync(previewDir).length !== 0) {
+        throw new Error('preview must not write anything to disk')
+      }
+    } finally {
+      fs.rmSync(previewDir, { recursive: true, force: true })
+      global.fetch = realFetch
+    }
   })
 
   await test('notes:generate happy path writes a markdown file via stubbed AI', async () => {

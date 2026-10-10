@@ -159,7 +159,7 @@
           <el-select v-model="settingsStore.noteDefaultFormat" style="max-width: 200px">
             <el-option v-for="f in noteFormatOptions" :key="f.value" :label="f.label" :value="f.value" />
           </el-select>
-          <span class="tip">{{ $t('settings.knowledgeNoteFormatTip') }}（{{ $t('knowledgeNotes.dialog.phase1FormatTip') }}）</span>
+          <span class="tip">{{ $t('settings.knowledgeNoteFormatTip') }}（{{ $t('knowledgeNotes.dialog.formatTip') }}）</span>
         </el-form-item>
         <el-form-item :label="$t('settings.knowledgeNoteAutoPush')">
           <el-switch v-model="settingsStore.noteGitAutoPush" />

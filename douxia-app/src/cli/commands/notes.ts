@@ -31,7 +31,7 @@ function mapGenerateError(err: any): CliError {
     )
   }
   if (msg.startsWith('FORMAT_UNSUPPORTED')) {
-    return new CliError('USAGE', 'format not supported yet (Phase 1 supports auto/single)')
+    return new CliError('USAGE', 'unknown output format (expected auto|brief|single|folder)')
   }
   if (msg.startsWith('CONVERSATION_NOT_FOUND')) {
     return new CliError('IO', 'conversation not found or deleted')
