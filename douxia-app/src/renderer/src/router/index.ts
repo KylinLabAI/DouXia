@@ -44,6 +44,11 @@ const router = createRouter({
       component: () => import('@/views/KnowledgeCards.vue')
     },
     {
+      path: '/manage/notes',
+      name: 'knowledge-notes',
+      component: () => import('@/views/KnowledgeNotes.vue')
+    },
+    {
       path: '/manage/cleanup',
       name: 'cleanup',
       component: () => import('@/views/SmartCleanup.vue')
