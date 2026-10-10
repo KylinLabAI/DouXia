@@ -79,10 +79,12 @@ contextBridge.exposeInMainWorld('api', {
     clearDefaultDir: () => ipcRenderer.invoke('export:clear-default-dir')
   },
 
-  // Knowledge notes (Phase 1: local generation)
+  // Knowledge notes (Phase 1: local generation, Phase 2: three shapes + preview)
   notes: {
     generate: (req: { conversationIds: string[]; format?: string }) =>
       ipcRenderer.invoke('notes:generate', req),
+    preview: (req: { conversationIds: string[]; format?: string }) =>
+      ipcRenderer.invoke('notes:preview', req),
     configGet: () => ipcRenderer.invoke('notes:config-get'),
     configSet: (entries: Record<string, string | boolean>) =>
       ipcRenderer.invoke('notes:config-set', entries),

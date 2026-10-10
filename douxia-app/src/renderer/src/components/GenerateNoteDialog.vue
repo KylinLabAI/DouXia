@@ -17,9 +17,15 @@ const { t } = useI18n()
 const settings = useSettingsStore()
 
 const generating = ref(false)
+const previewing = ref(false)
 const format = ref<string>('auto')
 const autoPush = ref(false)
 const noteFolder = ref<string>('')
+
+const previewVisible = ref(false)
+const previewFormat = ref('')
+const previewFiles = ref<{ rel_path: string; content: string }[]>([])
+const previewActive = ref('')
 
 const visible = computed({
   get: () => props.modelValue,
@@ -29,17 +35,66 @@ const visible = computed({
 watch(
   () => props.modelValue,
   async (open) => {
-    if (!open) return
+    // Close (or reset on next open) the preview panel together with the dialog.
+    if (!open) {
+      resetPreview()
+      return
+    }
     await settings.loadNoteSettings()
     noteFolder.value = settings.noteLocalFolder
-    format.value = ['auto', 'single'].includes(settings.noteDefaultFormat)
+    format.value = ['auto', 'brief', 'single', 'folder'].includes(settings.noteDefaultFormat)
       ? settings.noteDefaultFormat
       : 'auto'
     autoPush.value = settings.noteGitAutoPush
+    resetPreview()
   }
 )
 
 const errorText = ref('')
+
+function resetPreview() {
+  previewVisible.value = false
+  previewFormat.value = ''
+  previewFiles.value = []
+  previewActive.value = ''
+}
+
+function showError(code?: string, message?: string) {
+  const known: Record<string, string> = {
+    NOTE_FOLDER_NOT_SET: t('knowledgeNotes.dialog.folderRequired'),
+    AI_NOT_CONFIGURED: t('knowledgeNotes.dialog.aiNotConfigured'),
+    CONVERSATION_NOT_FOUND: t('knowledgeNotes.dialog.conversationNotFound'),
+    FORMAT_UNSUPPORTED: t('knowledgeNotes.dialog.formatUnsupported'),
+    WRITE_FAILED: t('knowledgeNotes.dialog.writeFailed'),
+    AI_ERROR: t('knowledgeNotes.dialog.aiFailed')
+  }
+  errorText.value = (code && known[code]) || message || t('knowledgeNotes.dialog.aiFailed')
+  ElMessage.error(errorText.value)
+}
+
+async function handlePreview() {
+  if (!props.conversationIds.length) return
+  previewing.value = true
+  errorText.value = ''
+  try {
+    const result = await window.api.notes.preview({
+      conversationIds: [...props.conversationIds],
+      format: format.value
+    })
+    if (!result.success || !result.data?.json) {
+      showError(result.error?.code, result.error?.message)
+      return
+    }
+    previewFormat.value = result.data.format
+    previewFiles.value = result.data.json.files
+    previewActive.value = previewFiles.value[0]?.rel_path ?? ''
+    previewVisible.value = true
+  } catch (err: any) {
+    showError(undefined, err?.message)
+  } finally {
+    previewing.value = false
+  }
+}
 
 async function handleGenerate() {
   if (!noteFolder.value) {
@@ -67,21 +122,10 @@ async function handleGenerate() {
       }
       visible.value = false
     } else {
-      const code = result.error?.code
-      const known: Record<string, string> = {
-        NOTE_FOLDER_NOT_SET: t('knowledgeNotes.dialog.folderRequired'),
-        AI_NOT_CONFIGURED: t('knowledgeNotes.dialog.aiNotConfigured'),
-        CONVERSATION_NOT_FOUND: t('knowledgeNotes.dialog.conversationNotFound'),
-        FORMAT_UNSUPPORTED: t('knowledgeNotes.dialog.formatUnsupported'),
-        WRITE_FAILED: t('knowledgeNotes.dialog.writeFailed'),
-        AI_ERROR: t('knowledgeNotes.dialog.aiFailed')
-      }
-      errorText.value = known[code as string] || result.error?.message || t('knowledgeNotes.dialog.aiFailed')
-      ElMessage.error(errorText.value)
+      showError(result.error?.code, result.error?.message)
     }
   } catch (err: any) {
-    errorText.value = err?.message || t('knowledgeNotes.dialog.aiFailed')
-    ElMessage.error(errorText.value)
+    showError(undefined, err?.message)
   } finally {
     generating.value = false
   }
@@ -97,12 +141,12 @@ async function handleGenerate() {
     <el-form label-width="110px" @submit.prevent>
       <el-form-item :label="t('knowledgeNotes.dialog.formatLabel')">
         <el-radio-group v-model="format" :disabled="generating">
-          <el-radio value="auto">{{ t('knowledgeNotes.formatOptions.auto') }}</el-radio>
-          <el-radio value="single">{{ t('knowledgeNotes.formatOptions.single') }}</el-radio>
-          <el-radio value="brief" disabled>{{ t('knowledgeNotes.formatOptions.brief') }}</el-radio>
-          <el-radio value="folder" disabled>{{ t('knowledgeNotes.formatOptions.folder') }}</el-radio>
+          <el-radio value="auto" data-testid="format-option-auto">{{ t('knowledgeNotes.formatOptions.auto') }}</el-radio>
+          <el-radio value="brief" data-testid="format-option-brief">{{ t('knowledgeNotes.formatOptions.brief') }}</el-radio>
+          <el-radio value="single" data-testid="format-option-single">{{ t('knowledgeNotes.formatOptions.single') }}</el-radio>
+          <el-radio value="folder" data-testid="format-option-folder">{{ t('knowledgeNotes.formatOptions.folder') }}</el-radio>
         </el-radio-group>
-        <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.phase1FormatTip') }}</div>
+        <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.formatTip') }}</div>
       </el-form-item>
 
       <el-form-item :label="t('knowledgeNotes.dialog.targetDir')">
@@ -117,11 +161,26 @@ async function handleGenerate() {
     </el-form>
 
     <template #footer>
+      <el-button data-testid="generate-note-preview" :loading="previewing" :disabled="generating" @click="handlePreview">
+        {{ t('knowledgeNotes.dialog.preview') }}
+      </el-button>
       <el-button @click="visible = false" :disabled="generating">{{ t('common.cancel') }}</el-button>
       <el-button data-testid="generate-note-confirm" type="primary" :loading="generating" :disabled="!noteFolder" @click="handleGenerate">
         {{ generating ? t('knowledgeNotes.dialog.generating') : t('knowledgeNotes.dialog.confirm') }}
       </el-button>
     </template>
+  </el-dialog>
+
+  <el-dialog v-model="previewVisible" data-testid="generate-note-preview-dialog" :title="t('knowledgeNotes.dialog.previewTitle')" width="680px">
+    <p class="notes-dialog-hint">
+      {{ t('knowledgeNotes.dialog.previewFormat', { format: t(`knowledgeNotes.formatOptions.${previewFormat}`) }) }}
+    </p>
+    <el-tabs v-if="previewFiles.length" v-model="previewActive">
+      <el-tab-pane v-for="file in previewFiles" :key="file.rel_path" :label="file.rel_path" :name="file.rel_path">
+        <pre class="notes-preview-body">{{ file.content }}</pre>
+      </el-tab-pane>
+    </el-tabs>
+    <p v-else class="notes-dialog-warn">{{ t('knowledgeNotes.dialog.previewEmpty') }}</p>
   </el-dialog>
 </template>
 
@@ -143,5 +202,17 @@ async function handleGenerate() {
   color: #e6a23c;
   font-size: 12px;
   margin-top: 4px;
+}
+.notes-preview-body {
+  max-height: 420px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  background: #f5f7fa;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

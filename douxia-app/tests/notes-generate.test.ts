@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
@@ -21,7 +21,7 @@ vi.mock('../src/shared/logger', () => ({
   clog: vi.fn()
 }))
 
-import { generateNote } from '../src/main/notes/generate'
+import { generateNote, previewNote } from '../src/main/notes/generate'
 import { buildSystemPrompt, USER_TASK_INSTRUCTION } from '../src/main/notes/skill'
 
 const manifestContent = (relPath = 'note.md') =>
@@ -31,32 +31,45 @@ const manifestContent = (relPath = 'note.md') =>
     files: [{ rel_path: relPath, content: '# 测试笔记\n\n正文' }]
   })
 
+// Plan §4.2 folder shape: README index + numbered documents, no bottom nav
+// (the app appends it deterministically).
+const folderManifestContent = () =>
+  JSON.stringify({
+    format: 'folder',
+    title: '主题合集',
+    topic_slug: 'folder-topic',
+    files: [
+      { rel_path: 'README.md', content: '# 主题合集\n\n阅读路径索引' },
+      { rel_path: '01-overview.md', content: '# Overview\n\n总览正文' },
+      { rel_path: '02-deep-dive.md', content: '# Deep Dive\n\n深入正文' }
+    ]
+  })
+
 const tmpDirs: string[] = []
+let outDir: string
+
+beforeEach(() => {
+  Object.keys(settings).forEach((k) => delete settings[k])
+  Object.keys(conversations).forEach((k) => delete conversations[k])
+  callAiMock.mockReset()
+  outDir = mkdtempSync(join(tmpdir(), 'douxia-notes-test-'))
+  tmpDirs.push(outDir)
+  settings['note_local_folder'] = outDir
+  conversations['c1'] = {
+    id: 'c1',
+    title: '测试对话',
+    messages: [
+      { role: 'user', content: '问题一', seq_order: 0 },
+      { role: 'assistant', content: '回答一', seq_order: 1 }
+    ]
+  }
+})
+
+afterAll(() => {
+  for (const d of tmpDirs) rmSync(d, { recursive: true, force: true })
+})
 
 describe('generateNote', () => {
-  let outDir: string
-
-  beforeEach(() => {
-    Object.keys(settings).forEach((k) => delete settings[k])
-    Object.keys(conversations).forEach((k) => delete conversations[k])
-    callAiMock.mockReset()
-    outDir = mkdtempSync(join(tmpdir(), 'douxia-notes-test-'))
-    tmpDirs.push(outDir)
-    settings['note_local_folder'] = outDir
-    conversations['c1'] = {
-      id: 'c1',
-      title: '测试对话',
-      messages: [
-        { role: 'user', content: '问题一', seq_order: 0 },
-        { role: 'assistant', content: '回答一', seq_order: 1 }
-      ]
-    }
-  })
-
-  afterAll(() => {
-    for (const d of tmpDirs) rmSync(d, { recursive: true, force: true })
-  })
-
   it('writes the AI-produced markdown file into the note folder', async () => {
     callAiMock.mockResolvedValue({ content: manifestContent() })
 
@@ -115,7 +128,7 @@ describe('generateNote', () => {
     expect(existsSync('/tmp/absolute.md')).toBe(false)
   })
 
-  it('treats a multi-file manifest as invalid (Phase 1 is single-doc) and falls back', async () => {
+  it('treats a multi-file manifest without a declared format as single-doc and falls back', async () => {
     callAiMock.mockResolvedValue({
       content: JSON.stringify({
         title: 't',
@@ -181,13 +194,10 @@ describe('generateNote', () => {
     )
   })
 
-  it('throws FORMAT_UNSUPPORTED for brief/folder formats', async () => {
-    await expect(generateNote({ conversationIds: ['c1'], format: 'brief' })).rejects.toThrow(
-      'FORMAT_UNSUPPORTED'
-    )
-    await expect(generateNote({ conversationIds: ['c1'], format: 'folder' })).rejects.toThrow(
-      'FORMAT_UNSUPPORTED'
-    )
+  it('throws FORMAT_UNSUPPORTED for an unknown format', async () => {
+    await expect(
+      generateNote({ conversationIds: ['c1'], format: 'markdown' as never })
+    ).rejects.toThrow('FORMAT_UNSUPPORTED')
     expect(callAiMock).not.toHaveBeenCalled()
   })
 
@@ -208,14 +218,132 @@ describe('generateNote', () => {
 
     expect(result.written[0]).toBe(join(outDir, 'note.md'))
   })
+
+  it('generates a brief note as a single markdown file', async () => {
+    settings['note_subdir_by_topic'] = 'false'
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        format: 'brief',
+        title: '简报笔记',
+        topic_slug: 'brief-topic',
+        files: [{ rel_path: 'brief.md', content: '# 简报笔记\n\n要点' }]
+      })
+    })
+
+    const result = await generateNote({ conversationIds: ['c1'], format: 'brief' })
+
+    expect(result.format).toBe('brief')
+    expect(result.written).toEqual([join(outDir, 'brief.md')])
+    expect(result.errors).toEqual([])
+  })
+
+  it('writes a folder guide with README, numbered docs and bottom navigation', async () => {
+    settings['note_subdir_by_topic'] = 'false'
+    callAiMock.mockResolvedValue({ content: folderManifestContent() })
+
+    const result = await generateNote({ conversationIds: ['c1'], format: 'folder' })
+
+    expect(result.format).toBe('folder')
+    expect(result.written).toHaveLength(3)
+
+    const readme = readFileSync(join(outDir, 'README.md'), 'utf-8')
+    const first = readFileSync(join(outDir, '01-overview.md'), 'utf-8')
+    const last = readFileSync(join(outDir, '02-deep-dive.md'), 'utf-8')
+
+    // README carries the reading path, never the navigation block.
+    expect(readme).toContain('# 主题合集')
+    expect(readme).not.toContain('|:---|---:|')
+    // First numbered doc links back to README and forward to the next doc.
+    expect(first).toContain('| [← Back to README](README.md) | [Next: Deep Dive →](02-deep-dive.md) |')
+    expect(first.trimEnd().endsWith('|:---|---:|')).toBe(true)
+    // Last numbered doc links back to README.
+    expect(last).toContain('| [← Previous: Overview](01-overview.md) | [Back to README →](README.md) |')
+  })
+
+  it('lets the auto shape follow the model-declared folder format', async () => {
+    settings['note_subdir_by_topic'] = 'false'
+    callAiMock.mockResolvedValue({ content: folderManifestContent() })
+
+    const result = await generateNote({ conversationIds: ['c1'] })
+
+    expect(result.format).toBe('folder')
+    expect(result.written).toHaveLength(3)
+    expect(existsSync(join(outDir, '01-overview.md'))).toBe(true)
+  })
+
+  it('rejects a folder manifest that is missing README.md and falls back', async () => {
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        format: 'folder',
+        title: 't',
+        topic_slug: 'x',
+        files: [{ rel_path: '01-only.md', content: '# Only' }]
+      })
+    })
+
+    const result = await generateNote({ conversationIds: ['c1'], format: 'folder' })
+
+    expect(result.errors).toContain('AI_JSON_PARSE_FALLBACK')
+    expect(existsSync(join(outDir, '01-only.md'))).toBe(false)
+  })
+})
+
+describe('previewNote (plan §6 notes:preview)', () => {
+  it('returns the manifest without touching disk and without needing a folder', async () => {
+    delete settings['note_local_folder']
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+
+    const result = await previewNote({ conversationIds: ['c1'], format: 'single' })
+
+    expect(result.format).toBe('single')
+    expect(result.json?.files.map((f) => f.rel_path)).toEqual(['note.md'])
+    expect(result.json?.files[0].content).toContain('# 测试笔记')
+    expect(readdirSync(outDir)).toEqual([])
+  })
+
+  it('applies bottom navigation to a folder preview', async () => {
+    callAiMock.mockResolvedValue({ content: folderManifestContent() })
+
+    const result = await previewNote({ conversationIds: ['c1'], format: 'folder' })
+
+    expect(result.format).toBe('folder')
+    const byPath = Object.fromEntries(result.json!.files.map((f) => [f.rel_path, f.content]))
+    expect(byPath['01-overview.md']).toContain('|:---|---:|')
+    expect(byPath['README.md']).not.toContain('|:---|---:|')
+    expect(readdirSync(outDir)).toEqual([])
+  })
+
+  it('reports a parse fallback instead of writing raw output', async () => {
+    callAiMock.mockResolvedValue({ content: '不是 JSON' })
+
+    const result = await previewNote({ conversationIds: ['c1'] })
+
+    expect(result.json).toBeNull()
+    expect(result.errors).toContain('AI_JSON_PARSE_FALLBACK')
+    expect(readdirSync(outDir)).toEqual([])
+  })
 })
 
 describe('buildSystemPrompt embeds the skill and the JSON contract', () => {
-  it('contains skill markers, the single-doc template and the contract', () => {
+  it('contains skill markers, the format references and the contract', () => {
     const prompt = buildSystemPrompt()
     expect(prompt).toContain('Create Knowledge Doc')
     expect(prompt).toContain('Single Doc Format')
     expect(prompt).toContain('输出契约')
     expect(prompt).toContain('"rel_path"')
+    // auto folds all three format references into one round (plan §4.3)
+    expect(prompt).toContain('## Folder Naming')
+    expect(prompt).toContain('## Depth Rules')
+  })
+
+  it('loads only the requested format reference for an explicit shape', () => {
+    const folder = buildSystemPrompt('folder')
+    expect(folder).toContain('## Folder Naming')
+    expect(folder).not.toContain('## Depth Rules')
+    expect(folder).toContain('bottom_nav_required')
+
+    const brief = buildSystemPrompt('brief')
+    expect(brief).toContain('## Depth Rules')
+    expect(brief).not.toContain('## Folder Naming')
   })
 })

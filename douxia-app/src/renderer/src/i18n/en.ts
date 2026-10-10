@@ -288,7 +288,7 @@ export default {
       title: 'Generate Knowledge Note',
       sourceCount: '{count} conversation(s) will be sent to AI to generate a note',
       formatLabel: 'Output format',
-      phase1FormatTip: 'Phase 1 supports Auto/Single doc only; other formats coming soon',
+      formatTip: 'All three formats are supported; Auto is decided by the AI from the content',
       targetDir: 'Save to',
       targetDirPlaceholder: 'Not set (choose a folder in Settings → Knowledge Notes first)',
       folderRequired: 'Choose a note folder in Settings → Knowledge Notes first',
@@ -296,12 +296,16 @@ export default {
       autoPushPhase1Tip: 'Push to the Git repo after generation (Phase 1: not applied yet)',
       confirm: 'Generate',
       generating: 'Generating…',
+      preview: 'Preview',
+      previewTitle: 'Generation preview',
+      previewFormat: 'Format: {format} (nothing written to disk yet)',
+      previewEmpty: 'The AI returned nothing previewable',
       success: '{count} file(s) written: {path}',
       aiFailed: 'AI generation failed',
       writeFailed: 'Failed to write files',
       aiNotConfigured: 'Configure the AI service in Settings first',
       conversationNotFound: 'Conversation not found or deleted',
-      formatUnsupported: 'Format not supported (Phase 1 supports single doc only)'
+      formatUnsupported: 'Unknown output format'
     }
   },
   prompts: {

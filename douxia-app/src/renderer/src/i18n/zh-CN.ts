@@ -288,7 +288,7 @@ export default {
       title: '生成知识笔记',
       sourceCount: '将把 {count} 条对话交给 AI 生成知识笔记',
       formatLabel: '输出格式',
-      phase1FormatTip: '第一阶段仅支持「智能选择/单文档」，其余格式即将支持',
+      formatTip: '三种格式均已支持；「智能选择」由 AI 根据内容自动判断',
       targetDir: '保存目录',
       targetDirPlaceholder: '未设置（请先在 设置 → 知识笔记 中选择目录）',
       folderRequired: '请先在 设置 → 知识笔记 中选择笔记目录',
@@ -296,12 +296,16 @@ export default {
       autoPushPhase1Tip: '生成后自动推送到 Git 仓库（第一阶段暂不生效）',
       confirm: '生成',
       generating: '正在生成…',
+      preview: '预览',
+      previewTitle: '生成预览',
+      previewFormat: '格式：{format}（尚未写入磁盘）',
+      previewEmpty: 'AI 未返回可预览的内容',
       success: '已生成 {count} 个文件：{path}',
       aiFailed: 'AI 生成失败',
       writeFailed: '文件写入失败',
       aiNotConfigured: '请先在设置中配置 AI 服务',
       conversationNotFound: '对话不存在或已被删除',
-      formatUnsupported: '该格式暂不支持（第一阶段仅支持单文档）'
+      formatUnsupported: '未知的输出格式'
     }
   },
   prompts: {
