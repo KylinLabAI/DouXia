@@ -128,6 +128,54 @@
     </el-card>
 
     <el-card shadow="never" class="settings-section">
+      <template #header>{{ $t('settings.knowledgeNote') }}</template>
+      <el-form label-width="120px">
+        <el-form-item :label="$t('settings.knowledgeNoteFolder')">
+          <div class="db-path-row">
+            <el-input
+              v-model="settingsStore.noteLocalFolder"
+              readonly
+              :placeholder="$t('settings.knowledgeNoteFolderPlaceholder')"
+              style="max-width: 400px"
+            />
+            <el-button @click="changeNoteFolder">{{ $t('settings.selectDir') }}</el-button>
+            <el-button
+              v-if="settingsStore.noteLocalFolder"
+              type="danger"
+              plain
+              @click="clearNoteFolder"
+            >{{ $t('settings.clearDir') }}</el-button>
+          </div>
+          <div class="tip">{{ $t('settings.knowledgeNoteFolderTip') }}</div>
+        </el-form-item>
+        <el-form-item :label="$t('settings.knowledgeNoteRepoUrl')">
+          <el-input
+            v-model="settingsStore.noteRepoUrl"
+            :placeholder="$t('settings.knowledgeNoteRepoUrlPlaceholder')"
+            style="max-width: 400px"
+          />
+        </el-form-item>
+        <el-form-item :label="$t('settings.knowledgeNoteFormat')">
+          <el-select v-model="settingsStore.noteDefaultFormat" style="max-width: 200px">
+            <el-option v-for="f in noteFormatOptions" :key="f.value" :label="f.label" :value="f.value" />
+          </el-select>
+          <span class="tip">{{ $t('settings.knowledgeNoteFormatTip') }}（{{ $t('knowledgeNotes.dialog.phase1FormatTip') }}）</span>
+        </el-form-item>
+        <el-form-item :label="$t('settings.knowledgeNoteAutoPush')">
+          <el-switch v-model="settingsStore.noteGitAutoPush" />
+          <span class="tip">{{ $t('settings.knowledgeNoteAutoPushTip') }}</span>
+        </el-form-item>
+        <el-form-item :label="$t('settings.knowledgeNoteSubdir')">
+          <el-switch v-model="settingsStore.noteSubdirByTopic" />
+          <span class="tip">{{ $t('settings.knowledgeNoteSubdirTip') }}</span>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" @click="saveKnowledgeNoteSettings">{{ $t('settings.save') }}</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never" class="settings-section">
       <template #header>{{ $t('settings.lanShare') }}</template>
       <el-form label-width="120px">
         <el-form-item :label="$t('settings.shareStatus')">
@@ -196,6 +244,12 @@ const shareUrl = ref('')
 const exportDefaultDir = ref('')
 const exportDirIsCustom = ref(false)
 const currentLocale = ref(getLocale())
+const noteFormatOptions = computed(() => [
+  { value: 'auto', label: t('knowledgeNotes.formatOptions.auto') },
+  { value: 'brief', label: t('knowledgeNotes.formatOptions.brief') },
+  { value: 'single', label: t('knowledgeNotes.formatOptions.single') },
+  { value: 'folder', label: t('knowledgeNotes.formatOptions.folder') }
+])
 const logLevel = ref('INFO')
 const logLevels = [
   { value: 'TRACE', label: 'TRACE' },
@@ -301,6 +355,26 @@ async function restoreExportDefault() {
   await window.api.export.clearDefaultDir()
   await loadExportDir()
   ElMessage.success(t('settings.exportDirCleared'))
+}
+
+async function changeNoteFolder() {
+  const result = await window.api.notes.pickFolder()
+  if (result.success && result.data) {
+    settingsStore.noteLocalFolder = result.data
+  }
+}
+
+function clearNoteFolder() {
+  settingsStore.noteLocalFolder = ''
+}
+
+async function saveKnowledgeNoteSettings() {
+  const result = await settingsStore.saveNoteSettings()
+  if (result.success) {
+    ElMessage.success(t('settings.knowledgeNoteSaved'))
+  } else {
+    ElMessage.error(result.error?.message || t('common.failed'))
+  }
 }
 
 async function loadDbStats() {
@@ -414,6 +488,7 @@ onMounted(async () => {
   loadShareStatus()
   loadExportDir()
   loadLogLevel()
+  settingsStore.loadNoteSettings()
   // Run after loadSettings() so getAll()/decryptSecret has populated
   // getSecretStorageStatus().decryptFailed before we read the health signal.
   await loadSecretHealth()
