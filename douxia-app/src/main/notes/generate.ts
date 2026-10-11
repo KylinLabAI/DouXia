@@ -38,6 +38,37 @@ export const NOTE_DEFAULTS: Record<NoteKey, string> = {
 
 export type { NoteFormat, NoteManifest, NoteShape } from './format'
 
+// Plan §12.4 progress events — injected via callback so generate.ts stays free
+// of any BrowserWindow dependency: the IPC layer hands in a sender-backed
+// callback (renderer receives `notes:on-progress`), the CLI omits it.
+export type NoteProgressPhase = 'merge' | 'ai' | 'write' | 'git'
+
+export interface NoteProgressEvent {
+  phase: NoteProgressPhase
+  /** Requested conversation ids the run covers (renderer keys its state on these). */
+  ids: string[]
+  done: number
+  total: number
+  label: string
+}
+
+const NOTE_PROGRESS_LABELS: Record<NoteProgressPhase, string> = {
+  merge: '合并消息中…',
+  ai: 'AI 生成中…',
+  write: '写入文件中…',
+  git: '提交 Git 中…'
+}
+
+function emitProgress(
+  req: GenerateRequest,
+  phase: NoteProgressPhase,
+  ids: string[],
+  done: number,
+  total: number
+): void {
+  req.onProgress?.({ phase, ids, done, total, label: NOTE_PROGRESS_LABELS[phase] })
+}
+
 export interface GenerateRequest {
   conversationIds: string[]
   format?: NoteFormat
@@ -47,6 +78,8 @@ export interface GenerateRequest {
   autoPush?: boolean
   /** Existing `generated_notes.id` to UPDATE instead of inserting a new row (regenerate, plan §5 避免重复). */
   recordId?: number
+  /** §12.4 progress sink (GUI IPC layer); absent for CLI runs. */
+  onProgress?: (event: NoteProgressEvent) => void
 }
 
 export interface GenerateResult {
@@ -57,6 +90,8 @@ export interface GenerateResult {
   noteId?: number
   /** Result of the optional Git sync (null-ish when nothing was written). */
   git?: GitSyncResult
+  /** The conversation ids that actually existed (plan §6 — lets callers settle per-id state). */
+  conversationIds: string[]
 }
 
 export interface PreviewResult {
@@ -159,6 +194,7 @@ export async function buildNoteManifest(req: GenerateRequest): Promise<BuildOutc
   // One fetch per id: existence filter and the merged transcript come from the
   // same rows (previously getConversation ran 2×/id here + again in generateNote).
   const ids = [...new Set(req.conversationIds || [])]
+  emitProgress(req, 'merge', ids, 0, ids.length)
   const conversations = ids
     .map((id) => getConversation(id))
     .filter((c): c is NonNullable<typeof c> => c !== null)
@@ -173,10 +209,13 @@ export async function buildNoteManifest(req: GenerateRequest): Promise<BuildOutc
   })
 
   const merged = mergeConversationList(conversations)
+  emitProgress(req, 'merge', ids, found.length, ids.length)
   const systemPrompt = buildSystemPrompt(requested)
   const userPrompt = `${mergedPromptText(merged)}\n\n${USER_TASK_INSTRUCTION}`
 
+  emitProgress(req, 'ai', ids, 0, 1)
   const outcome = await callAiForManifest(systemPrompt, userPrompt, requested)
+  emitProgress(req, 'ai', ids, 1, 1)
   const errors = missing.map((id) => `CONVERSATION_NOT_FOUND: ${id}`)
   if (!outcome.manifest) return { ...outcome, errors, conversationIds: found, merged }
 
@@ -210,6 +249,7 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
   const folder = req.overrideFolder || getSetting('note_local_folder')
   if (!folder) throw new Error('NOTE_FOLDER_NOT_SET')
 
+  const progressIds = [...new Set(req.conversationIds || [])]
   const start = Date.now()
   const outcome = await buildNoteManifest(req)
   const written: string[] = []
@@ -226,6 +266,7 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
     // only when the model returned nothing usable.
     const fallbackName = `${sanitizeSlug(title)}_raw.md`
     const target = join(folder, fallbackName)
+    emitProgress(req, 'write', progressIds, 0, 1)
     try {
       mkdirSync(folder, { recursive: true })
       writeFileSync(target, outcome.raw || mergedPromptText(merged), 'utf-8')
@@ -235,6 +276,7 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
     } catch (err: any) {
       throw new Error(`WRITE_FAILED: ${err.message}`)
     }
+    emitProgress(req, 'write', progressIds, 1, 1)
   } else {
     // Unset/empty ⇒ default true (plan §3) — same resolution as notes:config-get.
     const subdirByTopic = (getSetting('note_subdir_by_topic') || NOTE_DEFAULTS.note_subdir_by_topic) === 'true'
@@ -249,7 +291,10 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
     }
 
     // `rel_path` was already normalized + made absolute-relative by prepareFiles.
-    for (const file of outcome.manifest.files) {
+    const files = outcome.manifest.files
+    emitProgress(req, 'write', progressIds, 0, files.length)
+    let processed = 0
+    for (const file of files) {
       const target = join(baseDir, file.rel_path)
       try {
         mkdirSync(dirname(target), { recursive: true })
@@ -258,6 +303,7 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
       } catch (err: any) {
         errors.push(`WRITE_FAILED: ${file.rel_path}: ${err.message}`)
       }
+      emitProgress(req, 'write', progressIds, ++processed, files.length)
     }
   }
 
@@ -301,12 +347,14 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
         : createGeneratedNote(recordData)
       noteId = record?.id
 
+      emitProgress(req, 'git', progressIds, 0, 1)
       git = await syncNoteRepo({
         dir: folder,
         files: written,
         message: record?.title ?? title,
         autoPush: req.autoPush
       })
+      emitProgress(req, 'git', progressIds, 1, 1)
       if (git.error) errors.push(git.error)
     }
     L.info('notes', 'generate: record/git done', {
@@ -332,5 +380,5 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
     status: errors.length ? 'error' : 'ok',
     duration_ms: Date.now() - start
   })
-  return { written, format: shape, errors, noteId, git }
+  return { written, format: shape, errors, noteId, git, conversationIds: outcome.conversationIds }
 }

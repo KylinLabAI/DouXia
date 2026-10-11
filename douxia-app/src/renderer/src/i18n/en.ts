@@ -39,6 +39,7 @@ export default {
     aiSummary: 'AI Summary',
     extractCard: 'Extract Card',
     generateNote: 'Generate Note',
+    notesBlockTitle: 'Generated Knowledge Notes',
     summaryGenerated: 'Summary generated',
     summaryFailed: 'Failed to generate summary',
     cardGenerated: 'Knowledge card created: {title}',
@@ -77,6 +78,9 @@ export default {
     generateNote: 'Generate Note',
     noteBadge: 'Notes·{count}',
     noteGeneratedTip: '{count} note(s) generated',
+    noteStateGenerating: 'Generating…',
+    noteStateError: 'Failed·Retry',
+    noteStateOutdated: 'Outdated',
     restore: 'Restore',
     title: 'Title',
     tagColumn: 'Tags',
@@ -334,7 +338,28 @@ export default {
       deleted: 'Note record deleted',
       deleteFailed: 'Failed to delete the note record',
       openFailed: 'Failed to open the folder',
+      openFileFailed: 'Failed to open the file',
       loadFailed: 'Failed to load note history'
+    },
+    progress: {
+      merge: 'Merging messages…',
+      ai: 'AI generating…',
+      write: 'Writing files…',
+      git: 'Committing to Git…'
+    },
+    progressShort: {
+      merge: 'Merge',
+      ai: 'AI',
+      write: 'Write',
+      git: 'Git'
+    },
+    state: {
+      generating: 'Generating…',
+      failed: 'Generation failed',
+      retry: 'Retry',
+      outdated: 'Outdated',
+      preview: 'Preview',
+      noteCount: '{count} note(s)'
     }
   },
   prompts: {

@@ -3,6 +3,7 @@ import { ref, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { useSettingsStore } from '@/stores/settings'
+import { useNotesStore, type NoteProgressEvent } from '@/stores/notes'
 
 const props = defineProps<{
   modelValue: boolean
@@ -18,6 +19,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const settings = useSettingsStore()
+const notes = useNotesStore()
 
 const generating = ref(false)
 const previewing = ref(false)
@@ -62,7 +64,7 @@ function resetPreview() {
   previewActive.value = ''
 }
 
-function showError(code?: string, message?: string) {
+function showError(code?: string, message?: string): string {
   const known: Record<string, string> = {
     NOTE_FOLDER_NOT_SET: t('knowledgeNotes.dialog.folderRequired'),
     AI_NOT_CONFIGURED: t('knowledgeNotes.dialog.aiNotConfigured'),
@@ -73,7 +75,28 @@ function showError(code?: string, message?: string) {
   }
   errorText.value = (code && known[code]) || message || t('knowledgeNotes.dialog.aiFailed')
   ElMessage.error(errorText.value)
+  return errorText.value
 }
+
+// §12.4 progress mask — this run's slice of the store's shared progress stream.
+const PHASES: NoteProgressEvent['phase'][] = ['merge', 'ai', 'write', 'git']
+const myProgress = computed<NoteProgressEvent | null>(() => {
+  const ev = notes.progress
+  if (!ev) return null
+  return ev.ids.some((id) => props.conversationIds.includes(id)) ? ev : null
+})
+const phaseIndex = (p: NoteProgressEvent['phase']) => PHASES.indexOf(p)
+const currentPhaseIndex = computed(() => (myProgress.value ? phaseIndex(myProgress.value.phase) : -1))
+const progressPercent = computed(() => {
+  const ev = myProgress.value
+  if (!ev || ev.total <= 0) return 0
+  return Math.min(100, Math.round((ev.done / ev.total) * 100))
+})
+const progressLabel = computed(() => {
+  const ev = myProgress.value
+  if (!ev) return ''
+  return ev.label || t(`knowledgeNotes.progress.${ev.phase}`)
+})
 
 async function handlePreview() {
   if (!props.conversationIds.length) return
@@ -104,8 +127,11 @@ async function handleGenerate() {
     ElMessage.error(t('knowledgeNotes.dialog.folderRequired'))
     return
   }
+  const runIds = [...props.conversationIds]
   generating.value = true
   errorText.value = ''
+  // §12.5: optimistic generating state + error state for these rows.
+  notes.beginRun(runIds)
   try {
     // Spread out of Vue's reactive proxy — ipcRenderer.invoke cannot clone proxies.
     const result = await window.api.notes.generate({
@@ -117,6 +143,14 @@ async function handleGenerate() {
     if (result.success) {
       const written = result.data.written as string[]
       const errs = (result.data.errors as string[]) || []
+      // Settle per-conversation error state: missing sources stay red, the rest clear.
+      notes.clearError(runIds)
+      for (const e of errs) {
+        const id = e.startsWith('CONVERSATION_NOT_FOUND: ') ? e.slice('CONVERSATION_NOT_FOUND: '.length) : ''
+        if (id && runIds.includes(id)) {
+          notes.markError(id, t('knowledgeNotes.dialog.conversationNotFound'))
+        }
+      }
       if (errs.length > 0) {
         // Partial failure / AI-JSON fallback — surface the codes (plan §4.4).
         ElMessage.warning(
@@ -127,13 +161,17 @@ async function handleGenerate() {
       }
       visible.value = false
       // Main records the note even on the JSON-fallback path — refresh the list badge.
+      await notes.refreshDocMap(runIds)
       emit('generated')
     } else {
-      showError(result.error?.code, result.error?.message)
+      const text = showError(result.error?.code, result.error?.message)
+      for (const id of runIds) notes.markError(id, text)
     }
   } catch (err: any) {
-    showError(undefined, err?.message)
+    const text = showError(undefined, err?.message)
+    for (const id of runIds) notes.markError(id, text)
   } finally {
+    notes.endRun(runIds)
     generating.value = false
   }
 }
@@ -141,34 +179,59 @@ async function handleGenerate() {
 
 <template>
   <el-dialog v-model="visible" data-testid="generate-note-dialog" :title="t('knowledgeNotes.dialog.title')" width="520px" :close-on-click-modal="!generating">
-    <p class="notes-dialog-hint">
-      {{ t('knowledgeNotes.dialog.sourceCount', { count: conversationIds.length }) }}
-      <template v-if="sourceMessageCount != null">
-        · {{ t('knowledgeNotes.dialog.sourceSize', { count: sourceMessageCount }) }}
-      </template>
-    </p>
+    <div class="notes-dialog-body">
+      <p class="notes-dialog-hint">
+        {{ t('knowledgeNotes.dialog.sourceCount', { count: conversationIds.length }) }}
+        <template v-if="sourceMessageCount != null">
+          · {{ t('knowledgeNotes.dialog.sourceSize', { count: sourceMessageCount }) }}
+        </template>
+      </p>
 
-    <el-form label-width="110px" @submit.prevent>
-      <el-form-item :label="t('knowledgeNotes.dialog.formatLabel')">
-        <el-radio-group v-model="format" :disabled="generating">
-          <el-radio value="auto" data-testid="format-option-auto">{{ t('knowledgeNotes.formatOptions.auto') }}</el-radio>
-          <el-radio value="brief" data-testid="format-option-brief">{{ t('knowledgeNotes.formatOptions.brief') }}</el-radio>
-          <el-radio value="single" data-testid="format-option-single">{{ t('knowledgeNotes.formatOptions.single') }}</el-radio>
-          <el-radio value="folder" data-testid="format-option-folder">{{ t('knowledgeNotes.formatOptions.folder') }}</el-radio>
-        </el-radio-group>
-        <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.formatTip') }}</div>
-      </el-form-item>
+      <el-form label-width="110px" @submit.prevent>
+        <el-form-item :label="t('knowledgeNotes.dialog.formatLabel')">
+          <el-radio-group v-model="format" :disabled="generating">
+            <el-radio value="auto" data-testid="format-option-auto">{{ t('knowledgeNotes.formatOptions.auto') }}</el-radio>
+            <el-radio value="brief" data-testid="format-option-brief">{{ t('knowledgeNotes.formatOptions.brief') }}</el-radio>
+            <el-radio value="single" data-testid="format-option-single">{{ t('knowledgeNotes.formatOptions.single') }}</el-radio>
+            <el-radio value="folder" data-testid="format-option-folder">{{ t('knowledgeNotes.formatOptions.folder') }}</el-radio>
+          </el-radio-group>
+          <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.formatTip') }}</div>
+        </el-form-item>
 
-      <el-form-item :label="t('knowledgeNotes.dialog.targetDir')">
-        <el-input :model-value="noteFolder || ''" readonly :placeholder="t('knowledgeNotes.dialog.targetDirPlaceholder')" />
-        <div v-if="!noteFolder" class="notes-dialog-warn">{{ t('knowledgeNotes.dialog.folderRequired') }}</div>
-      </el-form-item>
+        <el-form-item :label="t('knowledgeNotes.dialog.targetDir')">
+          <el-input :model-value="noteFolder || ''" readonly :placeholder="t('knowledgeNotes.dialog.targetDirPlaceholder')" />
+          <div v-if="!noteFolder" class="notes-dialog-warn">{{ t('knowledgeNotes.dialog.folderRequired') }}</div>
+        </el-form-item>
 
-      <el-form-item :label="t('knowledgeNotes.dialog.autoPush')">
-        <el-switch v-model="autoPush" :disabled="generating" />
-        <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.autoPushTip') }}</div>
-      </el-form-item>
-    </el-form>
+        <el-form-item :label="t('knowledgeNotes.dialog.autoPush')">
+          <el-switch v-model="autoPush" :disabled="generating" />
+          <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.autoPushTip') }}</div>
+        </el-form-item>
+      </el-form>
+
+      <!-- §12.4 progress mask: phase strip + el-progress + current phase label. -->
+      <div v-if="generating" class="notes-progress-mask" data-testid="notes-progress-mask">
+        <div class="notes-progress-steps">
+          <span
+            v-for="(p, i) in PHASES"
+            :key="p"
+            class="notes-progress-step"
+            :class="{ active: i === currentPhaseIndex, done: i < currentPhaseIndex }"
+            :data-testid="`notes-progress-step-${p}`"
+          >
+            <span class="notes-progress-dot" />
+            {{ t(`knowledgeNotes.progressShort.${p}`) }}
+          </span>
+        </div>
+        <el-progress
+          :percentage="progressPercent"
+          :indeterminate="!myProgress || myProgress.done === 0"
+          :duration="2"
+          :stroke-width="6"
+        />
+        <div class="notes-progress-label" data-testid="notes-progress-label">{{ progressLabel }}</div>
+      </div>
+    </div>
 
     <template #footer>
       <el-button data-testid="generate-note-preview" :loading="previewing" :disabled="generating" @click="handlePreview">
@@ -195,6 +258,51 @@ async function handleGenerate() {
 </template>
 
 <style scoped>
+.notes-dialog-body {
+  position: relative;
+}
+.notes-progress-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 4px;
+}
+.notes-progress-steps {
+  display: flex;
+  justify-content: space-between;
+}
+.notes-progress-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #c0c4cc;
+  font-size: 12px;
+  transition: color 0.2s;
+}
+.notes-progress-step.active {
+  color: #409eff;
+  font-weight: 600;
+}
+.notes-progress-step.done {
+  color: #67c23a;
+}
+.notes-progress-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.notes-progress-label {
+  text-align: center;
+  color: #303133;
+  font-size: 13px;
+}
 .notes-dialog-hint {
   margin: 0 0 16px;
   color: #606266;

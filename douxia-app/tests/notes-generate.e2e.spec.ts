@@ -270,3 +270,66 @@ test('生成知识笔记 supports the folder shape with README + bottom navigati
   expect(firstContent.trimEnd().endsWith('|:---|---:|')).toBe(true)
   expect(lastContent).toContain('| [← Previous: Overview](01-overview.md) | [Back to README →](README.md) |')
 })
+
+test('detail page lists the notes in a 已生成知识笔记 block (§12.3)', async () => {
+  test.setTimeout(60000)
+
+  // Navigate to the seeded conversation's detail page.
+  await page.evaluate((id: string) => {
+    window.location.hash = `#/manage/detail/${id}`
+  }, VENDOR_ID)
+  await page.waitForTimeout(1000)
+
+  const block = page.locator('[data-testid="detail-notes-block"]')
+  await expect(block).toBeVisible({ timeout: 15000 })
+
+  // Both prior generations produced one record each — the block lists them.
+  const items = page.locator('[data-testid="detail-note-item"]')
+  await expect(items.first()).toBeVisible({ timeout: 10000 })
+  expect(await items.count()).toBeGreaterThanOrEqual(1)
+
+  // Per-note row: title, format tag, folder and the four actions (§12.3).
+  // Text assertions stay locale-neutral (the e2e profile may run in English).
+  const firstItem = items.first()
+  await expect(firstItem.locator('[data-testid="detail-note-title"]')).toContainText('E2E')
+  const formatTag = (await firstItem.locator('.el-tag').first().textContent())?.trim()
+  expect(['单文档', '主题合集', '简报', '智能选择', 'Single doc', 'Topic folder', 'Brief', 'Auto']).toContain(formatTag)
+  await expect(firstItem).toContainText(noteDir)
+  await expect(firstItem.locator('[data-testid="detail-note-preview"]')).toBeVisible()
+  await expect(firstItem.locator('[data-testid="detail-note-regenerate"]')).toBeVisible()
+})
+
+test('list row flips to 需更新 after its source conversation changes (§12.5)', async () => {
+  test.setTimeout(60000)
+
+  // Mutate the seeded conversation's messages so the merged-prompt hash the
+  // note stored at generation time no longer matches, and bump updated_at
+  // past the note's created_at so the pre-filter lets the recompute run.
+  const mutated = await electronApp.evaluate((_electron: unknown, convId: string) => {
+    try {
+      const db = (globalThis as any).__douxia_db
+      db.prepare(
+        "UPDATE messages SET content = content || '（e2e 追加：内容已变化）' WHERE conversation_id = ?"
+      ).run(convId)
+      db.prepare(
+        "UPDATE conversations SET updated_at = datetime('now','localtime','+1 second') WHERE id = ?"
+      ).run(convId)
+      return null
+    } catch (e: any) {
+      return `mutate failed: ${e && e.message}`
+    }
+  }, VENDOR_ID)
+  expect(mutated, String(mutated)).toBeNull()
+
+  // Back to the list — a fresh mount refetches rows and re-queries the maps.
+  await page.evaluate(() => {
+    window.location.hash = '#/manage'
+  })
+  await page.waitForTimeout(1500)
+
+  const row = page.locator('.el-table__row').filter({ hasText: TITLE })
+  await expect(row).toBeVisible({ timeout: 15000 })
+  await expect(row.locator('[data-testid="note-state-outdated"]')).toBeVisible({ timeout: 15000 })
+  // The state machine is exclusive — the plain「已生成」badge yields to it.
+  await expect(row.locator('[data-testid="note-doc-badge"]')).toHaveCount(0)
+})

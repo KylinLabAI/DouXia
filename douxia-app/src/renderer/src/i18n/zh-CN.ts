@@ -39,6 +39,7 @@ export default {
     aiSummary: 'AI 摘要',
     extractCard: '提炼卡片',
     generateNote: '生成知识笔记',
+    notesBlockTitle: '已生成知识笔记',
     summaryGenerated: '摘要已生成',
     summaryFailed: '生成摘要失败',
     cardGenerated: '知识卡片已生成: {title}',
@@ -77,6 +78,9 @@ export default {
     generateNote: '生成知识笔记',
     noteBadge: '笔记·{count}',
     noteGeneratedTip: '已生成 {count} 篇知识笔记',
+    noteStateGenerating: '生成中…',
+    noteStateError: '生成失败·重试',
+    noteStateOutdated: '需更新',
     restore: '恢复',
     title: '标题',
     tagColumn: '标签',
@@ -333,7 +337,28 @@ export default {
       deleted: '已删除笔记记录',
       deleteFailed: '删除笔记记录失败',
       openFailed: '打开目录失败',
+      openFileFailed: '打开文件失败',
       loadFailed: '加载笔记历史失败'
+    },
+    progress: {
+      merge: '合并消息中…',
+      ai: 'AI 生成中…',
+      write: '写入文件中…',
+      git: '提交 Git 中…'
+    },
+    progressShort: {
+      merge: '合并',
+      ai: 'AI',
+      write: '写入',
+      git: 'Git'
+    },
+    state: {
+      generating: '生成中…',
+      failed: '生成失败',
+      retry: '重试',
+      outdated: '需更新',
+      preview: '预览',
+      noteCount: '共 {count} 篇'
     }
   },
   prompts: {

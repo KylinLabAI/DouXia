@@ -391,6 +391,33 @@ describe('generateNote', () => {
     expect(result.git?.error).toContain('GIT_NOT_A_REPO')
     expect(result.errors).toContain('GIT_NOT_A_REPO')
   })
+
+  it('streams merge → ai → write → git progress events with ids and labels (§12.4)', async () => {
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+    const events: { phase: string; ids: string[]; done: number; total: number; label: string }[] = []
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      onProgress: (e) => events.push(e)
+    })
+
+    const phases = events.map((e) => e.phase)
+    for (const p of ['merge', 'ai', 'write', 'git']) {
+      expect(phases).toContain(p)
+    }
+    // Phases never run backwards (merge → ai → write → git).
+    const order: Record<string, number> = { merge: 0, ai: 1, write: 2, git: 3 }
+    for (let i = 1; i < phases.length; i++) {
+      expect(order[phases[i]]).toBeGreaterThanOrEqual(order[phases[i - 1]])
+    }
+    // Every event carries the requested ids (renderer keys its state on them)…
+    expect(events.every((e) => e.ids.includes('c1'))).toBe(true)
+    // …a human-readable label and a coherent done/total ratio.
+    expect(events.every((e) => e.label.length > 0)).toBe(true)
+    expect(events.every((e) => e.total > 0 && e.done <= e.total)).toBe(true)
+    // The settle result now reports which conversations actually existed.
+    expect(result.conversationIds).toEqual(['c1'])
+  })
 })
 
 describe('previewNote (plan §6 notes:preview)', () => {

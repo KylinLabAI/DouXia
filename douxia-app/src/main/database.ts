@@ -1059,6 +1059,14 @@ export function getGeneratedNote(id: number): GeneratedNote | null {
   return row ? toGeneratedNote(row) : null
 }
 
+/** §12.5 outdated detection scans every note (the table is user-scale, not message-scale). */
+export function selectAllGeneratedNotes(): GeneratedNote[] {
+  const rows = db()
+    .prepare('SELECT * FROM generated_notes ORDER BY created_at DESC, id DESC')
+    .all() as GeneratedNoteRow[]
+  return rows.map(toGeneratedNote)
+}
+
 export function createGeneratedNote(data: {
   title: string
   format?: 'brief' | 'single' | 'folder'

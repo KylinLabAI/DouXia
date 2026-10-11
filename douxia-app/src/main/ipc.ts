@@ -4,7 +4,7 @@ import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "
 import { materializeAttachments } from "./attachments"
 import { ipcMain, BrowserView, BrowserWindow, app, dialog, shell } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'fs'
-import { join, dirname } from 'path'
+import { join, dirname, resolve } from 'path'
 import * as os from 'os'
 import { createHash } from 'crypto'
 import { v4 as uuidv4 } from 'uuid'
@@ -78,7 +78,15 @@ import {
   generateSnippet,
   batchExportMarkdown
 } from './export'
-import { generateNote, previewNote, NOTE_KEYS, NOTE_DEFAULTS, type GenerateRequest } from './notes/generate'
+import {
+  generateNote,
+  previewNote,
+  NOTE_KEYS,
+  NOTE_DEFAULTS,
+  type GenerateRequest,
+  type NoteProgressEvent
+} from './notes/generate'
+import { getNoteOutdatedMap, listNotesForConversation, withOutdated } from './notes/status'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
@@ -3603,6 +3611,18 @@ export function registerIpcHandlers(): void {
 
   const NOTE_BOOL_KEYS = ['note_git_auto_push', 'note_subdir_by_topic'] as const
 
+  // Plan §12.4: forward generate.ts phase events to the renderer as
+  // `notes:on-progress` (capture:import-progress pattern). The window is read
+  // at send time so a closed window degrades to a dropped event, not a crash.
+  const notesOnProgress = (event: NoteProgressEvent): void => {
+    try {
+      const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+      mainWindow?.webContents.send('notes:on-progress', event)
+    } catch {
+      // window destroyed mid-run — the settle (result/error) still reaches the caller
+    }
+  }
+
   const noteRequest = (req: {
     conversationIds: string[]
     format?: string
@@ -3613,7 +3633,8 @@ export function registerIpcHandlers(): void {
     ),
     format: (req?.format ?? 'auto') as GenerateRequest['format'],
     // Only a real boolean can override the stored setting (plan §12.2 switch).
-    autoPush: typeof req?.autoPush === 'boolean' ? req.autoPush : undefined
+    autoPush: typeof req?.autoPush === 'boolean' ? req.autoPush : undefined,
+    onProgress: notesOnProgress
   })
 
   // Shared by notes:generate / notes:preview / notes:regenerate — the failure vocabulary is one.
@@ -3646,9 +3667,11 @@ export function registerIpcHandlers(): void {
   })
 
   // Phase 2 (plan §6): generate without touching disk, for UI preview/confirm.
+  // No onProgress here: preview must not stream `notes:on-progress` — nothing
+  // would settle the renderer's generating state for a run that writes nothing.
   ipcMain.handle('notes:preview', async (_e, req: { conversationIds: string[]; format?: string }) => {
     try {
-      return ok(await previewNote(noteRequest(req)))
+      return ok(await previewNote({ ...noteRequest(req), onProgress: undefined }))
     } catch (err: any) {
       return notesFail(err)
     }
@@ -3727,11 +3750,36 @@ export function registerIpcHandlers(): void {
     }
   })
 
+  // Plan §12.5: per-conversation「需更新」flag map (only offending ids are listed).
+  ipcMain.handle('notes:outdated-map', async (_e, conversationIds?: string[]) => {
+    try {
+      const ids = Array.isArray(conversationIds)
+        ? conversationIds.filter((x): x is string => typeof x === 'string')
+        : []
+      return ok(getNoteOutdatedMap(ids))
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // Plan §12.3: notes whose sources include this conversation (detail page block).
+  ipcMain.handle('notes:list-by-conversation', async (_e, conversationId: string) => {
+    try {
+      if (typeof conversationId !== 'string' || !conversationId) {
+        return fail('INVALID_INPUT', '参数无效')
+      }
+      return ok({ items: listNotesForConversation(conversationId) })
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
   ipcMain.handle('notes:list', async (_e, params?: { page?: number; pageSize?: number }) => {
     try {
       const page = Math.max(1, Number(params?.page) || 1)
       const pageSize = Math.min(200, Math.max(1, Number(params?.pageSize) || 50))
-      return ok(listGeneratedNotes({ page, pageSize }))
+      const result = listGeneratedNotes({ page, pageSize })
+      return ok({ ...result, items: withOutdated(result.items) })
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
     }
@@ -3754,6 +3802,30 @@ export function registerIpcHandlers(): void {
     }
   })
 
+  // Plan §12.3 「预览」: open one note file with the OS default app. relPath must
+  // be one of the record's own rel_paths and must resolve inside its folder —
+  // this handler takes renderer input, so path traversal gets rejected here.
+  ipcMain.handle('notes:open-file', async (_e, params: { id: number; relPath: string }) => {
+    try {
+      const note = getGeneratedNote(Number(params?.id))
+      if (!note) return fail('NOT_FOUND', '笔记记录不存在')
+      const relPath = params?.relPath
+      if (typeof relPath !== 'string' || !note.rel_paths.includes(relPath)) {
+        return fail('INVALID_INPUT', '文件不属于该笔记记录')
+      }
+      const root = resolve(note.local_folder)
+      const full = resolve(root, relPath)
+      if (full !== root && !full.startsWith(root + '/')) {
+        return fail('INVALID_INPUT', '非法文件路径')
+      }
+      const error = await shell.openPath(full)
+      if (error) return fail('OPEN_FAILED', error)
+      return ok(true)
+    } catch (err: any) {
+      return fail('INTERNAL_ERROR', err.message)
+    }
+  })
+
   ipcMain.handle('notes:regenerate', async (_e, id: number) => {
     try {
       const note = getGeneratedNote(Number(id))
@@ -3768,7 +3840,9 @@ export function registerIpcHandlers(): void {
         // Re-generate into the folder the note was written to, not the current setting.
         overrideFolder: note.local_folder,
         // Plan §5 避免重复: update this history row instead of adding a second one.
-        recordId: note.id
+        recordId: note.id,
+        // Plan §12.4: same progress stream as a fresh generate.
+        onProgress: notesOnProgress
       })
       return ok(result)
     } catch (err: any) {

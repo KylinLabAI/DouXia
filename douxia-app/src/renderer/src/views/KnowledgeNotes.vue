@@ -20,6 +20,15 @@
           <el-tag size="small" effect="plain" data-testid="note-format">
             {{ $t(`knowledgeNotes.formatOptions.${row.format}`) }}
           </el-tag>
+          <el-tag
+            v-if="row.outdated"
+            size="small"
+            type="warning"
+            data-testid="note-outdated"
+            style="margin-top: 4px"
+          >
+            {{ $t('knowledgeNotes.state.outdated') }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column :label="$t('knowledgeNotes.history.columnFiles')" width="80" align="center">
@@ -92,6 +101,7 @@
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import { useNotesStore } from '@/stores/notes'
 
 interface GeneratedNote {
   id: number
@@ -101,9 +111,14 @@ interface GeneratedNote {
   rel_paths: string[]
   source_conversation_ids: string[]
   created_at: string
+  /** §12.5 — source conversations changed since this note was generated. */
+  outdated: boolean
 }
 
 const { t } = useI18n()
+
+// Named to avoid clashing with the local `notes` row list below.
+const notesStore = useNotesStore()
 
 const notes = ref<GeneratedNote[]>([])
 const total = ref(0)
@@ -149,6 +164,9 @@ async function openFolder(row: GeneratedNote) {
 
 async function regenerate(row: GeneratedNote) {
   regeneratingId.value = row.id
+  const ids = [...row.source_conversation_ids]
+  // §12.4/§12.5 — drive the shared generating/error/badge state like the dialog does.
+  notesStore.beginRun(ids)
   try {
     const result = await window.api.notes.regenerate(row.id)
     if (result.success) {
@@ -156,13 +174,20 @@ async function regenerate(row: GeneratedNote) {
       ElMessage.success(
         t('knowledgeNotes.history.regenerateDone', { count: written.length, path: written[0] || '' })
       )
+      notesStore.clearError(ids)
       await load()
     } else {
-      ElMessage.error(messageOf(result, t('knowledgeNotes.history.regenerateFailed')))
+      const text = messageOf(result, t('knowledgeNotes.history.regenerateFailed'))
+      ElMessage.error(text)
+      for (const id of ids) notesStore.markError(id, text)
     }
   } catch (err: any) {
-    ElMessage.error(err?.message || t('knowledgeNotes.history.regenerateFailed'))
+    const text = err?.message || t('knowledgeNotes.history.regenerateFailed')
+    ElMessage.error(text)
+    for (const id of ids) notesStore.markError(id, text)
   } finally {
+    notesStore.endRun(ids)
+    await notesStore.refreshDocMap(ids)
     regeneratingId.value = null
   }
 }
@@ -171,13 +196,16 @@ async function remove(row: GeneratedNote) {
   const result = await window.api.notes.deleteRecord(row.id)
   if (result.success) {
     ElMessage.success(t('knowledgeNotes.history.deleted'))
-    await load()
+    await Promise.all([load(), notesStore.refreshDocMap(row.source_conversation_ids)])
   } else {
     ElMessage.error(messageOf(result, t('knowledgeNotes.history.deleteFailed')))
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  notesStore.ensureListener()
+})
 </script>
 
 <style scoped>

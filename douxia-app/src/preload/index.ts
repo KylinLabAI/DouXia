@@ -92,10 +92,22 @@ contextBridge.exposeInMainWorld('api', {
     list: (params?: { page?: number; pageSize?: number }) =>
       ipcRenderer.invoke('notes:list', params),
     openFolder: (id: number) => ipcRenderer.invoke('notes:open-folder', id),
+    openFile: (id: number, relPath: string) =>
+      ipcRenderer.invoke('notes:open-file', { id, relPath }),
     regenerate: (id: number) => ipcRenderer.invoke('notes:regenerate', id),
     deleteRecord: (id: number) => ipcRenderer.invoke('notes:delete-record', id),
     hasDocMap: (conversationIds: string[]) =>
-      ipcRenderer.invoke('notes:has-doc-map', conversationIds)
+      ipcRenderer.invoke('notes:has-doc-map', conversationIds),
+    outdatedMap: (conversationIds: string[]) =>
+      ipcRenderer.invoke('notes:outdated-map', conversationIds),
+    listByConversation: (conversationId: string) =>
+      ipcRenderer.invoke('notes:list-by-conversation', conversationId),
+    // Plan §12.4 — same unsubscribe pattern as capture.onImportProgress.
+    onProgress: (callback: (ev: any) => void) => {
+      const handler = (_e: any, ev: any) => callback(ev)
+      ipcRenderer.on('notes:on-progress', handler)
+      return () => ipcRenderer.removeListener('notes:on-progress', handler)
+    }
   },
 
   // Logger (renderer → main L0 file sink bridge)

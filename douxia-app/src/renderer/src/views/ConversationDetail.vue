@@ -18,7 +18,7 @@
         </el-dropdown>
         <el-button @click="handleSummarize" :loading="summarizing">{{ $t('conversation.aiSummary') }}</el-button>
         <el-button @click="handleExtractCard" :loading="extractingCard">{{ $t('conversation.extractCard') }}</el-button>
-        <el-button @click="showGenerateNoteDialog = true">{{ $t('conversation.generateNote') }}</el-button>
+        <el-button @click="showGenerateNoteDialog = true" :disabled="detailGenerating">{{ $t('conversation.generateNote') }}</el-button>
       </div>
     </div>
 
@@ -36,6 +36,73 @@
     <el-card v-if="conversation?.summary" class="summary-card" shadow="never">
       <template #header>{{ $t('conversation.aiSummary') }}</template>
       <p>{{ conversation.summary }}</p>
+    </el-card>
+
+    <!-- §12.3 已生成知识笔记 -->
+    <el-card
+      v-if="noteRows.length > 0 || detailGenerating || detailError"
+      class="notes-block"
+      shadow="never"
+      data-testid="detail-notes-block"
+    >
+      <template #header>
+        {{ $t('conversation.notesBlockTitle') }}
+        <span v-if="noteRows.length" class="notes-block-count">
+          {{ $t('knowledgeNotes.state.noteCount', { count: noteRows.length }) }}
+        </span>
+      </template>
+
+      <div v-if="detailGenerating" class="notes-block-row" data-testid="detail-notes-generating">
+        <el-icon class="is-loading"><Loading /></el-icon>
+        {{ $t('knowledgeNotes.state.generating') }}
+      </div>
+
+      <div
+        v-else-if="detailError"
+        class="notes-block-row notes-block-error"
+        data-testid="detail-notes-error"
+      >
+        <span>{{ detailError }}</span>
+        <el-button
+          size="small"
+          type="primary"
+          data-testid="detail-notes-retry"
+          @click="showGenerateNoteDialog = true"
+        >
+          {{ $t('knowledgeNotes.state.retry') }}
+        </el-button>
+      </div>
+
+      <div
+        v-for="note in noteRows"
+        :key="note.id"
+        class="notes-block-row note-item"
+        data-testid="detail-note-item"
+      >
+        <div class="note-item-main">
+          <span class="note-item-title" data-testid="detail-note-title">{{ note.title }}</span>
+          <el-tag size="small" type="info">{{ $t(`knowledgeNotes.formatOptions.${note.format}`) }}</el-tag>
+          <el-tag v-if="note.outdated" size="small" type="warning" data-testid="detail-note-outdated">
+            {{ $t('knowledgeNotes.state.outdated') }}
+          </el-tag>
+          <span class="meta-text">{{ formatDate(note.created_at) }}</span>
+          <span class="note-item-path">{{ note.local_folder }}</span>
+        </div>
+        <div class="note-item-actions">
+          <el-button size="small" @click="openNoteFolder(note)">{{ $t('knowledgeNotes.history.openFolder') }}</el-button>
+          <el-button size="small" data-testid="detail-note-preview" @click="previewNoteFile(note)">{{ $t('knowledgeNotes.state.preview') }}</el-button>
+          <el-button
+            size="small"
+            data-testid="detail-note-regenerate"
+            :loading="regeneratingId === note.id"
+            :disabled="detailGenerating"
+            @click="regenerateNote(note)"
+          >
+            {{ $t('knowledgeNotes.history.regenerate') }}
+          </el-button>
+          <el-button size="small" type="danger" @click="deleteNoteRecord(note)">{{ $t('knowledgeNotes.history.deleteRecord') }}</el-button>
+        </div>
+      </div>
     </el-card>
 
     <!-- Messages -->
@@ -74,21 +141,23 @@
       v-model="showGenerateNoteDialog"
       :conversation-ids="[route.params.id as string]"
       :source-message-count="messages.length"
+      @generated="onNotesGenerated"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Back, ArrowDown } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { Back, ArrowDown, Loading } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { localAttachmentUrl, isRenderableAttachment } from '../../../shared/message-attachments'
 import type { Conversation, Message, MessageAttachment } from '@/stores/conversations'
 import GenerateNoteDialog from '@/components/GenerateNoteDialog.vue'
+import { useNotesStore } from '@/stores/notes'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -99,6 +168,110 @@ const loading = ref(false)
 const summarizing = ref(false)
 const extractingCard = ref(false)
 const showGenerateNoteDialog = ref(false)
+const notes = useNotesStore()
+
+// §12.3 notes block — rows come from notes:list-by-conversation (with outdated).
+interface NoteRow {
+  id: number
+  title: string
+  format: string
+  local_folder: string
+  rel_paths: string[]
+  created_at: string
+  outdated: boolean
+  source_conversation_ids: string[]
+}
+
+const noteRows = ref<NoteRow[]>([])
+const regeneratingId = ref<number | null>(null)
+const conversationId = computed(() => route.params.id as string)
+const detailGenerating = computed(() => !!notes.generatingMap[conversationId.value])
+const detailError = computed(() => notes.errorMap[conversationId.value] || '')
+
+async function loadNotesBlock() {
+  try {
+    const result = await window.api.notes.listByConversation(conversationId.value)
+    if (result.success && result.data) noteRows.value = result.data.items || []
+  } catch {
+    // The block must never break the detail page — it stays hidden/empty.
+  }
+}
+
+async function onNotesGenerated() {
+  await Promise.all([loadNotesBlock(), notes.refreshDocMap([conversationId.value])])
+}
+
+function openNoteFolder(note: NoteRow) {
+  window.api.notes.openFolder(note.id).then((r: any) => {
+    if (!r.success) ElMessage.error(t('knowledgeNotes.history.openFailed'))
+  })
+}
+
+// §12.3 「预览」: open the note's entry file (README for folders) with the OS default app.
+async function previewNoteFile(note: NoteRow) {
+  const rel = note.rel_paths[0]
+  if (!rel) return
+  try {
+    const r = await window.api.notes.openFile(note.id, rel)
+    if (!r.success) ElMessage.error(r.error?.message || t('knowledgeNotes.history.openFileFailed'))
+  } catch (err: any) {
+    ElMessage.error(err?.message || t('knowledgeNotes.history.openFileFailed'))
+  }
+}
+
+async function regenerateNote(note: NoteRow) {
+  if (regeneratingId.value != null) return
+  regeneratingId.value = note.id
+  const ids = [...note.source_conversation_ids]
+  notes.beginRun(ids)
+  try {
+    const r = await window.api.notes.regenerate(note.id)
+    if (r.success) {
+      const errs = (r.data?.errors as string[]) || []
+      const msg = t('knowledgeNotes.history.regenerateDone', {
+        count: (r.data?.written as string[])?.length ?? 0,
+        path: (r.data?.written as string[])[0] || ''
+      })
+      if (errs.length > 0) ElMessage.warning(`${msg} — ${errs.join('; ')}`)
+      else ElMessage.success(msg)
+      notes.clearError(ids)
+      await Promise.all([loadNotesBlock(), notes.refreshDocMap(ids)])
+    } else {
+      const text = r.error?.message || t('knowledgeNotes.history.regenerateFailed')
+      ElMessage.error(text)
+      for (const id of ids) notes.markError(id, text)
+    }
+  } catch (err: any) {
+    const text = err?.message || t('knowledgeNotes.history.regenerateFailed')
+    ElMessage.error(text)
+    for (const id of ids) notes.markError(id, text)
+  } finally {
+    notes.endRun(ids)
+    regeneratingId.value = null
+  }
+}
+
+async function deleteNoteRecord(note: NoteRow) {
+  try {
+    await ElMessageBox.confirm(
+      t('knowledgeNotes.history.confirmDelete'),
+      t('knowledgeNotes.history.title')
+    )
+  } catch {
+    return
+  }
+  try {
+    const r = await window.api.notes.deleteRecord(note.id)
+    if (r.success) {
+      ElMessage.success(t('knowledgeNotes.history.deleted'))
+      await Promise.all([loadNotesBlock(), notes.refreshDocMap(note.source_conversation_ids)])
+    } else {
+      ElMessage.error(r.error?.message || t('knowledgeNotes.history.deleteFailed'))
+    }
+  } catch (err: any) {
+    ElMessage.error(err?.message || t('knowledgeNotes.history.deleteFailed'))
+  }
+}
 
 // Map vendor ID to display name for assistant role
 const vendorDisplayNames: Record<string, string> = {
@@ -221,7 +394,11 @@ function statusType(status: string): '' | 'success' | 'warning' | 'danger' | 'in
   return map[status] || ''
 }
 
-onMounted(loadDetail)
+onMounted(() => {
+  loadDetail()
+  loadNotesBlock()
+  notes.ensureListener()
+})
 </script>
 
 <style scoped>
@@ -261,6 +438,61 @@ onMounted(loadDetail)
 
 .summary-card {
   background: #f0f9eb;
+}
+
+.notes-block-count {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: normal;
+  color: #909399;
+}
+
+.notes-block-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+
+.notes-block-error {
+  color: #f56c6c;
+  justify-content: space-between;
+}
+
+.note-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px 0;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.note-item:last-child {
+  border-bottom: none;
+}
+
+.note-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.note-item-title {
+  font-weight: 600;
+  color: #303133;
+}
+
+.note-item-path {
+  font-size: 12px;
+  color: #909399;
+  word-break: break-all;
+}
+
+.note-item-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .messages {

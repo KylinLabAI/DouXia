@@ -133,7 +133,7 @@
         <el-button size="small" :disabled="store.selectedIds.length === 0" @click="handleBatchExport">{{ $t('conversationList.batchExport') }}</el-button>
         <el-button size="small" :disabled="store.selectedIds.length === 0" @click="handleAiClassify" :loading="classifying">{{ $t('conversationList.aiClassify') }}</el-button>
         <el-button size="small" :disabled="store.selectedIds.length === 0" @click="handleExtractKnowledge" :loading="extracting">{{ $t('conversationList.extractNotes') }}</el-button>
-        <el-button size="small" data-testid="generate-note-batch" :disabled="store.selectedIds.length === 0" @click="openGenerateNoteDialog">{{ $t('conversationList.generateNote') }}</el-button>
+        <el-button size="small" data-testid="generate-note-batch" :disabled="store.selectedIds.length === 0 || notes.generatingAny" @click="openGenerateNoteDialog">{{ $t('conversationList.generateNote') }}</el-button>
         <template v-if="store.selectedIds.length > 0">
           <el-divider direction="vertical" />
           <span class="selected-hint">{{ $t('conversationList.selected', { count: store.selectedIds.length }) }}</span>
@@ -156,8 +156,43 @@
           <router-link :to="`/manage/detail/${row.id}`" class="conv-title">
             {{ row.title || $t('conversation.untitled') }}
           </router-link>
+          <!-- §12.5 row states: generating > error > outdated > created. -->
           <el-tag
-            v-if="noteDocCounts[row.id]"
+            v-if="notes.generatingMap[row.id]"
+            size="small"
+            type="info"
+            effect="plain"
+            data-testid="note-state-generating"
+            class="note-doc-badge"
+          >
+            <el-icon class="is-loading note-doc-badge-icon"><Loading /></el-icon>
+            {{ $t('conversationList.noteStateGenerating') }}
+          </el-tag>
+          <el-tag
+            v-else-if="notes.errorMap[row.id]"
+            size="small"
+            type="danger"
+            effect="dark"
+            data-testid="note-state-error"
+            class="note-doc-badge note-state-retry"
+            :title="notes.errorMap[row.id]"
+            @click.stop="retryNoteGeneration(row)"
+          >
+            {{ $t('conversationList.noteStateError') }}
+          </el-tag>
+          <el-tag
+            v-else-if="notes.outdatedMap[row.id]"
+            size="small"
+            type="warning"
+            effect="dark"
+            data-testid="note-state-outdated"
+            class="note-doc-badge"
+            :title="$t('knowledgeNotes.state.outdated')"
+          >
+            {{ $t('conversationList.noteStateOutdated') }}
+          </el-tag>
+          <el-tag
+            v-else-if="noteDocCounts[row.id]"
             size="small"
             type="success"
             effect="dark"
@@ -302,15 +337,17 @@ const importMode = ref<'full' | 'titles' | 'messages'>('full')
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Document, Search } from '@element-plus/icons-vue'
+import { Document, Loading, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useConversationStore } from '@/stores/conversations'
 import { useTagStore } from '@/stores/tags'
+import { useNotesStore } from '@/stores/notes'
 import { useI18n } from 'vue-i18n'
 import GenerateNoteDialog from '@/components/GenerateNoteDialog.vue'
 
 const store = useConversationStore()
 const tagStore = useTagStore()
+const notes = useNotesStore()
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
@@ -327,21 +364,18 @@ const extracting = ref(false)
 const showGenerateNoteDialog = ref(false)
 const noteConversationIds = ref<string[]>([])
 
-// Design Phase 1/§7 has-doc-map: static per-row badge counting generated notes.
-const noteDocCounts = ref<Record<string, number>>({})
+// Design Phase 1/§7 has-doc-map + §12.5 row states — both come from the notes store.
+const noteDocCounts = computed(() => notes.hasDocMap)
 
-async function refreshNoteDocCounts() {
-  try {
-    const ids = (store.items || []).map((c: { id: string }) => c.id)
-    if (ids.length === 0) {
-      noteDocCounts.value = {}
-      return
-    }
-    const result = await window.api.notes.hasDocMap(ids)
-    if (result.success && result.data) noteDocCounts.value = result.data
-  } catch {
-    // The list must never break on a badge refresh failure.
-  }
+function refreshNoteDocCounts() {
+  const ids = (store.items || []).map((c: { id: string }) => c.id)
+  return notes.refreshDocMap(ids)
+}
+
+// §12.5 生成失败·重试 — reopen the generate dialog for that single conversation.
+function retryNoteGeneration(row: { id: string }) {
+  noteConversationIds.value = [row.id]
+  showGenerateNoteDialog.value = true
 }
 
 function openGenerateNoteDialog() {
@@ -819,6 +853,10 @@ onUnmounted(() => {
 .note-doc-badge-icon {
   margin-right: 2px;
   vertical-align: -2px;
+}
+
+.note-state-retry {
+  cursor: pointer;
 }
 
 .match-snippet {

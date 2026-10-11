@@ -624,6 +624,196 @@ app.on('ready', async () => {
     }
   })
 
+  await test('notes:generate streams notes:on-progress phases to the main window (§12.4)', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-prog-'))
+    setSetting('note_local_folder', noteDir)
+    setSetting('note_subdir_by_topic', 'false')
+    setSetting('ai_provider', 'deepseek')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-unit-test' } }))
+
+    const conv = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: `e2e-notes-prog-${Date.now()}`,
+      title: 'IPC 进度事件对话',
+      messages: [
+        { role: 'user', content: '什么是 SSRF？' },
+        { role: 'assistant', content: 'SSRF 是服务端请求伪造……' }
+      ]
+    })
+
+    const manifest = JSON.stringify({
+      title: 'SSRF 笔记',
+      topic_slug: 'ssrf',
+      files: [{ rel_path: 'ssrf.md', content: '# SSRF\n\n服务端请求伪造。' }]
+    })
+    const realFetch = global.fetch
+    global.fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+
+    const sent = []
+    const prevWindow = global.__mainWindow
+    global.__mainWindow = { webContents: { send: (channel, ev) => sent.push({ channel, ev }) } }
+    try {
+      const result = await invokeHandler('notes:generate', { conversationIds: [conv.id] })
+      assertEqual(result.success, true, 'generate success')
+      assertEqual(result.data.conversationIds.includes(conv.id), true, 'conversationIds in result')
+
+      if (sent.length === 0) throw new Error('no notes:on-progress events sent')
+      const channels = [...new Set(sent.map((s) => s.channel))]
+      assertEqual(channels.length === 1 && channels[0] === 'notes:on-progress', true, 'only notes:on-progress emitted')
+
+      const phases = sent.map((s) => s.ev.phase)
+      for (const p of ['merge', 'ai', 'write', 'git']) {
+        if (!phases.includes(p)) throw new Error(`missing phase ${p}: ${phases.join(',')}`)
+      }
+      const order = { merge: 0, ai: 1, write: 2, git: 3 }
+      for (let i = 1; i < phases.length; i++) {
+        if (order[phases[i]] < order[phases[i - 1]]) {
+          throw new Error(`phases ran backwards: ${phases.join(',')}`)
+        }
+      }
+      if (!sent.every((s) => Array.isArray(s.ev.ids) && s.ev.ids.includes(conv.id))) {
+        throw new Error('event ids missing the requested conversation')
+      }
+      if (!sent.every((s) => typeof s.ev.label === 'string' && s.ev.label.length > 0)) {
+        throw new Error('event label missing')
+      }
+
+      // Preview must NOT stream progress — nothing settles that state (§6/§12.4).
+      sent.length = 0
+      const prev = await invokeHandler('notes:preview', { conversationIds: [conv.id] })
+      assertEqual(prev.success, true, 'preview success')
+      assertEqual(sent.length, 0, 'preview emits no progress events')
+    } finally {
+      global.__mainWindow = prevWindow
+      fs.rmSync(noteDir, { recursive: true, force: true })
+      global.fetch = realFetch
+    }
+  })
+
+  await test('notes:outdated-map / notes:list outdated / notes:list-by-conversation (§12.5)', async () => {
+    const { createHash } = require('crypto')
+    const { mergeConversationList, mergedPromptText } = require('../src/main/notes/merge')
+    const { createGeneratedNote, getDb } = require('../src/main/database')
+
+    const fresh = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: `e2e-notes-fresh-${Date.now()}`,
+      title: '未过期对话',
+      messages: [
+        { role: 'user', content: '问题' },
+        { role: 'assistant', content: '回答' }
+      ]
+    })
+    const stale = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: `e2e-notes-stale-${Date.now()}`,
+      title: '过期对话',
+      messages: [
+        { role: 'user', content: '问题' },
+        { role: 'assistant', content: '回答' }
+      ]
+    })
+
+    const freshHash = createHash('sha256')
+      .update(mergedPromptText(mergeConversationList([getConversation(fresh.id)])))
+      .digest('hex')
+      .slice(0, 16)
+
+    createGeneratedNote({
+      title: '新鲜笔记',
+      localFolder: '/tmp/n',
+      relPaths: ['fresh.md'],
+      sourceConversationIds: [fresh.id],
+      contentHash: freshHash
+    })
+    createGeneratedNote({
+      title: '过期笔记',
+      localFolder: '/tmp/n',
+      relPaths: ['stale.md'],
+      sourceConversationIds: [stale.id],
+      contentHash: 'deadbeefdeadbeef'
+    })
+
+    // Force the stale conversation's updated_at past its note's created_at so
+    // the pre-filter passes deterministically (the hash then reports the drift).
+    getDb()
+      .prepare("UPDATE conversations SET updated_at = datetime('now','localtime','+1 second') WHERE id = ?")
+      .run(stale.id)
+
+    const mapRes = await invokeHandler('notes:outdated-map', [fresh.id, stale.id, 'no-such-conv'])
+    assertEqual(mapRes.success, true, 'outdated-map success')
+    assertEqual(mapRes.data[stale.id], true, 'stale conversation flagged')
+    assertEqual(fresh.id in mapRes.data, false, 'fresh conversation not flagged')
+    assertEqual('no-such-conv' in mapRes.data, false, 'conversation without notes absent')
+
+    const emptyMap = await invokeHandler('notes:outdated-map', [])
+    assertEqual(emptyMap.success, true, 'empty input tolerated')
+    assertEqual(Object.keys(emptyMap.data).length, 0, 'empty map')
+
+    const listRes = await invokeHandler('notes:list')
+    assertEqual(listRes.success, true, 'list success')
+    const freshRow = listRes.data.items.find((r) => r.title === '新鲜笔记')
+    const staleRow = listRes.data.items.find((r) => r.title === '过期笔记')
+    if (!freshRow || !staleRow) throw new Error('seeded rows missing from notes:list')
+    assertEqual(freshRow.outdated, false, 'fresh row outdated=false')
+    assertEqual(staleRow.outdated, true, 'stale row outdated=true')
+
+    const byConv = await invokeHandler('notes:list-by-conversation', stale.id)
+    assertEqual(byConv.success, true, 'list-by-conversation success')
+    assertEqual(byConv.data.items.length, 1, 'one row for the stale conversation')
+    assertEqual(byConv.data.items[0].outdated, true, 'row carries the outdated flag')
+
+    const missingConv = await invokeHandler('notes:list-by-conversation', 'no-such-conv')
+    assertEqual(missingConv.success, true, 'unknown conversation returns empty, not an error')
+    assertEqual(missingConv.data.items.length, 0, 'no rows')
+
+    const badArg = await invokeHandler('notes:list-by-conversation', 12345)
+    assertEqual(badArg.success, false, 'non-string conversation id rejected')
+    assertEqual(badArg.error.code, 'INVALID_INPUT', 'INVALID_INPUT code')
+  })
+
+  await test('notes:open-file validates relPath ownership before opening (§12.3 预览)', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-openfile-'))
+    const noteFile = path.join(noteDir, 'note.md')
+    fs.writeFileSync(noteFile, '# 预览测试')
+    const { createGeneratedNote } = require('../src/main/database')
+    const note = createGeneratedNote({
+      title: '预览笔记',
+      localFolder: noteDir,
+      relPaths: ['note.md'],
+      sourceConversationIds: []
+    })
+
+    try {
+      const unknown = await invokeHandler('notes:open-file', { id: 999999, relPath: 'note.md' })
+      assertEqual(unknown.success, false, 'unknown id rejected')
+      assertEqual(unknown.error.code, 'NOT_FOUND', 'NOT_FOUND code')
+
+      const traversal = await invokeHandler('notes:open-file', { id: note.id, relPath: '../escape.md' })
+      assertEqual(traversal.success, false, 'non-owned relPath rejected')
+      assertEqual(traversal.error.code, 'INVALID_INPUT', 'INVALID_INPUT code')
+
+      const missingField = await invokeHandler('notes:open-file', { id: note.id })
+      assertEqual(missingField.success, false, 'missing relPath rejected')
+      assertEqual(missingField.error.code, 'INVALID_INPUT', 'INVALID_INPUT code')
+
+      // Valid ownership: shell.openPath resolves (empty string) or reports the
+      // OS error (OPEN_FAILED in headless envs) — never INVALID_INPUT/NOT_FOUND.
+      const opened = await invokeHandler('notes:open-file', { id: note.id, relPath: 'note.md' })
+      if (!opened.success && opened.error.code !== 'OPEN_FAILED') {
+        throw new Error(`unexpected error for a valid file: ${JSON.stringify(opened.error)}`)
+      }
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+    }
+  })
+
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
   if (failures.length > 0) {
     console.log('Failures:')
