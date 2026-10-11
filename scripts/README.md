@@ -71,7 +71,57 @@ The workflow YAML only does thin orchestration: triggers, matrix→script-parame
 Every build/test step is a single line `build <cmd>` and **must carry `--strict`**; the full YAML text
 should yield **0 hits** when searching for `g++` / `npm run` / `cargo build` / `gradle` / `swift build`.
 
-## To fill in
+## How `build.py` works (internals)
 
-`build.py`'s `run_step()` is a placeholder: fill in the per-language standard tool calls (thin wrapper, zero business
-logic), and ensure output is redirected to the three-way subdirectory structure under `build/<p>/<c>/`.
+`build.py` is a thin wrapper with zero business logic (ScriptContract §0): it resolves
+arguments, then shells out to the app's own tooling in `douxia-app/`. The tables below are
+**what the script runs for you** — invoke `build.py`, not these commands directly.
+
+### Phases → commands (`run_step`)
+
+| Phase | Subcommand | Commands executed in `douxia-app/` |
+|---|---|---|
+| dev | `build.py dev` | `npm ci` (only when `node_modules` is missing) → `npm run dev` |
+| build | `build.py build` | `_consume_kylin_sdk()` → `npm ci` → `npm run build` → `npx electron-rebuild --arch <arch>` → `npx electron-builder --mac --config --publish=never --<arch>` (Windows: `--win`), then `_stage()` copies installers into `build/<p>/<c>/pkg` |
+| test | `build.py test` | `npm run lint` → `npm run typecheck` → `npm run test:unit` (+ `npm run test:e2e` only when `xvfb-run` exists) |
+
+`clean` / `package` / `publish` do no app compilation: they move or delete files under
+`build/` and call `kyart.py publish`.
+
+### Why `dev` delegates to `npm run dev`
+
+`npm run dev` is `node scripts/no-run-as-node.js electron-vite dev` — the wrapper deletes
+`ELECTRON_RUN_AS_NODE` before spawning Electron. Without it Electron starts in plain Node
+mode and no window appears. `build.py dev` therefore delegates to that npm script instead
+of spawning `electron-vite` itself, so the workaround can never be bypassed.
+
+### Dependency provisioning
+
+- `build` always runs `npm ci` (clean, lockfile-exact) — this is what keeps local and CI
+  identical. Skip with `--no-install` for a fast recompile.
+- `dev` / `test` do **not** install; they assume `node_modules` exists (CI provisions it
+  with its own `npm ci` step before `build.py test`). `dev` self-heals once if missing.
+- The script never uses `npm install` — only `npm ci`.
+
+### Dry-run semantics
+
+`--dry-run` prints every command and executes nothing. Guarded: `run()`, file copies
+(`copy2`), deletes (`rmtree`), directory creation (`ensure_layout`), and the SDK fetch
+(`_consume_kylin_sdk`, which is a network + `git clone`). Safe to run daily.
+
+### Lightweight switches
+
+The entry point stays single: when a phase is too heavy for everyday use, switch the heavy
+steps off instead of bypassing the script (a script nobody executes daily rots).
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | print every command, execute nothing |
+| `--no-install` | skip `npm ci`; reuse existing `node_modules` |
+| `--no-sdk` | skip KylinMask SDK consumption (`kyart install`) |
+| `--no-package` | compile only; skip `electron-rebuild` / `electron-builder` |
+
+```bash
+python3 scripts/build.py build --no-install --no-sdk --no-package   # ~10s compile
+python3 scripts/build.py build --platform darwin-arm64 --dry-run    # inspect the full pipeline
+```

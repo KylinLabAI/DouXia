@@ -177,14 +177,26 @@ gitignored and never commit them.
 
 ## Build & Run
 
+所有本地操作都从仓库根目录走统一入口 `python3 scripts/build.py <cmd>`，**dev 也不例外**：
+
 ```bash
-cd douxia-app
-npm install
-npm run dev      # development
-npm run build    # production build
-npm run dist     # package for distribution
-npm run test     # run tests
+python3 scripts/build.py dev                                      # 开发 / 调试（热重载），Ctrl-C 停止
+python3 scripts/build.py test                                     # lint + typecheck + 单测
+python3 scripts/build.py build --no-install --no-sdk --no-package # 只编译，约 10s
+python3 scripts/build.py build --platform <os>-<arch> --version v<ver>  # 完整交付构建（CI 同一入口 + --strict）
+python3 scripts/build.py clean                                    # 清理产物
 ```
+
+入口太重时用开关调轻，**不要绕开它直接手跑 npm**：
+
+| 开关 | 作用 |
+|------|------|
+| `--dry-run` | 只打印将执行的命令，不执行 |
+| `--no-install` | 跳过依赖安装，复用现有 `node_modules` |
+| `--no-sdk` | 跳过 KylinMask SDK 拉取 |
+| `--no-package` | 只编译，跳过打包 |
+
+`build.py` 的内部实现（包装了哪些 npm 命令、各阶段做什么）见 [`scripts/README.md`](scripts/README.md)。
 
 
 ## Documentation Reference
@@ -239,10 +251,15 @@ echo $ELECTRON_RUN_AS_NODE   # should be empty
 
 ## Build script: optional `dev` subcommand
 
-`scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
-Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
-`cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
-`cmd_dev` / `run_step` dev phase.
+dev 循环同样走统一入口，不要用裸 `npm run dev`（ScriptContract section 2.6）：
+
+```bash
+python3 scripts/build.py dev            # 启动开发模式（热重载），Ctrl-C 停止
+python3 scripts/build.py dev --dry-run  # 只打印，不启动
+```
+
+**单一入口原则**：任务重就加开关让它变轻，绝不允许因为重而绕开 `build.py` 直接手跑 npm ——
+入口失去日常执行就会腐化（详见 §Unified Build）。
 
 ## Unified Build
 
@@ -255,8 +272,7 @@ Route the dev loop through it instead of running a bare `npm run dev` / `flutter
   `--platform`, `--version`, `--strict`) — the shared part is the script and the build
   steps inside it, so changing those means changing both.
 
-- Dev build: `python3 scripts/build.py dev` (a placeholder in this repo — it fails loudly
-  until its dev phase is implemented).
+- Dev loop: `python3 scripts/build.py dev` (long-running / interactive; produces no artifacts).
 - Release-shaped build: `python3 scripts/build.py build` followed by
   `python3 scripts/build.py package`, as `release.yml` invokes them.
 

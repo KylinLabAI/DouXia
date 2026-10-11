@@ -33,6 +33,13 @@ DIST_ROOT = BUILD_ROOT / "dist"
 
 LANGS = ("node",)
 
+# Runtime switches -- set from args in main(). Kept module-level so the thin
+# wrappers below stay signature-stable (ScriptContract §0: zero business logic).
+DRY_RUN = False      # --dry-run:    print every command, execute nothing
+NO_INSTALL = False   # --no-install: skip `npm ci` (reuse existing node_modules)
+NO_SDK = False       # --no-sdk:     skip KylinMask SDK consumption (kyart install)
+NO_PACKAGE = False   # --no-package: compile only, skip electron-rebuild/electron-builder
+
 PLATFORM_SLUGS = (
     "any",
     "darwin-x64", "darwin-arm64",
@@ -96,8 +103,18 @@ def host_native():
 
 def rmtree(path):
     if path.exists():
+        if DRY_RUN:
+            log("  [dry-run] would remove " + str(path))
+            return
         shutil.rmtree(str(path))
         log("  removed " + str(path))
+
+
+def copy2(src, dst):
+    if DRY_RUN:
+        log("  [dry-run] would copy -> " + str(dst))
+        return
+    shutil.copy2(str(src), str(dst))
 
 
 def run(cmd, cwd=None, check=True):
@@ -108,6 +125,8 @@ def run(cmd, cwd=None, check=True):
     if exe:
         argv[0] = exe
     log("  $ " + " ".join(argv))
+    if DRY_RUN:
+        return 0
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None, check=False)
     if check and result.returncode != 0:
         fail("command failed with exit code %d: %s" % (result.returncode, " ".join(argv)))
@@ -173,6 +192,9 @@ def build_dir(platform_slug, config):
 
 def ensure_layout(platform_slug, config):
     root = build_dir(platform_slug, config)
+    if DRY_RUN:
+        log("  [dry-run] would create layout under " + str(root))
+        return root
     for sub in ("gen", "obj", "lib", "bin", "stage", "test", "pkg"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     return root
@@ -214,6 +236,9 @@ def _consume_kylin_sdk():
     hand-copied. No env contract is exported: binding.gyp resolves the core from the
     assembled version root (../lib/<slug>), and KYLINMASK_LIB_DIR is the explicit
     override, so the old KYLINMASK_DIR contract is retired."""
+    if DRY_RUN:
+        log("  [dry-run] would consume KylinMask SDK via kyart install")
+        return
     pull = REPO_ROOT / "scripts" / "pull-kylinmask.py"
     if not pull.is_file():
         fail("scripts/pull-kylinmask.py missing — KylinMask SDK consumption is broken")
@@ -226,10 +251,19 @@ def _consume_kylin_sdk():
 
 
 def _build_electron(platform_slug, root, version):
-    _consume_kylin_sdk()
+    if NO_SDK:
+        log("  skip KylinMask SDK consumption (--no-sdk)")
+    else:
+        _consume_kylin_sdk()
     app = REPO_ROOT / APP_DIR
-    run(["npm", "ci"], cwd=app)
+    if NO_INSTALL:
+        log("  skip npm ci (--no-install) — reusing existing node_modules")
+    else:
+        run(["npm", "ci"], cwd=app)
     run(["npm", "run", "build"], cwd=app)
+    if NO_PACKAGE:
+        log("  skip electron-rebuild/electron-builder (--no-package) — compile only")
+        return
     if platform_slug == "windows-x64":
         run(["npx", "electron-builder", "--win", "--config", "--publish=never"], cwd=app)
         _stage(app / "dist", root, version, platform_slug, {".exe"})
@@ -243,10 +277,15 @@ def _build_electron(platform_slug, root, version):
 def _stage(dist_dir, root, version, platform_slug, exts):
     pkg = root / "pkg"
     staged = []
+    if not dist_dir.is_dir():
+        if DRY_RUN:
+            log("  [dry-run] would stage installers from " + str(dist_dir))
+            return
+        fail("no installer directory produced at %s (electron-builder did not run)" % dist_dir)
     for f in sorted(dist_dir.iterdir()):
         if f.is_file() and f.suffix in exts:
             name = asset_name(version, platform_slug, f.suffix)
-            shutil.copy2(f, pkg / name)
+            copy2(f, pkg / name)
             staged.append(name)
     if not staged:
         fail("no Electron installer produced for %s in %s" % (platform_slug, dist_dir))
@@ -267,22 +306,46 @@ def _test_electron():
         log("  skip [e2e]: no xvfb-run/display on this host (run on Linux CI for the gate)")
 
 
+def _dev_electron():
+    """Local dev / hot-reload loop (ScriptContract §2.6).
+
+    Thin wrapper: delegates to the app's own `npm run dev` instead of
+    re-implementing it, because that npm script already applies the
+    ELECTRON_RUN_AS_NODE workaround Electron needs to start at all.
+    Interactive / long-running; not a delivery producer."""
+    app = REPO_ROOT / APP_DIR
+    if not (app / "node_modules").is_dir():
+        if NO_INSTALL:
+            fail("node_modules missing in %s and --no-install was given" % app)
+        log("  node_modules missing -- provisioning once")
+        run(["npm", "ci"], cwd=app)
+    log("  starting dev loop (Ctrl-C to stop)")
+    try:
+        return run(["npm", "run", "dev"], cwd=app)
+    except KeyboardInterrupt:
+        log("  interrupted")
+        return 130
+
+
 def cmd_dev(args):
-    """ScriptContract section 2.6: local dev / hot-reload loop (optional). Placeholder.
-    Interactive / long-running; not a delivery producer. Implement the repo's dev
-    loop (flutter run / npm run dev / cargo run) here; until then it fails loudly."""
-    fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-         "loop (ScriptContract section 2.6) before using `build.py dev`.")
+    """ScriptContract §2.6: local dev / hot-reload loop.
+
+    Produces no artifacts, so it creates no build layout and needs no --version."""
+    langs = select_langs(args.lang, args.strict)
+    platform_slug = resolve_platform(args.platform, args.allow_cross)
+    log("dev %s %s (%s)" % (PRODUCT, platform_slug, args.config))
+    for lang in langs:
+        run_step(lang, "dev", BUILD_ROOT, platform_slug, args.config, "")
+    return 0
 
 
 def run_step(lang, phase, root, platform_slug, config, version):
     if phase == "dev":
-        # ScriptContract section 2.6 (optional dev subcommand) - placeholder.
-        # Each repo fills in its local dev / hot-reload loop (e.g. `flutter run` /
-        # `npm run dev` / `cargo run`) before `build.py dev` becomes usable; until
-        # then it fails loudly so CI / humans cannot silently skip it.
-        fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-             "loop (ScriptContract section 2.6) before using `build.py dev`.")
+        # ScriptContract section 2.6 dev loop: filled in -- delegates to `npm run dev`.
+        if lang != "node":
+            log("  skip [%s] %s" % (lang, phase))
+            return 0
+        return _dev_electron()
 
     if lang != "node":
         log("  skip [%s] %s" % (lang, phase))
@@ -354,7 +417,7 @@ def cmd_package(args):
         if not ASSET_NAME_RE.match(item.name):
             fail("asset name '%s' does not match PackageConfig §8" % item.name)
         target = DIST_ROOT / item.name
-        shutil.copy2(str(item), str(target))
+        copy2(str(item), str(target))
         log("  -> " + target.name)
     if not collected:
         log("  Warning: build/<p>/<c>/pkg is empty, no artifacts produced")
@@ -396,6 +459,12 @@ def add_common(parser):
     parser.add_argument("--version", default="", help="exact v-prefixed version, consistent with the source tag")
     parser.add_argument("--strict", action="store_true", help="missing toolchain = failure (CI); local best-effort")
     parser.add_argument("--allow-cross", action="store_true", help="open non-host-native targets (ScriptContract §3.2)")
+    # Lightweight-task switches: the entry point stays single, but heavy steps can be
+    # switched off so `build.py` is cheap enough to run every day (ScriptContract §0).
+    parser.add_argument("--dry-run", action="store_true", help="print every command, execute nothing")
+    parser.add_argument("--no-install", action="store_true", help="skip `npm ci`; reuse existing node_modules")
+    parser.add_argument("--no-sdk", action="store_true", help="skip KylinMask SDK consumption (kyart install)")
+    parser.add_argument("--no-package", action="store_true", help="compile only; skip electron-rebuild/electron-builder")
 
 
 def main():
@@ -411,12 +480,17 @@ def main():
                          help="artifact | obj | cache | all (default clears build/<p>/<c>)")
     add_common(p_clean)
 
-    p_dev = sub.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
+    p_dev = sub.add_parser("dev", help="local dev / hot-reload loop (ScriptContract section 2.6)")
     add_common(p_dev)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 1
+    global DRY_RUN, NO_INSTALL, NO_SDK, NO_PACKAGE
+    DRY_RUN = getattr(args, "dry_run", False)
+    NO_INSTALL = getattr(args, "no_install", False)
+    NO_SDK = getattr(args, "no_sdk", False)
+    NO_PACKAGE = getattr(args, "no_package", False)
     return {
         "build": cmd_build, "test": cmd_test, "clean": cmd_clean,
         "package": cmd_package, "publish": cmd_publish, "dev": cmd_dev,

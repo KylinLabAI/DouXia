@@ -51,23 +51,32 @@ DouXia documents/
 
 ## 快速开始
 
+所有本地操作都从仓库根目录走统一入口 `scripts/build.py`（**dev 也不例外**）：
+
 ```bash
-cd douxia-app
-
-# 安装依赖
-npm install
-
-# 开发模式
-npm run dev
-
-# 构建
-npm run build
-
-# 打包分发
-npm run dist
+python3 scripts/build.py dev                                      # 开发 / 调试（热重载），Ctrl-C 停止
+python3 scripts/build.py test                                     # lint + typecheck + 单测
+python3 scripts/build.py build --no-install --no-sdk --no-package # 只编译，约 10s
+python3 scripts/build.py build --platform <os>-<arch> --version v<ver>  # 完整交付构建
+python3 scripts/build.py clean                                    # 清理产物
 ```
 
+入口太重时用开关调轻，**不要绕开它直接手跑 npm**：
+
+| 开关 | 作用 |
+|------|------|
+| `--dry-run` | 只打印将执行的命令，不执行 |
+| `--no-install` | 跳过依赖安装，复用现有 `node_modules` |
+| `--no-sdk` | 跳过 KylinMask SDK 拉取 |
+| `--no-package` | 只编译，跳过打包 |
+
+CI 使用同一入口并额外带 `--strict`；产物落在 `build/`（已 gitignore）。
+`build.py` 的内部实现（包装了哪些 npm 命令）见 [`scripts/README.md`](scripts/README.md)。
+
 ## 常用命令
+
+> 开发 / 构建 / 测试请用上面的统一入口 `scripts/build.py`；下表是 `douxia-app/` 内的命令，
+> 仅供排查问题与使用 CLI 时参考（`build.py` 内部正是包装了它们）。
 
 | 命令 | 说明 |
 |------|------|
@@ -109,8 +118,8 @@ npm run cli -- auth login --vendor doubao   # 无头导入前的登录态
 ## 贡献
 
 1. Fork 本仓库并创建功能分支。
-2. 安装依赖：`cd douxia-app && npm install`。
-3. 开发：`npm run dev`；类型检查 `npm run typecheck`；代码检查 `npm run lint`。
+2. 安装依赖：`cd douxia-app && npm install`（或直接 `python3 scripts/build.py dev`，缺依赖时会自动引导）。
+3. 开发：`python3 scripts/build.py dev`；类型检查与代码检查：`python3 scripts/build.py test`。
 4. 提交 PR 并描述改动。
 
 ## 许可证
@@ -119,15 +128,15 @@ MIT
 
 ## Local dev loop (`build.py dev`)
 
-The build script exposes an **optional** `dev` subcommand - the local dev / hot-reload
-loop, routed through the script so all toolchain output stays under `build/` (single
-artifact root; ScriptContract section 2.6). Prefer it over a bare `npm run dev` /
-`flutter run` / `cargo run`:
+The build script exposes a `dev` subcommand — the local dev / hot-reload loop, routed
+through the script so every local action goes through the single entry point
+(ScriptContract section 2.6). Prefer it over a bare `npm run dev`:
 
 ```bash
-python3 scripts/build.py dev
+python3 scripts/build.py dev            # 开发模式（热重载），Ctrl-C 停止
+python3 scripts/build.py dev --dry-run  # 只打印，不启动
 ```
 
-Until a repo implements its real dev loop inside `scripts/build.py`'s `cmd_dev` /
-`run_step` dev phase, `build.py dev` fails loudly (it is a placeholder) rather than
-silently doing nothing.
+It is long-running / interactive (Ctrl-C to stop) and produces no artifacts.
+How it is implemented internally — which npm commands the script wraps for each phase —
+is documented in [`scripts/README.md`](scripts/README.md).
