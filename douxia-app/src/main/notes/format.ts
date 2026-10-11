@@ -1,4 +1,5 @@
 import { basename, dirname, normalize } from 'path'
+import { createHash } from 'crypto'
 import * as L from '../../shared/logger'
 
 // knowledge-note-generation-plan.md §4.3: the three skill shapes plus the
@@ -31,7 +32,15 @@ export function sanitizeSlug(raw: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 64)
-  return slug || 'note'
+  if (slug) return slug
+  // A CJK-only title (this product's norm) strips to nothing; falling back to
+  // a constant 'note' would collapse every such note into one `note/` topic
+  // dir and make raw-fallback writes overwrite each other. Hash the original
+  // text so the same title stays deterministic while different titles differ.
+  if (raw && /[\u0080-\uFFFF]/.test(raw)) {
+    return `note-${createHash('sha256').update(raw).digest('hex').slice(0, 8)}`
+  }
+  return 'note'
 }
 
 // Reject absolute paths, drive letters and '..' traversal (plan §4.3/§10).
@@ -61,11 +70,18 @@ const README_RE = /^readme\.md$/i
 // Shape rules enforced on the AI answer before anything touches disk.
 export function validateManifest(manifest: NoteManifest, shape: NoteShape): string[] {
   const files = Array.isArray(manifest.files) ? manifest.files : []
-  const names = files.map((f) => basename((f.rel_path || '').replace(/\\/g, '/')))
   if (shape === 'folder') {
+    // Plan §4.3: README.md and the numbered documents are ROOT files of the
+    // folder. Match on sanitized root-level rel_paths — a basename match would
+    // let `../README.md` (dropped later by prepareFiles) or `sub/README.md`
+    // satisfy the requirement while the root README never exists.
     const issues: string[] = []
-    if (!names.some((n) => README_RE.test(n))) issues.push('FOLDER_README_MISSING')
-    if (!names.some((n) => NUM_FILE_RE.test(n))) issues.push('FOLDER_NUMBERED_DOC_MISSING')
+    const rootPaths = files
+      .map((f) => safeRelPath((f.rel_path || '').replace(/\\/g, '/')))
+      .filter((p): p is string => !!p)
+      .filter((p) => dirname(p) === '.')
+    if (!rootPaths.some((p) => README_RE.test(p))) issues.push('FOLDER_README_MISSING')
+    if (!rootPaths.some((p) => NUM_FILE_RE.test(p))) issues.push('FOLDER_NUMBERED_DOC_MISSING')
     return issues
   }
   return files.length === 1 ? [] : [`${shape.toUpperCase()}_SINGLE_FILE_ONLY`]

@@ -78,7 +78,7 @@ import {
   generateSnippet,
   batchExportMarkdown
 } from './export'
-import { generateNote, previewNote, NOTE_KEYS, type GenerateRequest } from './notes/generate'
+import { generateNote, previewNote, NOTE_KEYS, NOTE_DEFAULTS, type GenerateRequest } from './notes/generate'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
@@ -3598,17 +3598,22 @@ export function registerIpcHandlers(): void {
 
   // ─── Knowledge Notes (Phase 1: generation, Phase 3: history/git/CLI) ──
 
-  const NOTE_DEFAULTS: Record<string, string> = {
-    note_local_folder: '',
-    note_repo_url: '',
-    note_default_format: 'auto',
-    note_git_auto_push: 'false',
-    note_subdir_by_topic: 'true'
-  }
+  // NOTE_DEFAULTS lives with NOTE_KEYS in notes/generate.ts — one source for
+  // config-get and the generation pipeline (plan §3).
 
-  const noteRequest = (req: { conversationIds: string[]; format?: string }): GenerateRequest => ({
-    conversationIds: Array.isArray(req?.conversationIds) ? req.conversationIds : [],
-    format: (req?.format ?? 'auto') as GenerateRequest['format']
+  const NOTE_BOOL_KEYS = ['note_git_auto_push', 'note_subdir_by_topic'] as const
+
+  const noteRequest = (req: {
+    conversationIds: string[]
+    format?: string
+    autoPush?: unknown
+  }): GenerateRequest => ({
+    conversationIds: (Array.isArray(req?.conversationIds) ? req.conversationIds : []).filter(
+      (x): x is string => typeof x === 'string'
+    ),
+    format: (req?.format ?? 'auto') as GenerateRequest['format'],
+    // Only a real boolean can override the stored setting (plan §12.2 switch).
+    autoPush: typeof req?.autoPush === 'boolean' ? req.autoPush : undefined
   })
 
   // Shared by notes:generate / notes:preview / notes:regenerate — the failure vocabulary is one.
@@ -3632,7 +3637,7 @@ export function registerIpcHandlers(): void {
     return fail('AI_ERROR', err?.message)
   }
 
-  ipcMain.handle('notes:generate', async (_e, req: { conversationIds: string[]; format?: string }) => {
+  ipcMain.handle('notes:generate', async (_e, req: { conversationIds: string[]; format?: string; autoPush?: unknown }) => {
     try {
       return ok(await generateNote(noteRequest(req)))
     } catch (err: any) {
@@ -3668,6 +3673,8 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('notes:config-set', async (_e, entries: Record<string, string | boolean>) => {
     try {
       if (!entries || typeof entries !== 'object') return fail('INVALID_INPUT', '参数无效')
+      // Validate EVERY entry before writing any — a rejected batch must not
+      // half-apply (caller would see failure while state changed).
       for (const [k, v] of Object.entries(entries)) {
         if (!(NOTE_KEYS as readonly string[]).includes(k)) {
           return fail('INVALID_KEY', `未知配置项: ${k}`)
@@ -3676,8 +3683,16 @@ export function registerIpcHandlers(): void {
         if (k === 'note_default_format' && !['auto', 'brief', 'single', 'folder'].includes(val)) {
           return fail('INVALID_FORMAT', `未知格式: ${val}`)
         }
-        setSetting(k, val)
+        if ((NOTE_BOOL_KEYS as readonly string[]).includes(k) && val !== 'true' && val !== 'false') {
+          return fail('INVALID_VALUE', `${k} 只接受 true|false: ${val}`)
+        }
       }
+      // Write pass in ONE transaction: a mid-loop DB error must roll the
+      // whole batch back, not half-apply keys that passed validation.
+      const toWrite = Object.entries(entries)
+      getDb().transaction(() => {
+        for (const [k, v] of toWrite) setSetting(k, String(v))
+      })()
       return ok(true)
     } catch (err: any) {
       return fail('INTERNAL_ERROR', err.message)
@@ -3701,7 +3716,7 @@ export function registerIpcHandlers(): void {
   // Phase 3: generation history (plan §5/§7) — list / open / regenerate / drop record.
 
   // Design Phase 1/§7 has-doc-map: per-conversation note counts for the list badge.
-  ipcMain.handle('notes:has-docs', async (_e, conversationIds?: string[]) => {
+  ipcMain.handle('notes:has-doc-map', async (_e, conversationIds?: string[]) => {
     try {
       const ids = Array.isArray(conversationIds)
         ? conversationIds.filter((x): x is string => typeof x === 'string')
@@ -3751,7 +3766,9 @@ export function registerIpcHandlers(): void {
         format: (note.format === 'brief' || note.format === 'folder' ? note.format : 'single') as
           GenerateRequest['format'],
         // Re-generate into the folder the note was written to, not the current setting.
-        overrideFolder: note.local_folder
+        overrideFolder: note.local_folder,
+        // Plan §5 避免重复: update this history row instead of adding a second one.
+        recordId: note.id
       })
       return ok(result)
     } catch (err: any) {

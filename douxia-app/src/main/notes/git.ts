@@ -79,6 +79,8 @@ export async function syncNoteRepo(opts: {
   dir: string
   files: string[]
   message: string
+  /** Per-run override of the `note_git_auto_push` setting (dialog switch, plan §12.2). */
+  autoPush?: boolean
 }): Promise<GitSyncResult> {
   const t0 = Date.now()
   const base = { dir: opts.dir, file_count: opts.files.length }
@@ -88,7 +90,8 @@ export async function syncNoteRepo(opts: {
   const paths = opts.files.map((p) => `:(literal)${p.replace(/\\/g, '/')}`)
   L.info('notes', 'git: start', base)
 
-  if (getSetting('note_git_auto_push') !== 'true') {
+  const autoPush = opts.autoPush ?? (getSetting('note_git_auto_push') === 'true')
+  if (!autoPush) {
     L.info('notes', 'git: auto push disabled, skipped', {
       ...base,
       reason: 'AUTO_PUSH_DISABLED',

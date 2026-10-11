@@ -2,10 +2,10 @@ import { mkdirSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { dirname, join, relative } from 'path'
 import { callAi } from '../ai-engine'
-import { createGeneratedNote, getConversation, getSetting } from '../database'
+import { createGeneratedNote, updateGeneratedNote, getConversation, getSetting } from '../database'
 import * as L from '../../shared/logger'
 import { buildSystemPrompt, USER_TASK_INSTRUCTION, type PromptShape } from './skill'
-import { mergeConversations, mergedPromptText } from './merge'
+import { mergeConversationList, mergedPromptText, type MergedConversation } from './merge'
 import { syncNoteRepo, type GitSyncResult } from './git'
 import {
   prepareFiles,
@@ -26,6 +26,16 @@ export const NOTE_KEYS = [
 ] as const
 export type NoteKey = (typeof NOTE_KEYS)[number]
 
+// Plan §3 defaults — single source shared by notes:config-get and generation,
+// so an empty/unset setting can never resolve differently in the two paths.
+export const NOTE_DEFAULTS: Record<NoteKey, string> = {
+  note_local_folder: '',
+  note_repo_url: '',
+  note_default_format: 'auto',
+  note_git_auto_push: 'false',
+  note_subdir_by_topic: 'true'
+}
+
 export type { NoteFormat, NoteManifest, NoteShape } from './format'
 
 export interface GenerateRequest {
@@ -33,6 +43,10 @@ export interface GenerateRequest {
   format?: NoteFormat
   /** One-off output root (CLI `--out`); falls back to the `note_local_folder` setting. */
   overrideFolder?: string
+  /** Per-run override of the `note_git_auto_push` setting (plan §12.2 dialog switch). */
+  autoPush?: boolean
+  /** Existing `generated_notes.id` to UPDATE instead of inserting a new row (regenerate, plan §5 避免重复). */
+  recordId?: number
 }
 
 export interface GenerateResult {
@@ -58,6 +72,16 @@ export interface BuildOutcome {
   errors: string[]
   /** The conversation ids that actually existed (history record source). */
   conversationIds: string[]
+  /** Merged transcripts of those conversations (title/hash source — reused by generateNote). */
+  merged: MergedConversation[]
+}
+
+/** What the AI round-trips produce; buildNoteManifest adds ids + merged text. */
+interface AiOutcome {
+  manifest: NoteManifest | null
+  shape: NoteShape
+  raw: string
+  errors: string[]
 }
 
 const SUPPORTED_FORMATS: ReadonlySet<string> = new Set(['auto', 'brief', 'single', 'folder'])
@@ -108,11 +132,11 @@ async function callAiForManifest(
   systemPrompt: string,
   userPrompt: string,
   requested: string
-): Promise<BuildOutcome> {
+): Promise<AiOutcome> {
   const first = await callAi(systemPrompt, userPrompt)
   const parsed = parseManifest(first.content, requested)
   if (parsed) {
-    return { manifest: parsed.manifest, shape: parsed.shape, raw: first.content, errors: [], conversationIds: [] }
+    return { manifest: parsed.manifest, shape: parsed.shape, raw: first.content, errors: [] }
   }
   L.warn('notes', 'generate: AI output not valid for the requested format, retrying once')
   const second = await callAi(systemPrompt, userPrompt)
@@ -121,8 +145,7 @@ async function callAiForManifest(
     manifest: retry ? retry.manifest : null,
     shape: retry ? retry.shape : 'single',
     raw: second.content || first.content,
-    errors: [],
-    conversationIds: []
+    errors: []
   }
 }
 
@@ -133,10 +156,15 @@ export async function buildNoteManifest(req: GenerateRequest): Promise<BuildOutc
   const requested = (req.format ?? 'auto') as PromptShape
   if (!SUPPORTED_FORMATS.has(requested)) throw new Error('FORMAT_UNSUPPORTED')
 
+  // One fetch per id: existence filter and the merged transcript come from the
+  // same rows (previously getConversation ran 2×/id here + again in generateNote).
   const ids = [...new Set(req.conversationIds || [])]
-  const found = ids.filter((id) => !!getConversation(id))
+  const conversations = ids
+    .map((id) => getConversation(id))
+    .filter((c): c is NonNullable<typeof c> => c !== null)
+  if (conversations.length === 0) throw new Error('CONVERSATION_NOT_FOUND')
+  const found = conversations.map((c) => c.id)
   const missing = ids.filter((id) => !found.includes(id))
-  if (found.length === 0) throw new Error('CONVERSATION_NOT_FOUND')
 
   L.info('notes', 'buildNoteManifest: start', {
     conversations: found.length,
@@ -144,13 +172,13 @@ export async function buildNoteManifest(req: GenerateRequest): Promise<BuildOutc
     format: requested
   })
 
-  const merged = mergeConversations(found)
+  const merged = mergeConversationList(conversations)
   const systemPrompt = buildSystemPrompt(requested)
   const userPrompt = `${mergedPromptText(merged)}\n\n${USER_TASK_INSTRUCTION}`
 
   const outcome = await callAiForManifest(systemPrompt, userPrompt, requested)
   const errors = missing.map((id) => `CONVERSATION_NOT_FOUND: ${id}`)
-  if (!outcome.manifest) return { ...outcome, errors, conversationIds: found }
+  if (!outcome.manifest) return { ...outcome, errors, conversationIds: found, merged }
 
   const prepared = prepareFiles(outcome.manifest, outcome.shape)
   errors.push(...prepared.errors)
@@ -163,6 +191,7 @@ export async function buildNoteManifest(req: GenerateRequest): Promise<BuildOutc
     ...outcome,
     errors,
     conversationIds: found,
+    merged,
     manifest: { ...outcome.manifest, format: outcome.shape, files: prepared.files }
   }
 }
@@ -187,7 +216,8 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
   const errors = [...outcome.errors]
   const shape = outcome.shape
 
-  const merged = mergeConversations(outcome.conversationIds)
+  // Reuse the merged transcripts from the build (same rows, no re-query).
+  const merged = outcome.merged
   let title = merged[0]?.title || 'note'
 
   if (!outcome.manifest) {
@@ -206,8 +236,8 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
       throw new Error(`WRITE_FAILED: ${err.message}`)
     }
   } else {
-    // Unset ⇒ default true (plan §3), matching notes:config-get's NOTE_DEFAULTS.
-    const subdirByTopic = (getSetting('note_subdir_by_topic') ?? 'true') === 'true'
+    // Unset/empty ⇒ default true (plan §3) — same resolution as notes:config-get.
+    const subdirByTopic = (getSetting('note_subdir_by_topic') || NOTE_DEFAULTS.note_subdir_by_topic) === 'true'
     const topicSlug = sanitizeSlug(outcome.manifest.topic_slug || outcome.manifest.title)
     title = outcome.manifest.title
     const baseDir = subdirByTopic ? join(folder, topicSlug) : folder
@@ -243,22 +273,40 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
   let noteId: number | undefined
   let git: GitSyncResult | undefined
   try {
-    const relPaths = written.map((p) => relative(folder, p).replace(/\\/g, '/'))
-    const record = createGeneratedNote({
-      title,
-      format: shape,
-      localFolder: folder,
-      relPaths,
-      sourceConversationIds: outcome.conversationIds,
-      repoUrl: getSetting('note_repo_url') || null,
-      // Design §5: snapshot of the *source conversations* (used by Phase 2's
-      // outdated detection), not of the AI-produced file content.
-      contentHash: createHash('sha256').update(mergedPromptText(merged)).digest('hex').slice(0, 16)
-    })
-    noteId = record.id
+    if (written.length === 0) {
+      // Nothing reached disk — no history row (file-less rows would pollute
+      // the list/badge counts) and no git run; `errors` already carries why.
+      L.warn('notes', 'generate: nothing written, skipping record/git', {
+        errors: errors.length
+      })
+    } else {
+      const relPaths = written.map((p) => relative(folder, p).replace(/\\/g, '/'))
+      const recordData = {
+        title,
+        format: shape,
+        localFolder: folder,
+        relPaths,
+        sourceConversationIds: outcome.conversationIds,
+        repoUrl: getSetting('note_repo_url') || null,
+        // Design §5: snapshot of the *source conversations* (used by outdated
+        // detection), not of the AI-produced file content.
+        contentHash: createHash('sha256').update(mergedPromptText(merged)).digest('hex').slice(0, 16)
+      }
+      // Regenerate UPDATEs the existing row (plan §5 避免重复); fresh runs insert.
+      // If the row vanished mid-flight (deleted while the AI was working) the
+      // update returns null — fall back to an insert so the writes stay
+      // tracked; the row is gone, so this cannot create a duplicate.
+      const record = req.recordId
+        ? updateGeneratedNote(req.recordId, recordData) ?? createGeneratedNote(recordData)
+        : createGeneratedNote(recordData)
+      noteId = record?.id
 
-    if (written.length > 0) {
-      git = await syncNoteRepo({ dir: folder, files: written, message: record.title })
+      git = await syncNoteRepo({
+        dir: folder,
+        files: written,
+        message: record?.title ?? title,
+        autoPush: req.autoPush
+      })
       if (git.error) errors.push(git.error)
     }
     L.info('notes', 'generate: record/git done', {

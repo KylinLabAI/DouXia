@@ -1091,6 +1091,43 @@ export function deleteGeneratedNote(id: number): void {
   db().prepare('DELETE FROM generated_notes WHERE id = ?').run(id)
 }
 
+/** Regenerate path (plan §5 避免重复): refresh the existing row in place
+ *  instead of inserting a second history entry for the same on-disk files.
+ *  Returns null when the record vanished in the meantime. */
+export function updateGeneratedNote(
+  id: number,
+  data: {
+    title: string
+    format?: 'brief' | 'single' | 'folder'
+    localFolder: string
+    relPaths: string[]
+    sourceConversationIds: string[]
+    repoUrl?: string | null
+    contentHash?: string | null
+  }
+): GeneratedNote | null {
+  const result = db()
+    .prepare(
+      `UPDATE generated_notes
+         SET title = ?, format = ?, repo_url = ?, local_folder = ?,
+             rel_paths = ?, source_conversation_ids = ?, content_hash = ?,
+             created_at = datetime('now','localtime')
+       WHERE id = ?`
+    )
+    .run(
+      data.title,
+      data.format || 'single',
+      data.repoUrl ?? null,
+      data.localFolder,
+      JSON.stringify(data.relPaths),
+      JSON.stringify(data.sourceConversationIds),
+      data.contentHash ?? null,
+      id
+    )
+  if (result.changes === 0) return null
+  return getGeneratedNote(id)
+}
+
 /** Design Phase 1/§7: per-conversation note-doc counts feeding the list badge
  *  (has-doc-map). Scans generated_notes' source id arrays — cheap at desktop
  *  scale, and keeps the JSON source list as the single source of truth. */

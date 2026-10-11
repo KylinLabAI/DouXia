@@ -57,6 +57,14 @@ export const useSettingsStore = defineStore('settings', () => {
     } finally {
       loading.value = false
     }
+    // Plan §7: loadSettings also回填 the note_* refs, so any consumer that
+    // only calls loadSettings gets a non-empty note folder and format.
+    // Best-effort: a failing notes API must not abort the settings bootstrap.
+    try {
+      await loadNoteSettings()
+    } catch {
+      // keep the default note_* refs
+    }
     syncActiveField()
   }
 

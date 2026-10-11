@@ -33,6 +33,7 @@ Examples:
   douxia export --ids a1b2,c3d4 --format md --out ./out
   douxia export --vendor doubao --format md
   douxia import --vendor all --limit 20 --json
+  douxia notes generate --ids <id1,id2> --format folder
   douxia cleanup --expire 30 --dry-run
   douxia auth login --vendor doubao`
 
@@ -101,9 +102,9 @@ Options (default: report only, no changes):
   list     (default) list generated knowledge notes
     --page <n>           Page number (default 1)
     --page-size <n>      Rows per page (default 20)
-  generate turn conversations into a Markdown note (Phase 1: single doc)
+  generate turn conversations into a Markdown knowledge note
     --ids <id[,id...]>   Conversation ids (required)
-    --format <fmt>       auto|single (default auto; brief/folder not yet)
+    --format <fmt>       auto|brief|single|folder (default auto)
     --out <dir>          Override the note folder for this run
   config   show note settings, or set one
     --set <key>=<value>  note_local_folder|note_repo_url|note_default_format

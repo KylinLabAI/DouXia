@@ -354,6 +354,42 @@ app.on('ready', async () => {
     assertEqual(badFormat.error.code, 'INVALID_FORMAT', 'INVALID_FORMAT code')
   })
 
+  await test('notes:config-set is atomic: an invalid entry rejects the whole batch', async () => {
+    const before = await invokeHandler('notes:config-get')
+    assertEqual(before.success, true, 'config-get ok')
+
+    const badBool = await invokeHandler('notes:config-set', { note_git_auto_push: 'banana' })
+    assertEqual(badBool.success, false, 'non-boolean rejected')
+    assertEqual(badBool.error.code, 'INVALID_VALUE', 'INVALID_VALUE code')
+
+    const afterBool = await invokeHandler('notes:config-get')
+    assertEqual(
+      afterBool.data.note_git_auto_push,
+      before.data.note_git_auto_push,
+      'bad value not written'
+    )
+
+    // One valid + one invalid entry in the same batch → nothing is written.
+    const batch = await invokeHandler('notes:config-set', {
+      note_local_folder: '/tmp/douxia-atomic-should-not-stick',
+      note_subdir_by_topic: 'nope'
+    })
+    assertEqual(batch.success, false, 'mixed batch rejected')
+    assertEqual(batch.error.code, 'INVALID_VALUE', 'INVALID_VALUE for bad bool in batch')
+
+    const afterBatch = await invokeHandler('notes:config-get')
+    assertEqual(
+      afterBatch.data.note_local_folder,
+      before.data.note_local_folder,
+      'valid key in rejected batch not written'
+    )
+    assertEqual(
+      afterBatch.data.note_subdir_by_topic,
+      before.data.note_subdir_by_topic,
+      'invalid key unchanged'
+    )
+  })
+
   await test('notes:generate fails with NOTE_FOLDER_NOT_SET / FORMAT_UNSUPPORTED', async () => {
     setSetting('note_local_folder', '')
     const noFolder = await invokeHandler('notes:generate', { conversationIds: ['whatever'] })
@@ -423,25 +459,52 @@ app.on('ready', async () => {
       if (fs.readdirSync(previewDir).length !== 0) {
         throw new Error('preview must not write anything to disk')
       }
+      const listRes = await invokeHandler('notes:list')
+      assertEqual(listRes.success, true, 'list ok after preview')
+      assertEqual(listRes.data.total, 0, 'preview writes no history record')
     } finally {
       fs.rmSync(previewDir, { recursive: true, force: true })
       global.fetch = realFetch
     }
   })
 
-  await test('notes:has-docs returns per-conversation note counts (badge map)', async () => {
+  await test('notes:generate reports AI_NOT_CONFIGURED without AI credentials', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-ai-'))
+    setSetting('note_local_folder', noteDir)
+    try {
+      const conv = upsertConversation({
+        vendor: 'doubao',
+        vendor_id: `e2e-notes-ai-${Date.now()}`,
+        title: 'IPC 无 AI 凭证对话',
+        messages: [
+          { role: 'user', content: '你好' },
+          { role: 'assistant', content: '你好，很高兴见到你。' }
+        ]
+      })
+      const res = await invokeHandler('notes:generate', { conversationIds: [conv.id] })
+      assertEqual(res.success, false, 'generate fails without AI credentials')
+      assertEqual(res.error.code, 'AI_NOT_CONFIGURED', 'AI_NOT_CONFIGURED code')
+      const list = await invokeHandler('notes:list')
+      assertEqual(list.data.total, 0, 'no history record on AI failure')
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+    }
+  })
+
+  await test('notes:has-doc-map returns per-conversation note counts (badge map)', async () => {
     const { createGeneratedNote } = require('../src/main/database')
     createGeneratedNote({ title: 'badge-a', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: ['conv-1', 'conv-2'] })
     createGeneratedNote({ title: 'badge-b', localFolder: '/tmp/n', relPaths: [], sourceConversationIds: ['conv-2'] })
 
-    const result = await invokeHandler('notes:has-docs', ['conv-1', 'conv-2', 'conv-3'])
+    const result = await invokeHandler('notes:has-doc-map', ['conv-1', 'conv-2', 'conv-3'])
     assertEqual(result.success, true, 'success')
     assertEqual(result.data['conv-1'], 1, 'conv-1 counted once')
     assertEqual(result.data['conv-2'], 2, 'conv-2 counted twice')
     assertEqual('conv-3' in result.data, false, 'conv-3 absent when it has no notes')
 
     // Malformed input must not throw — the badge is best-effort UI.
-    const bad = await invokeHandler('notes:has-docs', 'not-an-array')
+    const bad = await invokeHandler('notes:has-doc-map', 'not-an-array')
     assertEqual(bad.success, true, 'non-array tolerated')
     assertEqual(Object.keys(bad.data).length, 0, 'empty map')
   })
@@ -542,7 +605,9 @@ app.on('ready', async () => {
       if (!fs.existsSync(regen.data.written[0])) throw new Error('regenerated file on disk')
 
       const listAfterRegen = await invokeHandler('notes:list')
-      assertEqual(listAfterRegen.data.total, 2, 'regeneration adds a history row')
+      assertEqual(listAfterRegen.data.total, 1, 'regeneration updates the record in place')
+      assertEqual(listAfterRegen.data.items[0].id, row.id, 'same record id kept after regenerate')
+      assertEqual(listAfterRegen.data.items[0].title, 'CSRF 笔记', 'regenerated row keeps its title')
 
       const unknown = await invokeHandler('notes:open-folder', 999999)
       assertEqual(unknown.success, false, 'unknown id rejected')
@@ -551,7 +616,7 @@ app.on('ready', async () => {
       const del = await invokeHandler('notes:delete-record', row.id)
       assertEqual(del.success, true, 'delete success')
       const listAfterDelete = await invokeHandler('notes:list')
-      assertEqual(listAfterDelete.data.total, 1, 'record removed')
+      assertEqual(listAfterDelete.data.total, 0, 'record removed')
       if (!fs.existsSync(gen.data.written[0])) throw new Error('markdown file on disk is untouched')
     } finally {
       fs.rmSync(noteDir, { recursive: true, force: true })

@@ -47,6 +47,13 @@ function newestMtime(dir) {
 // otherwise stale out/cli/*.js keeps running after a source edit.
 function bundleStale() {
   if (!existsSync(bundle)) return true
+  // skill.ts reads the markdown snapshot from <bundle dir>/skills (see
+  // scripts/build-cli.mjs) — a bundle without it fails every notes generate.
+  // Check a sentinel file, not the directory: an interrupted copy can leave a
+  // partial skills/ dir that would otherwise pass an existence-only check.
+  if (!existsSync(join(root, 'out', 'cli', 'skills', 'create-knowledge-doc', 'SKILL.md'))) {
+    return true
+  }
   const bt = statSync(bundle).mtimeMs
   if (statSync(buildScript).mtimeMs > bt) return true
   for (const d of [['src', 'cli'], ['src', 'shared'], ['src', 'main']]) {

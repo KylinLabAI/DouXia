@@ -3,21 +3,29 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
-const { settings, conversations, callAiMock, savedNotes } = vi.hoisted(() => {
-  const settings: Record<string, string | null> = {}
-  const conversations: Record<string, any> = {}
-  const callAiMock = vi.fn()
-  const savedNotes: any[] = []
-  return { settings, conversations, callAiMock, savedNotes }
-})
+const { settings, conversations, callAiMock, savedNotes, createGeneratedNoteMock, updateGeneratedNoteMock } =
+  vi.hoisted(() => {
+    const settings: Record<string, string | null> = {}
+    const conversations: Record<string, any> = {}
+    const callAiMock = vi.fn()
+    const savedNotes: any[] = []
+    const createGeneratedNoteMock = vi.fn((data: any) => {
+      const row = { id: savedNotes.length + 1, created_at: '2026-01-01 00:00:00', ...data }
+      savedNotes.push(row)
+      return row
+    })
+    const updateGeneratedNoteMock = vi.fn((id: number, data: any) => ({
+      id,
+      created_at: '2026-01-01 00:00:00',
+      ...data
+    }))
+    return { settings, conversations, callAiMock, savedNotes, createGeneratedNoteMock, updateGeneratedNoteMock }
+  })
 vi.mock('../src/main/database', () => ({
   getSetting: (key: string) => (key in settings ? settings[key] : null),
   getConversation: (id: string) => conversations[id] ?? null,
-  createGeneratedNote: (data: any) => {
-    const row = { id: savedNotes.length + 1, created_at: '2026-01-01 00:00:00', ...data }
-    savedNotes.push(row)
-    return row
-  }
+  createGeneratedNote: createGeneratedNoteMock,
+  updateGeneratedNote: updateGeneratedNoteMock
 }))
 vi.mock('../src/main/ai-engine', () => ({ callAi: callAiMock }))
 vi.mock('../src/shared/logger', () => ({
@@ -59,6 +67,8 @@ beforeEach(() => {
   Object.keys(conversations).forEach((k) => delete conversations[k])
   savedNotes.length = 0
   callAiMock.mockReset()
+  createGeneratedNoteMock.mockClear()
+  updateGeneratedNoteMock.mockClear()
   outDir = mkdtempSync(join(tmpdir(), 'douxia-notes-test-'))
   tmpDirs.push(outDir)
   settings['note_local_folder'] = outDir
@@ -308,6 +318,33 @@ describe('generateNote', () => {
     expect(record.relPaths).toEqual(['web-security/note.md'])
     expect(record.sourceConversationIds).toEqual(['c1'])
     expect(record.contentHash).toMatch(/^[0-9a-f]{16}$/)
+  })
+
+  it('regenerate (recordId) updates the row in place without inserting a duplicate', async () => {
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+
+    const result = await generateNote({ conversationIds: ['c1'], recordId: 7 })
+
+    expect(result.noteId).toBe(7)
+    expect(updateGeneratedNoteMock).toHaveBeenCalledTimes(1)
+    expect(updateGeneratedNoteMock).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ title: '测试笔记', sourceConversationIds: ['c1'] })
+    )
+    expect(createGeneratedNoteMock).not.toHaveBeenCalled()
+    expect(savedNotes).toHaveLength(0)
+  })
+
+  it('falls back to inserting when the row was deleted mid-regenerate', async () => {
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+    updateGeneratedNoteMock.mockReturnValueOnce(null)
+
+    const result = await generateNote({ conversationIds: ['c1'], recordId: 7 })
+
+    expect(updateGeneratedNoteMock).toHaveBeenCalledTimes(1)
+    expect(createGeneratedNoteMock).toHaveBeenCalledTimes(1)
+    expect(result.noteId).toBe(1)
+    expect(savedNotes).toHaveLength(1)
   })
 
   it('still records the fallback raw note so the run shows up in the history', async () => {

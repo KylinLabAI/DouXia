@@ -8,7 +8,7 @@
  * (better-sqlite3, electron), the browser driver (playwright), the log sink
  * (pino/pino-roll), native crypto (kylinmask), and node builtins.
  */
-import { mkdirSync } from 'node:fs'
+import { cpSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -65,6 +65,11 @@ async function main() {
       logLevel: 'info'
     })
   }
+  // skill.ts resolves assets as join(__dirname, 'skills', …). In this bundle
+  // __dirname is out/cli, so the markdown snapshot must sit next to the bundle
+  // (mirrors copySkillMarkdown for out/main) or every `notes generate` run in
+  // the shipped CLI fails with "skill asset missing".
+  cpSync(join(root, 'src', 'main', 'skills'), join(outDir, 'skills'), { recursive: true })
   console.error(`[build-cli] done -> ${outDir}`)
 }
 

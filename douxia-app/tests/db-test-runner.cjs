@@ -37,6 +37,7 @@ app.on('ready', async () => {
     createGeneratedNote,
     listGeneratedNotes,
     getGeneratedNote,
+    updateGeneratedNote,
     deleteGeneratedNote,
     getNoteDocCountMap,
     getSetting,
@@ -513,6 +514,48 @@ app.on('ready', async () => {
     assertEqual(map['conv-b'], 2, 'conv-b counted twice')
     assertEqual('conv-c' in map, false, 'conv-c absent when it has no notes')
     assertEqual(Object.keys(getNoteDocCountMap([])).length, 0, 'empty request → empty map')
+  })
+
+  test('updateGeneratedNote refreshes a row in place (no duplicate)', () => {
+    const note = createGeneratedNote({
+      title: 'orig title',
+      format: 'single',
+      localFolder: '/tmp/orig',
+      relPaths: ['x.md'],
+      sourceConversationIds: ['conv-old'],
+      contentHash: 'hash-old'
+    })
+    const beforeTotal = listGeneratedNotes({}).total
+
+    const updated = updateGeneratedNote(note.id, {
+      title: 'regen title',
+      format: 'folder',
+      localFolder: '/tmp/regen',
+      relPaths: ['README.md', '01-x.md'],
+      sourceConversationIds: ['conv-a', 'conv-b'],
+      contentHash: 'hash-new'
+    })
+    if (!updated) throw new Error('update should return the refreshed row')
+    assertEqual(updated.title, 'regen title', 'title refreshed')
+    assertEqual(updated.format, 'folder', 'format refreshed')
+    assertEqual(updated.local_folder, '/tmp/regen', 'folder refreshed')
+    assertEqual(updated.rel_paths.length, 2, 'rel paths refreshed')
+    assertEqual(updated.rel_paths[0], 'README.md', 'rel path value')
+    assertEqual(updated.source_conversation_ids.length, 2, 'sources refreshed')
+    assertEqual(updated.source_conversation_ids[1], 'conv-b', 'source value')
+    assertEqual(updated.content_hash, 'hash-new', 'content hash refreshed')
+    assertEqual(listGeneratedNotes({}).total, beforeTotal, 'row count unchanged (in-place)')
+    const reloaded = getGeneratedNote(note.id)
+    if (!reloaded) throw new Error('row vanished after update')
+    assertEqual(reloaded.title, 'regen title', 'same row reflects the update')
+
+    const missing = updateGeneratedNote(999999, {
+      title: 'ghost',
+      localFolder: '/tmp/n',
+      relPaths: [],
+      sourceConversationIds: []
+    })
+    if (missing !== null) throw new Error('unknown id must return null')
   })
 
   console.log('\n--- settings ---')

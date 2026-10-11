@@ -1,5 +1,4 @@
-import { getConversation } from '../database'
-import * as L from '../../shared/logger'
+import type { Conversation, Message } from '../database'
 
 export interface MergedConversation {
   id: string
@@ -7,29 +6,26 @@ export interface MergedConversation {
   text: string
 }
 
+type ConversationWithMessages = Conversation & { messages: Message[] }
+
+// Plan §2.3 formatting for one conversation — callers hand in rows they
+// already hold (avoids re-querying getConversation).
+export function formatConversation(conv: ConversationWithMessages): MergedConversation {
+  const lines = conv.messages.map((m) => `${m.role === 'user' ? '问' : '答'}: ${m.content}`)
+  return {
+    id: conv.id,
+    title: conv.title,
+    text: `## 对话: ${conv.title}\n${lines.join('\n')}`
+  }
+}
+
 // knowledge-note-generation-plan.md §2.3:
 //   ## 对话: <title>
 //   问: <user message>
 //   答: <assistant message>
 // joined by \n---\n between conversations.
-export function mergeConversations(conversationIds: string[]): MergedConversation[] {
-  const merged: MergedConversation[] = []
-  for (const id of conversationIds) {
-    const conv = getConversation(id)
-    if (!conv) {
-      L.warn('notes', 'merge: conversation not found, skipped', { conversation_id: id })
-      continue
-    }
-    const lines = conv.messages.map(
-      (m) => `${m.role === 'user' ? '问' : '答'}: ${m.content}`
-    )
-    merged.push({
-      id: conv.id,
-      title: conv.title,
-      text: `## 对话: ${conv.title}\n${lines.join('\n')}`
-    })
-  }
-  return merged
+export function mergeConversationList(conversations: ConversationWithMessages[]): MergedConversation[] {
+  return conversations.map(formatConversation)
 }
 
 export function mergedPromptText(items: MergedConversation[]): string {

@@ -13,7 +13,22 @@ const settingsApi = {
   setAiCredential: vi.fn(),
   secretHealth: vi.fn(),
 }
-;(global as any).window = { api: { settings: settingsApi } }
+// loadSettings() also回填 note_* refs (plan §7), so the mock needs the notes API too.
+// Non-default values so the backfill assertion can tell "loaded" from "untouched".
+const notesApi = {
+  configGet: vi.fn().mockResolvedValue({
+    success: true,
+    data: {
+      note_local_folder: '/mock/notes',
+      note_repo_url: 'https://example.com/notes.git',
+      note_default_format: 'folder',
+      note_git_auto_push: true,
+      note_subdir_by_topic: false
+    }
+  }),
+  configSet: vi.fn(),
+}
+;(global as any).window = { api: { settings: settingsApi, notes: notesApi } }
 
 describe('settings store — per-provider AI credentials', () => {
   beforeEach(() => {
@@ -69,5 +84,15 @@ describe('settings store — per-provider AI credentials', () => {
     const credCall = settingsApi.setAiCredential.mock.calls.find((c) => c[0] === 'deepseek')
     expect(credCall).toBeTruthy()
     expect(credCall?.[1]).toBe('sk-new-9999')
+  })
+
+  it('loadSettings backfills the note_* refs (plan §7)', async () => {
+    const store = useSettingsStore()
+    await store.loadSettings()
+    expect(store.noteLocalFolder).toBe('/mock/notes')
+    expect(store.noteRepoUrl).toBe('https://example.com/notes.git')
+    expect(store.noteDefaultFormat).toBe('folder')
+    expect(store.noteGitAutoPush).toBe(true)
+    expect(store.noteSubdirByTopic).toBe(false)
   })
 })

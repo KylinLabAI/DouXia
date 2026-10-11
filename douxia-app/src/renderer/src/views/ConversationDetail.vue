@@ -70,7 +70,11 @@
     </div>
 
     <!-- Generate Knowledge Note Dialog -->
-    <GenerateNoteDialog v-model="showGenerateNoteDialog" :conversation-ids="[route.params.id as string]" />
+    <GenerateNoteDialog
+      v-model="showGenerateNoteDialog"
+      :conversation-ids="[route.params.id as string]"
+      :source-message-count="messages.length"
+    />
   </div>
 </template>
 

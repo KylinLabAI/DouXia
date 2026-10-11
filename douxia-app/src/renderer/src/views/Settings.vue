@@ -488,7 +488,6 @@ onMounted(async () => {
   loadShareStatus()
   loadExportDir()
   loadLogLevel()
-  settingsStore.loadNoteSettings()
   // Run after loadSettings() so getAll()/decryptSecret has populated
   // getSecretStorageStatus().decryptFailed before we read the health signal.
   await loadSecretHealth()

@@ -314,6 +314,24 @@ app.on('ready', async () => {
     await run(['notes', 'config', '--db', DB_PATH, '--set', `note_local_folder=${NOTE_DIR}`, '--json'])
   })
 
+  await test('notes generate without a configured folder fails as usage with a hint', async () => {
+    const clear = await run(['notes', 'config', '--db', DB_PATH, '--set', 'note_local_folder=', '--json'])
+    assertEq(clear.code, 0, 'clearing the folder is accepted')
+    try {
+      const conv = await withOpenDb(() => database.getConversationByVendorId('doubao', 'd1'))
+      const r = await run(['notes', 'generate', '--db', DB_PATH, '--ids', conv.id, '--json'])
+      assertEq(r.code, 2, 'missing folder exits as usage error')
+      const env = parseEnvelope(r)
+      assertEq(env.error.code, 'USAGE', 'usage code')
+      assert(
+        env.error.message.includes('note folder not set'),
+        `friendly hint in message, got: ${env.error.message}`
+      )
+    } finally {
+      await run(['notes', 'config', '--db', DB_PATH, '--set', `note_local_folder=${NOTE_DIR}`, '--json'])
+    }
+  })
+
   await test('notes generate --ids writes a note, records it, and lists it', async () => {
     const realFetch = global.fetch
     global.fetch = async () =>
@@ -402,6 +420,14 @@ app.on('ready', async () => {
       assertEq(gen.ok, true, 'generate ok')
       assert(gen.data.written[0].startsWith(override), 'written under --out')
       assert(fs.existsSync(gen.data.written[0]), 'file on disk')
+
+      // --out is per-run only: the persisted note_local_folder must be untouched.
+      const cfg = parseEnvelope(await run(['notes', 'config', '--db', DB_PATH, '--json']))
+      assertEq(
+        cfg.data.settings.note_local_folder,
+        NOTE_DIR,
+        '--out does not persist into note_local_folder'
+      )
     } finally {
       global.fetch = realFetch
     }
@@ -411,6 +437,33 @@ app.on('ready', async () => {
     const r = await run(['notes', 'bogus', '--db', DB_PATH, '--json'])
     assertEq(r.code, 2, 'exit code')
     assertEq(parseEnvelope(r).error.code, 'USAGE', 'usage error')
+  })
+
+  // Plan §4.1 artifact contract: skill.ts resolves `join(__dirname, 'skills', …)`
+  // and the bundle's __dirname is out/cli — a bundle without the copied markdown
+  // snapshot fails every `notes generate` at runtime (source-level tests cannot
+  // catch this because they load src via esbuild-register).
+  await test('cli bundle ships the skill markdown snapshot next to it (§4.1)', async () => {
+    const { spawnSync } = require('child_process')
+    const root = path.join(__dirname, '..')
+    // Start clean: rebuilding over a stale out/cli would let a missing skills
+    // copy pass, because the stale artifacts mask the regression.
+    fs.rmSync(path.join(root, 'out', 'cli'), { recursive: true, force: true })
+    const res = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-cli.mjs')], {
+      cwd: root,
+      encoding: 'utf-8',
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    })
+    if (res.status !== 0) {
+      throw new Error(`build-cli failed: ${(res.stderr || '').slice(-400)}`)
+    }
+    for (const rel of [
+      path.join('out', 'cli', 'douxia-cli.js'),
+      path.join('out', 'cli', 'skills', 'create-knowledge-doc', 'SKILL.md'),
+      path.join('out', 'cli', 'skills', 'create-knowledge-doc', 'references', 'single-doc-format.md')
+    ]) {
+      assert(fs.existsSync(path.join(root, rel)), `missing bundle artifact: ${rel}`)
+    }
   })
 
   console.log('\n--- headless import (fake page) ---')

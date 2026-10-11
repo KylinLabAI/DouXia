@@ -160,11 +160,13 @@
             v-if="noteDocCounts[row.id]"
             size="small"
             type="success"
-            effect="plain"
+            effect="dark"
             data-testid="note-doc-badge"
             class="note-doc-badge"
+            :title="$t('conversationList.noteGeneratedTip', { count: noteDocCounts[row.id] })"
           >
-            {{ $t('conversationList.noteGenerated') }}
+            <el-icon class="note-doc-badge-icon"><Document /></el-icon>
+            {{ $t('conversationList.noteBadge', { count: noteDocCounts[row.id] }) }}
           </el-tag>
           <div v-if="row.matchSnippet" class="match-snippet" v-html="row.matchSnippet" />
         </template>
@@ -280,6 +282,7 @@
     <GenerateNoteDialog
       v-model="showGenerateNoteDialog"
       :conversation-ids="noteConversationIds"
+      :source-message-count="selectedMessageCount"
       @generated="refreshNoteDocCounts"
     />
   </div>
@@ -297,9 +300,9 @@ const importMode = ref<'full' | 'titles' | 'messages'>('full')
 </script>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Search } from '@element-plus/icons-vue'
+import { Document, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useConversationStore } from '@/stores/conversations'
 import { useTagStore } from '@/stores/tags'
@@ -330,7 +333,11 @@ const noteDocCounts = ref<Record<string, number>>({})
 async function refreshNoteDocCounts() {
   try {
     const ids = (store.items || []).map((c: { id: string }) => c.id)
-    const result = await window.api.notes.hasDocs(ids)
+    if (ids.length === 0) {
+      noteDocCounts.value = {}
+      return
+    }
+    const result = await window.api.notes.hasDocMap(ids)
     if (result.success && result.data) noteDocCounts.value = result.data
   } catch {
     // The list must never break on a badge refresh failure.
@@ -341,6 +348,13 @@ function openGenerateNoteDialog() {
   noteConversationIds.value = [...store.selectedIds]
   showGenerateNoteDialog.value = true
 }
+
+// §12.2 体量提示: total messages behind the current selection.
+const selectedMessageCount = computed(() =>
+  store.items
+    .filter((row: { id: string; message_count?: number }) => store.selectedIds.includes(row.id))
+    .reduce((sum: number, row: { message_count?: number }) => sum + (Number(row.message_count) || 0), 0)
+)
 const vendorList = ref<{ name: string; displayName: string }[]>([])
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
@@ -800,6 +814,11 @@ onUnmounted(() => {
 
 .note-doc-badge {
   margin-left: 8px;
+}
+
+.note-doc-badge-icon {
+  margin-right: 2px;
+  vertical-align: -2px;
 }
 
 .match-snippet {

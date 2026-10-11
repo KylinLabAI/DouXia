@@ -7,6 +7,8 @@ import { useSettingsStore } from '@/stores/settings'
 const props = defineProps<{
   modelValue: boolean
   conversationIds: string[]
+  /** §12.2 体量提示: total messages behind the selected conversations. */
+  sourceMessageCount?: number
 }>()
 
 const emit = defineEmits<{
@@ -108,7 +110,9 @@ async function handleGenerate() {
     // Spread out of Vue's reactive proxy — ipcRenderer.invoke cannot clone proxies.
     const result = await window.api.notes.generate({
       conversationIds: [...props.conversationIds],
-      format: format.value
+      format: format.value,
+      // §12.2: the dialog switch overrides the stored setting for THIS run.
+      autoPush: autoPush.value
     })
     if (result.success) {
       const written = result.data.written as string[]
@@ -139,6 +143,9 @@ async function handleGenerate() {
   <el-dialog v-model="visible" data-testid="generate-note-dialog" :title="t('knowledgeNotes.dialog.title')" width="520px" :close-on-click-modal="!generating">
     <p class="notes-dialog-hint">
       {{ t('knowledgeNotes.dialog.sourceCount', { count: conversationIds.length }) }}
+      <template v-if="sourceMessageCount != null">
+        · {{ t('knowledgeNotes.dialog.sourceSize', { count: sourceMessageCount }) }}
+      </template>
     </p>
 
     <el-form label-width="110px" @submit.prevent>
@@ -159,7 +166,7 @@ async function handleGenerate() {
 
       <el-form-item :label="t('knowledgeNotes.dialog.autoPush')">
         <el-switch v-model="autoPush" :disabled="generating" />
-        <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.autoPushPhase1Tip') }}</div>
+        <div class="notes-dialog-tip">{{ t('knowledgeNotes.dialog.autoPushTip') }}</div>
       </el-form-item>
     </el-form>
 

@@ -81,7 +81,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // Knowledge notes (Phase 1: generation, Phase 2: three shapes + preview, Phase 3: history + git + CLI)
   notes: {
-    generate: (req: { conversationIds: string[]; format?: string }) =>
+    generate: (req: { conversationIds: string[]; format?: string; autoPush?: boolean }) =>
       ipcRenderer.invoke('notes:generate', req),
     preview: (req: { conversationIds: string[]; format?: string }) =>
       ipcRenderer.invoke('notes:preview', req),
@@ -94,8 +94,8 @@ contextBridge.exposeInMainWorld('api', {
     openFolder: (id: number) => ipcRenderer.invoke('notes:open-folder', id),
     regenerate: (id: number) => ipcRenderer.invoke('notes:regenerate', id),
     deleteRecord: (id: number) => ipcRenderer.invoke('notes:delete-record', id),
-    hasDocs: (conversationIds: string[]) =>
-      ipcRenderer.invoke('notes:has-docs', conversationIds)
+    hasDocMap: (conversationIds: string[]) =>
+      ipcRenderer.invoke('notes:has-doc-map', conversationIds)
   },
 
   // Logger (renderer → main L0 file sink bridge)

@@ -54,3 +54,4 @@ douxia-app/vendor/kylinmask
 __pycache__/
 *.py[cod]
 *.egg-info/
+playwright-report/

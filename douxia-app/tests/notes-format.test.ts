@@ -68,6 +68,25 @@ describe('validateManifest', () => {
     expect(validateManifest(m, 'folder')).toContain('FOLDER_NUMBERED_DOC_MISSING')
   })
 
+  it('only counts README.md and numbered docs at the topic root (plan §4.3)', () => {
+    // `../README.md` is rejected by safeRelPath, so it must not satisfy the
+    // root README requirement even though its basename is README.md.
+    const escaped = manifest([
+      { rel_path: '../README.md', content: '# T' },
+      { rel_path: '01-overview.md', content: '# Overview' }
+    ])
+    expect(validateManifest(escaped, 'folder')).toEqual(['FOLDER_README_MISSING'])
+    // Neither does a README/numbered doc nested in a subdirectory.
+    const nested = manifest([
+      { rel_path: 'sub/README.md', content: '# T' },
+      { rel_path: 'sub/01-overview.md', content: '# Overview' }
+    ])
+    expect(validateManifest(nested, 'folder')).toEqual([
+      'FOLDER_README_MISSING',
+      'FOLDER_NUMBERED_DOC_MISSING'
+    ])
+  })
+
   it('requires exactly one file for brief and single', () => {
     const two = manifest([
       { rel_path: 'a.md', content: 'a' },
@@ -97,6 +116,15 @@ describe('safeRelPath / sanitizeSlug', () => {
     expect(sanitizeSlug('Web 安全 总览')).toBe('web')
     expect(sanitizeSlug('')).toBe('note')
     expect(sanitizeSlug('---')).toBe('note')
+  })
+
+  it('disambiguates CJK-only titles with a deterministic hash suffix', () => {
+    const a = sanitizeSlug('网络安全')
+    const b = sanitizeSlug('前端性能')
+    expect(a).toMatch(/^note-[0-9a-f]{8}$/)
+    expect(b).toMatch(/^note-[0-9a-f]{8}$/)
+    expect(a).not.toBe(b)
+    expect(sanitizeSlug('网络安全')).toBe(a)
   })
 })
 
