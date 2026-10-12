@@ -37,12 +37,18 @@
       <el-table-column :label="$t('knowledgeNotes.history.columnSources')" width="96" align="center">
         <template #default="{ row }">{{ (row.source_conversation_ids || []).length }}</template>
       </el-table-column>
+      <!-- TODO-011: render the COMPLETE path (file name for single docs, full
+           folder for collections); show-overflow-tooltip keeps the cell
+           ellipsized and shows the full text on hover. -->
       <el-table-column
-        prop="local_folder"
         :label="$t('knowledgeNotes.history.columnFolder')"
         min-width="160"
         show-overflow-tooltip
-      />
+      >
+        <template #default="{ row }">
+          {{ noteDisplayPath(row) }}
+        </template>
+      </el-table-column>
       <el-table-column prop="created_at" :label="$t('knowledgeNotes.history.columnTime')" width="170" />
       <el-table-column
         :label="$t('knowledgeNotes.history.columnActions')"
@@ -102,6 +108,7 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { useNotesStore } from '@/stores/notes'
+import { noteDisplayPath } from '../../../shared/note-path'
 
 interface GeneratedNote {
   id: number

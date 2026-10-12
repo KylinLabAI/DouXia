@@ -86,7 +86,12 @@
             {{ $t('knowledgeNotes.state.outdated') }}
           </el-tag>
           <span class="meta-text">{{ formatDate(note.created_at) }}</span>
-          <span class="note-item-path">{{ note.local_folder }}</span>
+          <!-- TODO-011: complete path — file name for single docs, full folder for collections; ellipsis + full-path tooltip. -->
+          <span
+            class="note-item-path"
+            data-testid="detail-note-path"
+            :title="noteDisplayPath(note)"
+          >{{ noteDisplayPath(note) }}</span>
         </div>
         <div class="note-item-actions">
           <el-button size="small" @click="openNoteFolder(note)">{{ $t('knowledgeNotes.history.openFolder') }}</el-button>
@@ -155,6 +160,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { localAttachmentUrl, isRenderableAttachment } from '../../../shared/message-attachments'
+import { noteDisplayPath } from '../../../shared/note-path'
 import type { Conversation, Message, MessageAttachment } from '@/stores/conversations'
 import GenerateNoteDialog from '@/components/GenerateNoteDialog.vue'
 import { useNotesStore } from '@/stores/notes'
@@ -501,7 +507,11 @@ onMounted(() => {
 .note-item-path {
   font-size: 12px;
   color: #909399;
-  word-break: break-all;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .note-item-actions {
