@@ -3794,6 +3794,17 @@ export function registerIpcHandlers(): void {
       // be a per-topic subdir), not the configured root.
       const first = note.rel_paths[0]
       const dir = first ? dirname(join(note.local_folder, first)) : note.local_folder
+      // TODO-009: a hand-deleted folder is a normal user action, not a broken
+      // feature — shell.openPath reports it with the same bare "Failed to open
+      // path" as a real open failure, so check existence first and return the
+      // dedicated code the renderer maps to actionable guidance.
+      if (!existsSync(dir)) {
+        L.warn('notes', 'open-folder: note folder missing on disk', {
+          rel_path: first ?? '',
+          status: 'missing'
+        })
+        return fail('FOLDER_MISSING', '笔记目录已不在原位置')
+      }
       // shell.openPath resolves to an empty string on success, else the error text.
       const error = await shell.openPath(dir)
       if (error) return fail('OPEN_FAILED', error)
@@ -3825,6 +3836,17 @@ export function registerIpcHandlers(): void {
           status: 'rejected'
         })
         return fail('INVALID_INPUT', '非法文件路径')
+      }
+      // TODO-009: same for the file itself — a hand-deleted .md must surface
+      // FILE_MISSING (mapped to 重新生成 guidance by the renderer) instead of
+      // shell.openPath's bare English error. Ownership + traversal guards above
+      // run first, existence only after them.
+      if (!existsSync(full)) {
+        L.warn('notes', 'open-file: note file missing on disk', {
+          rel_path: relPath,
+          status: 'missing'
+        })
+        return fail('FILE_MISSING', '笔记文件已不在原位置')
       }
       const error = await shell.openPath(full)
       if (error) return fail('OPEN_FAILED', error)

@@ -131,6 +131,14 @@ function messageOf(result: any, fallback: string): string {
   return result?.error?.message || fallback
 }
 
+// TODO-009: hand-deleted on-disk note → actionable Chinese guidance (points at
+// 「重新生成」); null for any other code so messageOf keeps its existing behavior.
+function noteMissingText(error: { code?: string } | undefined): string | null {
+  if (error?.code === 'FILE_MISSING') return t('knowledgeNotes.history.fileMissing')
+  if (error?.code === 'FOLDER_MISSING') return t('knowledgeNotes.history.folderMissing')
+  return null
+}
+
 async function load() {
   loading.value = true
   try {
@@ -158,7 +166,9 @@ async function load() {
 async function openFolder(row: GeneratedNote) {
   const result = await window.api.notes.openFolder(row.id)
   if (!result.success) {
-    ElMessage.error(messageOf(result, t('knowledgeNotes.history.openFailed')))
+    ElMessage.error(
+      noteMissingText(result.error) || messageOf(result, t('knowledgeNotes.history.openFailed'))
+    )
   }
 }
 
