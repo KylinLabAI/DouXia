@@ -13,6 +13,7 @@ export default defineConfig({
     'attachments-e2e.spec.ts',
     'notes-generate.e2e.spec.ts',
     'notes-history.e2e.spec.ts',
+    'settings-skill-sync.e2e.spec.ts',
   ],
   // Runtime artifacts (traces/videos/failures) never belong in the repo tree —
   // AGENTS.md runtime & temp files rule.

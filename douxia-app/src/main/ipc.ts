@@ -87,6 +87,7 @@ import {
   type NoteProgressEvent
 } from './notes/generate'
 import { getNoteOutdatedMap, listNotesForConversation, withOutdated } from './notes/status'
+import { defaultSkillSourceDir, syncSkillFromSource } from './notes/sync'
 import { isInsideRoot } from './notes/format'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
@@ -3687,7 +3688,11 @@ export function registerIpcHandlers(): void {
         note_repo_url: raw.note_repo_url,
         note_default_format: raw.note_default_format,
         note_git_auto_push: raw.note_git_auto_push === 'true',
-        note_subdir_by_topic: raw.note_subdir_by_topic === 'true'
+        note_subdir_by_topic: raw.note_subdir_by_topic === 'true',
+        // TODO-007: last-used sync source, plus the `~`-expanded default the
+        // renderer shows as a placeholder (the renderer cannot expand `~`).
+        note_skill_source: raw.note_skill_source,
+        skill_source_default: defaultSkillSourceDir()
       })
     } catch (err: any) {
       return fail('INTERNAL_ERROR', err.message)
@@ -3723,17 +3728,44 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('notes:pick-folder', async () => {
+  // Optional `title` (TODO-007): the same picker doubles as the skill sync
+  // source chooser; omitting it keeps the knowledge-note wording unchanged.
+  ipcMain.handle('notes:pick-folder', async (_e, title?: string) => {
     try {
       const window = BrowserWindow.getFocusedWindow()
       const result = await dialog.showOpenDialog(window!, {
-        title: '选择知识笔记目录',
+        title: typeof title === 'string' && title.trim() ? title.trim() : '选择知识笔记目录',
         properties: ['openDirectory', 'createDirectory']
       })
       if (result.canceled || !result.filePaths[0]) return ok(null)
       return ok(result.filePaths[0])
     } catch (err: any) {
       return fail('INTERNAL_ERROR', err.message)
+    }
+  })
+
+  // TODO-007: refresh the embedded create-knowledge-doc skill from a local folder.
+  // Whitelist-first — a source missing any required file aborts before a single
+  // byte is written, so the shipped snapshot can never be half-overwritten.
+  ipcMain.handle('notes:sync-skill', async (_e, req: { sourceDir?: string }) => {
+    const sourceDir = typeof req?.sourceDir === 'string' ? req.sourceDir.trim() : ''
+    if (!sourceDir) {
+      L.warn('notes', 'sync-skill: empty source dir', { status: 'error', error: 'INVALID_INPUT' })
+      return fail('INVALID_INPUT', '请选择技能源文件夹')
+    }
+    try {
+      // sync.ts logs the start / branch / done trace for the run itself.
+      return ok(syncSkillFromSource(sourceDir))
+    } catch (err: any) {
+      if (err?.code === 'SKILL_SOURCE_INCOMPLETE') {
+        return fail('SKILL_SOURCE_INCOMPLETE', err.message)
+      }
+      L.error('notes', 'sync-skill: failed', {
+        source_dir: sourceDir,
+        status: 'error',
+        error: err?.message
+      })
+      return fail('SKILL_SYNC_FAILED', err?.message)
     }
   })
 

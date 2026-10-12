@@ -4,6 +4,35 @@ import type { NoteShape } from './format'
 
 const SKILL_DIR = 'create-knowledge-doc'
 
+// TODO-007: app-internal skill copy must be refreshable from a user-supplied
+// folder, but the bundled copy lives inside a read-only `app.asar`. The
+// always-writable target is `app.getPath('userData')/skills/create-knowledge-doc`
+// (written by notes/sync.ts), so it is the *first* candidate and the asar /
+// source copies stay as a pristine fallback.
+//
+// `electron` must not be a static import: this module chain is also loaded by
+// vitest and by the esbuild-register IPC runner, where `require('electron')`
+// resolves to a path *string* rather than the Electron module object. Same
+// lazy/guarded shape as src/shared/logger.ts. Resolved on every call (not
+// memoised) so a later `app.setPath('userData', ...)` in tests is picked up.
+function userDataSkillDir(): string | undefined {
+  if (typeof require !== 'function') return undefined
+  try {
+    const electron = require('electron') as { app?: { getPath?: (name: string) => string } }
+    const app = electron?.app
+    if (!app || typeof app.getPath !== 'function') return undefined
+    const userData = app.getPath('userData')
+    return userData ? join(userData, 'skills', SKILL_DIR) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Writable skill dir (userData), or undefined outside the Electron main process. */
+export function getSkillWriteDir(): string | undefined {
+  return userDataSkillDir()
+}
+
 // Loaded lazily (not at module top level): ipc.ts imports this module chain at
 // app startup, so a missing/unshipped asset must break only `notes:generate`,
 // never app boot. Loaded via fs (not vite `?raw`) so the same code path works
@@ -11,13 +40,16 @@ const SKILL_DIR = 'create-knowledge-doc'
 // plugin), in vitest, and in the esbuild-register based IPC runner — plain
 // Node require cannot resolve query-string imports.
 function loadSkillAsset(rel: string): string {
-  const candidates = [
-    join(__dirname, 'skills', SKILL_DIR, rel), // bundled: out/main/skills/...
-    join(__dirname, '..', 'skills', SKILL_DIR, rel) // source: src/main/notes → src/main/skills/...
-  ]
-  for (const p of candidates) {
+  const dirs: string[] = []
+  const synced = userDataSkillDir()
+  if (synced) dirs.push(synced) // synced copy wins over the shipped snapshot
+  dirs.push(
+    join(__dirname, 'skills', SKILL_DIR), // bundled: out/main/skills/...
+    join(__dirname, '..', 'skills', SKILL_DIR) // source: src/main/notes → src/main/skills/...
+  )
+  for (const dir of dirs) {
     try {
-      return readFileSync(p, 'utf-8')
+      return readFileSync(join(dir, rel), 'utf-8')
     } catch {
       // try next candidate
     }
@@ -39,6 +71,12 @@ function cached(rel: string): string {
     cache.set(rel, value)
   }
   return value
+}
+
+// TODO-007: a sync rewrites the on-disk copy, so the in-memory snapshot must be
+// dropped or `notes:generate` would keep prompting from the old bytes.
+export function invalidateSkillCache(): void {
+  cache.clear()
 }
 
 export type PromptShape = NoteShape | 'auto'

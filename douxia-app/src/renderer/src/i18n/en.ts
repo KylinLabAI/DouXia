@@ -282,7 +282,18 @@ export default {
     knowledgeNoteAutoPushTip: 'Run git add / commit / push in the note folder after generation (the folder must already be a Git repo with a remote)',
     knowledgeNoteSubdir: 'Topic subfolder',
     knowledgeNoteSubdirTip: 'Write notes into <folder>/<topic-slug>/ when enabled',
-    knowledgeNoteSaved: 'Knowledge note settings saved'
+    knowledgeNoteSaved: 'Knowledge note settings saved',
+    skillSyncTitle: 'Skill Sync',
+    skillSource: 'Skill source folder',
+    skillSourcePickTitle: 'Choose skill source folder',
+    skillSourcePlaceholder: 'Not set (built-in default is used)',
+    skillSourceTip:
+      'Source folder of the create-knowledge-doc skill; sync copies only the runtime whitelist into the app-writable copy and leaves the bundled snapshot untouched',
+    syncSkill: 'Sync skill',
+    syncSkillSuccess:
+      'Skill synced: {copied} file(s) updated ({skipped} intentionally non-embedded file(s) skipped)',
+    syncSkillMissing: 'The source folder is missing required files, nothing was written: {list}',
+    syncSkillFailed: 'Skill sync failed'
   },
   knowledgeNotes: {
     formatOptions: {

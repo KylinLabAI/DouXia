@@ -175,6 +175,37 @@
       </el-form>
     </el-card>
 
+    <!-- TODO-007: refresh the embedded create-knowledge-doc skill from a local folder -->
+    <el-card shadow="never" class="settings-section">
+      <template #header>{{ $t('settings.skillSyncTitle') }}</template>
+      <el-form label-width="120px">
+        <el-form-item :label="$t('settings.skillSource')">
+          <div class="db-path-row">
+            <el-input
+              v-model="skillSource"
+              readonly
+              data-testid="skill-source-input"
+              :placeholder="skillSourceDefault || $t('settings.skillSourcePlaceholder')"
+              style="max-width: 400px"
+            />
+            <el-button @click="changeSkillSource">{{ $t('settings.selectDir') }}</el-button>
+            <el-button v-if="skillSource" data-testid="skill-source-reset" @click="resetSkillSource">{{
+              $t('settings.restoreDefault')
+            }}</el-button>
+          </div>
+          <div class="tip">{{ $t('settings.skillSourceTip') }}</div>
+        </el-form-item>
+        <el-form-item>
+          <el-button
+            type="primary"
+            data-testid="skill-sync"
+            :loading="syncingSkill"
+            @click="syncSkill"
+          >{{ $t('settings.syncSkill') }}</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
     <el-card shadow="never" class="settings-section">
       <template #header>{{ $t('settings.lanShare') }}</template>
       <el-form label-width="120px">
@@ -243,6 +274,10 @@ const shareRunning = ref(false)
 const shareUrl = ref('')
 const exportDefaultDir = ref('')
 const exportDirIsCustom = ref(false)
+// TODO-007: create-knowledge-doc skill sync source ("" = use the main-process default).
+const skillSource = ref('')
+const skillSourceDefault = ref('')
+const syncingSkill = ref(false)
 const currentLocale = ref(getLocale())
 const noteFormatOptions = computed(() => [
   { value: 'auto', label: t('knowledgeNotes.formatOptions.auto') },
@@ -377,6 +412,71 @@ async function saveKnowledgeNoteSettings() {
   }
 }
 
+// ─── TODO-007: create-knowledge-doc skill sync ─────────────────────
+
+async function loadSkillSource() {
+  const result = await window.api.notes.configGet()
+  if (result.success && result.data) {
+    skillSourceDefault.value = result.data.skill_source_default || ''
+    // Only an explicit override is shown as a value; with none set the input
+    // stays empty and its placeholder carries the main-process default, which
+    // is also the state 「重置为默认」 returns to.
+    skillSource.value = result.data.note_skill_source || ''
+  }
+}
+
+async function persistSkillSource(value: string) {
+  skillSource.value = value
+  const result = await window.api.notes.configSet({ note_skill_source: value })
+  if (!result.success) {
+    ElMessage.error(result.error?.message || t('common.failed'))
+  }
+}
+
+async function changeSkillSource() {
+  const result = await window.api.notes.pickFolder(t('settings.skillSourcePickTitle'))
+  if (result.success && result.data) await persistSkillSource(result.data)
+}
+
+async function resetSkillSource() {
+  // Clear the override instead of freezing today's default path — the
+  // main-process default can move (new machine, new checkout), and an empty
+  // value means "follow the default" in the input's placeholder too.
+  await persistSkillSource('')
+}
+
+async function syncSkill() {
+  const source = (skillSource.value || skillSourceDefault.value).trim()
+  if (!source) {
+    ElMessage.error(t('settings.skillSourcePlaceholder'))
+    return
+  }
+  syncingSkill.value = true
+  try {
+    const result = await window.api.notes.syncSkill(source)
+    if (result.success) {
+      ElMessage.success(
+        t('settings.syncSkillSuccess', {
+          copied: result.data.copied.length,
+          skipped: result.data.skipped.length
+        })
+      )
+      return
+    }
+    // The source folder is incomplete — main already listed what is missing
+    // and wrote nothing.
+    if (result.error?.code === 'SKILL_SOURCE_INCOMPLETE') {
+      ElMessage.error(t('settings.syncSkillMissing', { list: result.error.message }))
+      return
+    }
+    ElMessage.error(result.error?.message || t('settings.syncSkillFailed'))
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : t('settings.syncSkillFailed'))
+  } finally {
+    syncingSkill.value = false
+  }
+}
+
 async function loadDbStats() {
   const result = await window.api.db.stats()
   if (result.success) {
@@ -488,6 +588,7 @@ onMounted(async () => {
   loadShareStatus()
   loadExportDir()
   loadLogLevel()
+  loadSkillSource()
   // Run after loadSettings() so getAll()/decryptSecret has populated
   // getSecretStorageStatus().decryptFailed before we read the health signal.
   await loadSecretHealth()
