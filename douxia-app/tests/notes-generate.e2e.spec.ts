@@ -1,5 +1,5 @@
 /**
- * Phase 1 E2E (knowledge-note-generation-plan.md §2/§11): the happy path of
+ * Phase 1 E2E (knowledge-note-generation.md §2/§11): the happy path of
  * 「生成知识笔记」 — batch-select a conversation in the real UI, confirm the
  * dialog, and assert a .md file lands in the configured note folder.
  *

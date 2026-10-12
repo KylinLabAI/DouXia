@@ -2,7 +2,7 @@ import { basename, dirname, isAbsolute, normalize, relative } from 'path'
 import { createHash } from 'crypto'
 import * as L from '../../shared/logger'
 
-// knowledge-note-generation-plan.md §4.3: the three skill shapes plus the
+// knowledge-note-generation.md §4.3 (设计文档；原计划文档已删除): the three skill shapes plus the
 // `auto` request value that defers the choice to the model's Core Decision.
 export type NoteShape = 'brief' | 'single' | 'folder'
 export type NoteFormat = 'auto' | NoteShape

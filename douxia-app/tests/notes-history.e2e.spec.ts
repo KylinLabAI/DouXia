@@ -1,5 +1,5 @@
 /**
- * Phase 3 E2E (knowledge-note-generation-plan.md §9/§13): the note history
+ * Phase 3 E2E (knowledge-note-generation.md §9/§13): the note history
  * surface. After a real UI generation run the record must show up under
  * 「知识笔记」, and with auto-push enabled the run must produce a commit in the
  * target Git repo (local commit + push to the bare remote).

@@ -19,7 +19,7 @@ export function formatConversation(conv: ConversationWithMessages): MergedConver
   }
 }
 
-// knowledge-note-generation-plan.md §2.3:
+// knowledge-note-generation.md §2.3 (设计文档；原计划文档已删除):
 //   ## 对话: <title>
 //   问: <user message>
 //   答: <assistant message>
