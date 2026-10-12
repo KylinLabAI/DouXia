@@ -143,6 +143,9 @@
       :source-message-count="messages.length"
       @generated="onNotesGenerated"
     />
+
+    <!-- TODO-012: in-app Markdown preview — notes:open-file stays as the dialog's fallback. -->
+    <NotePreviewDialog v-model="showNotePreviewDialog" :note="previewNoteRow" />
   </div>
 </template>
 
@@ -157,6 +160,7 @@ import DOMPurify from 'dompurify'
 import { localAttachmentUrl, isRenderableAttachment } from '../../../shared/message-attachments'
 import type { Conversation, Message, MessageAttachment } from '@/stores/conversations'
 import GenerateNoteDialog from '@/components/GenerateNoteDialog.vue'
+import NotePreviewDialog from '@/components/NotePreviewDialog.vue'
 import { useNotesStore } from '@/stores/notes'
 
 const route = useRoute()
@@ -218,19 +222,22 @@ function openNoteFolder(note: NoteRow) {
   })
 }
 
-// §12.3 「预览」: open the note's entry file (README for folders) with the OS default app.
-async function previewNoteFile(note: NoteRow) {
-  const rel = note.rel_paths[0]
-  if (!rel) return
-  try {
-    const r = await window.api.notes.openFile(note.id, rel)
-    if (!r.success)
-      ElMessage.error(
-        noteMissingText(r.error) || r.error?.message || t('knowledgeNotes.history.openFileFailed')
-      )
-  } catch (err: any) {
-    ElMessage.error(err?.message || t('knowledgeNotes.history.openFileFailed'))
+// §12.3 「预览」(TODO-012): open the in-app dialog — it reads the file via
+// notes:get-content and renders Markdown itself. notes:open-file survives as
+// the dialog's fallback entry, so its error branch lives there now; this call
+// site only guards the "no file recorded" case.
+const showNotePreviewDialog = ref(false)
+const previewNoteRow = ref<NoteRow | null>(null)
+
+function previewNoteFile(note: NoteRow) {
+  if (!note.rel_paths.length) {
+    // No file on record — same regenerate guidance the dialog shows for a
+    // hand-deleted file (TODO-009 copy, unchanged).
+    ElMessage.error(t('knowledgeNotes.history.fileMissing'))
+    return
   }
+  previewNoteRow.value = note
+  showNotePreviewDialog.value = true
 }
 
 async function regenerateNote(note: NoteRow) {

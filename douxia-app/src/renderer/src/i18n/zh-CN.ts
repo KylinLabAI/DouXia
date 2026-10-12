@@ -371,6 +371,16 @@ export default {
       outdated: '需更新',
       preview: '预览',
       noteCount: '共 {count} 篇'
+    },
+    // TODO-012: in-app preview dialog (NotePreviewDialog) — its own copy so the
+    // history page can reuse the dialog without touching state.* semantics.
+    preview: {
+      title: '笔记预览',
+      loadFailed: '预览失败',
+      tooLarge: '笔记文件过大，无法在应用内预览',
+      notText: '该文件不是文本类型，无法在应用内预览',
+      readFailed: '读取笔记文件失败',
+      openExternally: '用系统程序打开'
     }
   },
   prompts: {

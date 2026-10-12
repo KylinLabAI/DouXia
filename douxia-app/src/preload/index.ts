@@ -97,6 +97,9 @@ contextBridge.exposeInMainWorld('api', {
     openFolder: (id: number) => ipcRenderer.invoke('notes:open-folder', id),
     openFile: (id: number, relPath: string) =>
       ipcRenderer.invoke('notes:open-file', { id, relPath }),
+    // TODO-012: read a note file back for the in-app preview dialog.
+    getContent: (id: number, relPath: string) =>
+      ipcRenderer.invoke('notes:get-content', { id, relPath }),
     regenerate: (id: number) => ipcRenderer.invoke('notes:regenerate', id),
     deleteRecord: (id: number) => ipcRenderer.invoke('notes:delete-record', id),
     hasDocMap: (conversationIds: string[]) =>
