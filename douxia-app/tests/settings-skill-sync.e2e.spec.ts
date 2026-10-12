@@ -57,6 +57,10 @@ async function setSkillSource(sourceDir: string) {
     window.location.hash = '#/settings'
   })
   await page.waitForTimeout(1000)
+  // TODO-010: the 「技能同步」 card now lives in the 知识笔记 group, and a group
+  // pane is mounted lazily — open the group before touching the card.
+  await page.locator('[data-testid="settings-tab-knowledge"]').click()
+  await page.waitForTimeout(500)
 }
 
 test.beforeAll(async () => {

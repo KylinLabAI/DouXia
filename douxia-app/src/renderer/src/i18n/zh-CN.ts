@@ -203,6 +203,10 @@ export default {
   },
   settings: {
     title: '设置',
+    tabAi: 'AI 配置',
+    tabData: '数据与导出',
+    tabKnowledge: '知识笔记',
+    tabGeneral: '通用',
     aiEngine: 'AI 引擎配置',
     aiProvider: 'AI 提供者',
     doubao: '豆包 (火山方舟)',

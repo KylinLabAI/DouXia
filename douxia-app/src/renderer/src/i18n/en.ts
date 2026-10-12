@@ -203,6 +203,10 @@ export default {
   },
   settings: {
     title: 'Settings',
+    tabAi: 'AI',
+    tabData: 'Data & Export',
+    tabKnowledge: 'Knowledge Notes',
+    tabGeneral: 'General',
     aiEngine: 'AI Engine',
     aiProvider: 'AI Provider',
     doubao: 'Doubao (Volcengine)',
