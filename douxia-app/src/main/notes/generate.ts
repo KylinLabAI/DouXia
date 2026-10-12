@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { dirname, join, relative } from 'path'
 import { callAi } from '../ai-engine'
@@ -8,8 +8,11 @@ import { buildSystemPrompt, USER_TASK_INSTRUCTION, type PromptShape } from './sk
 import { mergeConversationList, mergedPromptText, type MergedConversation } from './merge'
 import { syncNoteRepo, type GitSyncResult } from './git'
 import {
+  alignFolderTargets,
+  isInsideRoot,
   prepareFiles,
   resolveShape,
+  safeRelPath,
   sanitizeSlug,
   validateManifest,
   type NoteFormat,
@@ -80,6 +83,9 @@ export interface GenerateRequest {
   /** Subdir (relative to the output root) the run MUST write into — regenerate
    *  reuses the one its record already points at (TODO-006 §3: no orphan files). */
   overrideSubdir?: string
+  /** Record-relative rel_paths the run MUST overwrite in place (TODO-013: 重新生成
+   *  原地覆写，不因模型改了文件名就在旁边另存新文件). */
+  overrideRelPaths?: string[]
   /** Per-run override of the `note_git_auto_push` setting (plan §12.2 dialog switch). */
   autoPush?: boolean
   /** Existing `generated_notes.id` to UPDATE instead of inserting a new row (regenerate, plan §5 避免重复). */
@@ -250,6 +256,47 @@ export async function previewNote(req: GenerateRequest): Promise<PreviewResult> 
   return { json: outcome.manifest, format: outcome.shape, errors: outcome.errors }
 }
 
+// TODO-013: 记录里的 rel_paths（相对笔记根目录）→ 绝对写入目标。不安全、
+// 或落在 `root` 之外的直接丢弃：钉住旧文件名只是手段，绝不能把写入引到笔记
+// 目录之外。
+function resolvePinnedTargets(
+  relPaths: string[] | undefined,
+  folder: string,
+  root: string
+): string[] {
+  if (!relPaths || relPaths.length === 0) return []
+  const targets: string[] = []
+  // win32 文件系统大小写不敏感，所以去重键用小写：否则 `Note.md` + `note.md`
+  // 会被当成两个目标，写入时互相覆盖、清理时又漏掉一个。
+  const seen = new Set<string>()
+  let rejected = 0
+  let duplicates = 0
+  for (const raw of relPaths) {
+    const rel = safeRelPath(raw)
+    const target = rel ? join(folder, rel) : null
+    if (!target || !isInsideRoot(root, target)) {
+      rejected++
+      L.warn('notes', 'generate: rejected pinned rel_path', { rel_path: raw })
+      continue
+    }
+    const key = target.toLowerCase()
+    if (seen.has(key)) {
+      duplicates++
+      continue
+    }
+    seen.add(key)
+    targets.push(target)
+  }
+  if (rejected > 0 || duplicates > 0) {
+    L.warn('notes', 'generate: pinned rel_paths partially dropped', {
+      rejected,
+      duplicates,
+      requested: relPaths.length
+    })
+  }
+  return targets
+}
+
 export async function generateNote(req: GenerateRequest): Promise<GenerateResult> {
   // Phase 3: the CLI `--out` wins over the configured folder.
   const folder = req.overrideFolder || getSetting('note_local_folder')
@@ -279,10 +326,14 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
     // contract (usually the near-miss note); fall back to the merged transcript
     // only when the model returned nothing usable.
     const fallbackName = `${sanitizeSlug(title)}_raw.md`
-    const target = join(pinnedDir ?? folder, fallbackName)
+    // TODO-013: 兜底写入同样覆写记录里那个文件，而不是在旁边再添一个
+    // `<slug>_raw.md` —— 否则重新生成一次就多出一个孤儿文件。
+    const target =
+      resolvePinnedTargets(req.overrideRelPaths, folder, pinnedDir ?? folder)[0] ??
+      join(pinnedDir ?? folder, fallbackName)
     emitProgress(req, 'write', progressIds, 0, 1)
     try {
-      mkdirSync(pinnedDir ?? folder, { recursive: true })
+      mkdirSync(dirname(target), { recursive: true })
       writeFileSync(target, outcome.raw || mergedPromptText(merged), 'utf-8')
       written.push(target)
       errors.push('AI_JSON_PARSE_FALLBACK')
@@ -306,10 +357,28 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
 
     // `rel_path` was already normalized + made absolute-relative by prepareFiles.
     const files = outcome.manifest.files
+    // TODO-013: 钉住记录里已落盘的文件 —— 本轮模型改了名的文件覆写它的前身，
+    // 而不是在旁边另存一个新文件。数量对不上时，配不上的旧文件随后删除，
+    // 不留「记录已改指新名、旧文件却还躺在盘上」的无主文件。
+    const pinnedTargets = resolvePinnedTargets(req.overrideRelPaths, folder, baseDir)
+    const pinnedRels = pinnedTargets.map((t) => relative(baseDir, t).replace(/\\/g, '/'))
+    const alignment = alignFolderTargets(
+      files.map((f) => f.rel_path),
+      pinnedRels
+    )
+    if (pinnedTargets.length > 0) {
+      L.info('notes', 'generate: pinned file targets', {
+        pinned: pinnedTargets.length,
+        aligned: alignment.filter((a) => a !== null).length
+      })
+    }
+
     emitProgress(req, 'write', progressIds, 0, files.length)
     let processed = 0
-    for (const file of files) {
-      const target = join(baseDir, file.rel_path)
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i]
+      const pinIndex = alignment[i]
+      const target = pinIndex === null ? join(baseDir, file.rel_path) : pinnedTargets[pinIndex]
       try {
         mkdirSync(dirname(target), { recursive: true })
         writeFileSync(target, file.content, 'utf-8')
@@ -318,6 +387,46 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
         errors.push(`WRITE_FAILED: ${file.rel_path}: ${err.message}`)
       }
       emitProgress(req, 'write', progressIds, ++processed, files.length)
+    }
+
+    // TODO-013: 只有「本轮压根没被分配到任何文件」的旧记录文件才删 —— 记录马上
+    // 就会改指向新文件名，留着它就变成既不在记录里、也没有新内容的无主文件。
+    // 判据是 alignment 而不是写入是否成功：被分配到的文件哪怕这次写失败了也必须
+    // 留在盘上（宁可留下旧文件，不可丢数据），否则它的旧内容会随记录改指而彻底丢失。
+    if (written.length > 0 && pinnedTargets.length > 0) {
+      const assigned = new Set(alignment.filter((a): a is number => a !== null))
+      const writtenSet = new Set(written)
+      let removed = 0
+      let skippedFailed = 0
+      for (let i = 0; i < pinnedTargets.length; i++) {
+        const pinned = pinnedTargets[i]
+        if (assigned.has(i) || writtenSet.has(pinned) || !existsSync(pinned)) {
+          // 被分配但写失败的旧文件留盘，只记一笔，免得排查时以为清理漏了。
+          if (assigned.has(i) && !writtenSet.has(pinned)) skippedFailed++
+          continue
+        }
+        try {
+          rmSync(pinned, { force: false })
+          removed++
+        } catch (err: any) {
+          errors.push(
+            `STALE_CLEANUP_FAILED: ${relative(folder, pinned).replace(/\\/g, '/')}: ${err.message}`
+          )
+          L.warn('notes', 'generate: stale pinned file kept', {
+            file: relative(folder, pinned),
+            error: err?.message
+          })
+        }
+      }
+      L.info('notes', 'generate: stale pinned files cleaned', {
+        removed,
+        kept_failed_writes: skippedFailed,
+        pinned: pinnedTargets.length
+      })
+    } else if (pinnedTargets.length > 0) {
+      L.info('notes', 'generate: stale cleanup skipped, nothing written', {
+        pinned: pinnedTargets.length
+      })
     }
   }
 

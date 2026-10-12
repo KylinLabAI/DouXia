@@ -97,6 +97,53 @@ export function validateManifest(manifest: NoteManifest, shape: NoteShape): stri
   return files.length === 1 ? [] : [`${shape.toUpperCase()}_SINGLE_FILE_ONLY`]
 }
 
+// TODO-013: 重新生成时把「本轮模型给出的文件名」和「记录里已落盘的文件名」
+// 一一配对，让改名后的文件覆写它的前身，而不是在旁边另存一个新文件。
+// 两侧都用相对于同一个根目录的 rel_path，按 README / 编号文档 / 其余分桶
+// 逐一配对；桶内配不上的余量再按到达顺序兜底配对，所以数量一致时总能得到
+// 一个完全匹配（双射）。返回值与 `manifestPaths` 下标对齐，值是它应占用的
+// `pinnedNames` 下标，null 表示按模型给的名字新写一个文件。
+export function alignFolderTargets(
+  manifestPaths: string[],
+  pinnedNames: string[]
+): (number | null)[] {
+  const aligned: (number | null)[] = manifestPaths.map(() => null)
+  if (pinnedNames.length === 0) return aligned
+
+  const bucketIndexes = (paths: string[]): number[][] => {
+    const readme: number[] = []
+    const numbered: number[] = []
+    const other: number[] = []
+    paths.forEach((p, i) => {
+      const name = basename(p)
+      const rootLevel = dirname(p) === '.'
+      if (rootLevel && README_RE.test(name)) readme.push(i)
+      else if (rootLevel && NUM_FILE_RE.test(name)) numbered.push(i)
+      else other.push(i)
+    })
+    // 编号文档按文件名排序配对 —— 格式定义的是序列，不是到达顺序。
+    numbered.sort((a, b) => (paths[a] < paths[b] ? -1 : paths[a] > paths[b] ? 1 : 0))
+    return [readme, numbered, other]
+  }
+
+  const [manReadme, manNumbered, manOther] = bucketIndexes(manifestPaths)
+  const [pinReadme, pinNumbered, pinOther] = bucketIndexes(pinnedNames)
+  const zip = (a: number[], b: number[]) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) aligned[a[i]] = b[i]
+  }
+  zip(manReadme, pinReadme)
+  zip(manNumbered, pinNumbered)
+  zip(manOther, pinOther)
+
+  // 余量兜底：数量一致时这一步保证双射，不会留下配不上对的旧文件。
+  const used = new Set(aligned.filter((v): v is number => v !== null))
+  zip(
+    aligned.map((v, i) => (v === null ? i : -1)).filter((i) => i >= 0),
+    pinnedNames.map((_, i) => (used.has(i) ? -1 : i)).filter((i) => i >= 0)
+  )
+  return aligned
+}
+
 const NAV_MARK = '|:---|---:|'
 const H1_RE = /^#\s+(.+?)\s*$/
 const FM_TITLE_RE = /^title:\s*"?([^"\n]+)"?\s*$/

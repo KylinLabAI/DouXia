@@ -634,6 +634,67 @@ app.on('ready', async () => {
     }
   })
 
+  await test('notes:regenerate overwrites the original file when the model renames it (TODO-013)', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-ipc-regen-'))
+    setSetting('note_local_folder', noteDir)
+    setSetting('note_subdir_by_topic', 'false')
+    setSetting('note_git_auto_push', 'false')
+    setSetting('ai_provider', 'deepseek')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-unit-test' } }))
+
+    const conv = upsertConversation({
+      vendor: 'doubao',
+      vendor_id: `e2e-notes-regen-${Date.now()}`,
+      title: 'IPC 重生成对话',
+      messages: [
+        { role: 'user', content: '什么是 CSRF？' },
+        { role: 'assistant', content: 'CSRF 是跨站请求伪造……' }
+      ]
+    })
+
+    const realFetch = global.fetch
+    const stubManifest = (relPath, marker) => {
+      const manifest = JSON.stringify({
+        title: 'CSRF 笔记',
+        topic_slug: 'csrf',
+        files: [{ rel_path: relPath, content: `# CSRF\n\n${marker}` }]
+      })
+      global.fetch = async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+    }
+    try {
+      stubManifest('csrf.md', '第一版')
+      const gen = await invokeHandler('notes:generate', { conversationIds: [conv.id] })
+      assertEqual(gen.success, true, 'generate success')
+
+      // The AI now answers with a drifted file name — regenerate must overwrite
+      // the recorded file in place, not save a second one next to it.
+      stubManifest('csrf-v2.md', '第二版')
+      const list = await invokeHandler('notes:list')
+      const regen = await invokeHandler('notes:regenerate', list.data.items[0].id)
+      assertEqual(regen.success, true, 'regenerate success')
+
+      const files = fs
+        .readdirSync(noteDir)
+        .filter((f) => fs.statSync(path.join(noteDir, f)).isFile())
+      assertEqual(files.length, 1, 'no second file appeared on disk')
+      assertEqual(files[0], 'csrf.md', 'original file name kept')
+      const content = fs.readFileSync(path.join(noteDir, 'csrf.md'), 'utf-8')
+      if (!content.includes('第二版')) throw new Error('original file not overwritten in place')
+      if (fs.existsSync(path.join(noteDir, 'csrf-v2.md'))) throw new Error('regenerate saved a new file')
+
+      const listAfter = await invokeHandler('notes:list')
+      assertEqual(listAfter.data.items[0].rel_paths[0], 'csrf.md', 'record still points at the original file')
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+      global.fetch = realFetch
+    }
+  })
+
   await test('notes:generate streams notes:on-progress phases to the main window (§12.4)', async () => {
     const os = require('os')
     const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-prog-'))
