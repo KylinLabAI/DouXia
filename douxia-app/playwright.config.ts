@@ -14,6 +14,7 @@ export default defineConfig({
     'notes-generate.e2e.spec.ts',
     'notes-history.e2e.spec.ts',
     'notes-preview.e2e.spec.ts',
+    'notes-regenerate.e2e.spec.ts',
     'settings-skill-sync.e2e.spec.ts',
     'settings-tabs.e2e.spec.ts',
   ],

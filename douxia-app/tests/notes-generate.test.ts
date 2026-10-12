@@ -1,5 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  existsSync,
+  writeFileSync
+} from 'fs'
 import { join, sep } from 'path'
 import { tmpdir } from 'os'
 
@@ -143,6 +152,208 @@ describe('generateNote', () => {
 
     expect(result.written[0]).toMatch(/_raw\.md$/)
     expect(result.written[0].startsWith(join(outDir, 'old-slug') + sep)).toBe(true)
+  })
+
+  // TODO-013: 重新生成必须原地覆写原文件 —— 模型这轮改了文件名，也不能在旁边
+  // 另存一个新文件、让记录里的旧文件变成无主孤本。
+  it('overwrites the pinned file in place when the model renamed it (TODO-013)', async () => {
+    settings['note_subdir_by_topic'] = 'true'
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        title: '测试笔记',
+        topic_slug: 'new-slug',
+        files: [{ rel_path: 'renamed-note.md', content: '# 新内容' }]
+      })
+    })
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      overrideSubdir: 'old-slug',
+      overrideRelPaths: ['old-slug/note.md'],
+      recordId: 7
+    })
+
+    const original = join(outDir, 'old-slug', 'note.md')
+    expect(result.written).toEqual([original])
+    expect(readFileSync(original, 'utf-8')).toContain('# 新内容')
+    expect(existsSync(join(outDir, 'old-slug', 'renamed-note.md'))).toBe(false)
+    expect(existsSync(join(outDir, 'new-slug'))).toBe(false)
+    // The record still points at the original file name.
+    expect(updateGeneratedNoteMock.mock.calls[0][1].relPaths).toEqual(['old-slug/note.md'])
+  })
+
+  it('keeps the folder file set when every file was renamed (TODO-013)', async () => {
+    settings['note_subdir_by_topic'] = 'false'
+    writeFileSync(join(outDir, 'README.md'), '# 旧主题合集', 'utf-8')
+    writeFileSync(join(outDir, '01-a.md'), '# 旧一', 'utf-8')
+    writeFileSync(join(outDir, '02-b.md'), '# 旧二', 'utf-8')
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        format: 'folder',
+        title: '主题合集',
+        topic_slug: 'x',
+        files: [
+          { rel_path: 'README.md', content: '# 新主题合集' },
+          { rel_path: '01-x.md', content: '# 新一' },
+          { rel_path: '02-y.md', content: '# 新二' }
+        ]
+      })
+    })
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      format: 'folder',
+      overrideRelPaths: ['README.md', '01-a.md', '02-b.md'],
+      recordId: 1
+    })
+
+    expect(readdirSync(outDir).sort()).toEqual(['01-a.md', '02-b.md', 'README.md'])
+    expect(readFileSync(join(outDir, 'README.md'), 'utf-8')).toContain('# 新主题合集')
+    expect(readFileSync(join(outDir, '01-a.md'), 'utf-8')).toContain('# 新一')
+    expect(readFileSync(join(outDir, '02-b.md'), 'utf-8')).toContain('# 新二')
+    expect(result.written).toHaveLength(3)
+    expect(result.errors).toEqual([])
+  })
+
+  it('deletes only the stale recorded file when the model returns fewer (TODO-013)', async () => {
+    settings['note_subdir_by_topic'] = 'false'
+    writeFileSync(join(outDir, 'README.md'), '# 旧主题合集', 'utf-8')
+    writeFileSync(join(outDir, '01-a.md'), '# 旧一', 'utf-8')
+    writeFileSync(join(outDir, '02-b.md'), '# 旧二', 'utf-8')
+    writeFileSync(join(outDir, 'unrelated.md'), '# 无关文件', 'utf-8')
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        format: 'folder',
+        title: '主题合集',
+        topic_slug: 'x',
+        files: [
+          { rel_path: 'README.md', content: '# 新主题合集' },
+          { rel_path: '01-a.md', content: '# 新一' }
+        ]
+      })
+    })
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      format: 'folder',
+      overrideRelPaths: ['README.md', '01-a.md', '02-b.md'],
+      recordId: 1
+    })
+
+    // The unpaired recorded file goes away; everything else stays put.
+    expect(readdirSync(outDir).sort()).toEqual(['01-a.md', 'README.md', 'unrelated.md'])
+    expect(existsSync(join(outDir, '02-b.md'))).toBe(false)
+    expect(readFileSync(join(outDir, 'unrelated.md'), 'utf-8')).toContain('# 无关文件')
+    expect(result.written).toHaveLength(2)
+  })
+
+  it('keeps the old file when a pinned overwrite fails (TODO-013)', async () => {
+    // 回归评审发现的丢数据路径：被分配到的旧文件哪怕这次写失败，也必须留在盘上。
+    // 否则它的旧内容会随记录改指新名而彻底丢失 —— 比修之前更糟。
+    // 用「同名路径已被目录占用」制造真实的写失败（跨平台，比 chmod 只读更稳，
+    // win32 上只读文件往往仍可写）。被分配到的旧文件必须原封不动地留着。
+    settings['note_subdir_by_topic'] = 'false'
+    mkdirSync(join(outDir, 'note.md'), { recursive: true })
+    try {
+      callAiMock.mockResolvedValue({ content: manifestContent('renamed.md') })
+
+      const result = await generateNote({
+        conversationIds: ['c1'],
+        overrideRelPaths: ['note.md'],
+        recordId: 1
+      })
+
+      expect(result.written).toHaveLength(0)
+      expect(result.errors.some((e) => e.startsWith('WRITE_FAILED'))).toBe(true)
+      // 目录原封不动地留着（清理不会递归删目录），且新名字没有落盘。
+      expect(statSync(join(outDir, 'note.md')).isDirectory()).toBe(true)
+      expect(existsSync(join(outDir, 'renamed.md'))).toBe(false)
+    } finally {
+      rmSync(join(outDir, 'note.md'), { recursive: true, force: true })
+    }
+  })
+
+  it('deletes nothing when the run wrote no file (TODO-013)', async () => {
+    settings['note_subdir_by_topic'] = 'false'
+    writeFileSync(join(outDir, 'note.md'), '# 旧内容', 'utf-8')
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        title: 't',
+        topic_slug: 'x',
+        files: [{ rel_path: '../evil.md', content: 'bad' }]
+      })
+    })
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      overrideRelPaths: ['note.md'],
+      recordId: 1
+    })
+
+    expect(result.written).toHaveLength(0)
+    // 宁可留下旧文件，不可丢数据。
+    expect(readFileSync(join(outDir, 'note.md'), 'utf-8')).toContain('# 旧内容')
+  })
+
+  it('ignores pinned rel_paths that escape the note folder (TODO-013)', async () => {
+    settings['note_subdir_by_topic'] = 'false'
+    callAiMock.mockResolvedValue({ content: manifestContent() })
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      overrideRelPaths: ['../evil.md', ''],
+      recordId: 1
+    })
+
+    expect(result.written).toEqual([join(outDir, 'note.md')])
+    expect(existsSync(join(outDir, '..', 'evil.md'))).toBe(false)
+  })
+
+  it('does not touch a pinned file outside the pinned subdir (TODO-013)', async () => {
+    settings['note_subdir_by_topic'] = 'true'
+    writeFileSync(join(outDir, 'README.md'), '# 孤立文件', 'utf-8')
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        format: 'folder',
+        title: '主题合集',
+        topic_slug: 'x',
+        files: [
+          { rel_path: 'README.md', content: '# 新主题合集' },
+          { rel_path: '01-x.md', content: '# 新一' }
+        ]
+      })
+    })
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      format: 'folder',
+      overrideSubdir: 'topic-a',
+      overrideRelPaths: ['topic-a/README.md', 'README.md'],
+      recordId: 1
+    })
+
+    // Only the file under the pinned subdir is overwritten …
+    expect(readFileSync(join(outDir, 'topic-a', 'README.md'), 'utf-8')).toContain('# 新主题合集')
+    // … the one outside it is left alone.
+    expect(readFileSync(join(outDir, 'README.md'), 'utf-8')).toContain('# 孤立文件')
+    expect(result.written).toHaveLength(2)
+  })
+
+  it('overwrites the pinned file instead of writing a _raw.md on the fallback path (TODO-013)', async () => {
+    settings['note_subdir_by_topic'] = 'true'
+    callAiMock.mockResolvedValue({ content: '这次不是 JSON' })
+
+    const result = await generateNote({
+      conversationIds: ['c1'],
+      overrideSubdir: 'old-slug',
+      overrideRelPaths: ['old-slug/note.md'],
+      recordId: 7
+    })
+
+    expect(result.written).toEqual([join(outDir, 'old-slug', 'note.md')])
+    expect(readdirSync(join(outDir, 'old-slug'))).toEqual(['note.md'])
+    expect(readFileSync(result.written[0], 'utf-8')).toContain('不是 JSON')
+    expect(result.errors).toContain('AI_JSON_PARSE_FALLBACK')
   })
 
   it('rejects rel_path traversal', async () => {

@@ -3973,6 +3973,9 @@ export function registerIpcHandlers(): void {
         // may have been toggled), which would otherwise leave the previous files
         // on disk referenced by nothing.
         overrideSubdir: note.rel_paths[0] ? dirname(note.rel_paths[0]) : '.',
+        // TODO-013: 而且覆写 SAME FILE —— 模型这轮给出的文件名可以和上次不同，
+        // 不钉住原文件名就会在旁边另存一个新文件，旧文件变成无主孤本。
+        overrideRelPaths: [...note.rel_paths],
         // Plan §5 避免重复: update this history row instead of adding a second one.
         recordId: note.id,
         // Plan §12.4: same progress stream as a fresh generate.
