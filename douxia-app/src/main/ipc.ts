@@ -87,6 +87,7 @@ import {
   type NoteProgressEvent
 } from './notes/generate'
 import { getNoteOutdatedMap, listNotesForConversation, withOutdated } from './notes/status'
+import { isInsideRoot } from './notes/format'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
@@ -3815,7 +3816,14 @@ export function registerIpcHandlers(): void {
       }
       const root = resolve(note.local_folder)
       const full = resolve(root, relPath)
-      if (full !== root && !full.startsWith(root + '/')) {
+      // TODO-006 §1: never compare with a hard-coded '/' separator — on win32
+      // `resolve` yields backslashes, which made the old prefix test reject
+      // every valid rel_path (「预览」was unusable on Windows).
+      if (!isInsideRoot(root, full)) {
+        L.warn('notes', 'open-file: resolved path escapes the note folder, rejected', {
+          rel_path: relPath,
+          status: 'rejected'
+        })
         return fail('INVALID_INPUT', '非法文件路径')
       }
       const error = await shell.openPath(full)
@@ -3839,6 +3847,11 @@ export function registerIpcHandlers(): void {
           GenerateRequest['format'],
         // Re-generate into the folder the note was written to, not the current setting.
         overrideFolder: note.local_folder,
+        // TODO-006 §3: and into the SAME subdir — the topic slug the model returns
+        // this time can differ from the recorded one (and `note_subdir_by_topic`
+        // may have been toggled), which would otherwise leave the previous files
+        // on disk referenced by nothing.
+        overrideSubdir: note.rel_paths[0] ? dirname(note.rel_paths[0]) : '.',
         // Plan §5 避免重复: update this history row instead of adding a second one.
         recordId: note.id,
         // Plan §12.4: same progress stream as a fresh generate.

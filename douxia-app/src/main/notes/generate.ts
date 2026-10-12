@@ -74,6 +74,9 @@ export interface GenerateRequest {
   format?: NoteFormat
   /** One-off output root (CLI `--out`); falls back to the `note_local_folder` setting. */
   overrideFolder?: string
+  /** Subdir (relative to the output root) the run MUST write into — regenerate
+   *  reuses the one its record already points at (TODO-006 §3: no orphan files). */
+  overrideSubdir?: string
   /** Per-run override of the `note_git_auto_push` setting (plan §12.2 dialog switch). */
   autoPush?: boolean
   /** Existing `generated_notes.id` to UPDATE instead of inserting a new row (regenerate, plan §5 避免重复). */
@@ -260,15 +263,23 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
   const merged = outcome.merged
   let title = merged[0]?.title || 'note'
 
+  // TODO-006 §3: regenerate pins the subdir its record already points at, so it
+  // writes in place. A changed topic slug (or a flipped `note_subdir_by_topic`)
+  // can then no longer leave the previous files on disk unreferenced.
+  const pinnedDir = req.overrideSubdir ? join(folder, req.overrideSubdir) : null
+  if (pinnedDir && pinnedDir !== folder) {
+    L.info('notes', 'generate: writing in place', { subdir: req.overrideSubdir })
+  }
+
   if (!outcome.manifest) {
     // Plan §2 失败兜底 / §4.4: keep the AI's raw prose when it failed the JSON
     // contract (usually the near-miss note); fall back to the merged transcript
     // only when the model returned nothing usable.
     const fallbackName = `${sanitizeSlug(title)}_raw.md`
-    const target = join(folder, fallbackName)
+    const target = join(pinnedDir ?? folder, fallbackName)
     emitProgress(req, 'write', progressIds, 0, 1)
     try {
-      mkdirSync(folder, { recursive: true })
+      mkdirSync(pinnedDir ?? folder, { recursive: true })
       writeFileSync(target, outcome.raw || mergedPromptText(merged), 'utf-8')
       written.push(target)
       errors.push('AI_JSON_PARSE_FALLBACK')
@@ -282,7 +293,7 @@ export async function generateNote(req: GenerateRequest): Promise<GenerateResult
     const subdirByTopic = (getSetting('note_subdir_by_topic') || NOTE_DEFAULTS.note_subdir_by_topic) === 'true'
     const topicSlug = sanitizeSlug(outcome.manifest.topic_slug || outcome.manifest.title)
     title = outcome.manifest.title
-    const baseDir = subdirByTopic ? join(folder, topicSlug) : folder
+    const baseDir = pinnedDir ?? (subdirByTopic ? join(folder, topicSlug) : folder)
 
     try {
       mkdirSync(baseDir, { recursive: true })

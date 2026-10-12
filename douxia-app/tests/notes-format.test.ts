@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
+import { readdirSync } from 'fs'
+import { join } from 'path'
 
 vi.mock('../src/shared/logger', () => ({
   info: vi.fn(),
@@ -16,6 +18,7 @@ import {
   resolveShape,
   safeRelPath,
   sanitizeSlug,
+  isInsideRoot,
   validateManifest,
   type NoteManifest,
   type NoteShape
@@ -244,6 +247,57 @@ describe('shape coverage', () => {
     const shapes: NoteShape[] = ['brief', 'single', 'folder']
     for (const shape of shapes) {
       expect(resolveShape(shape, undefined)).toBe(shape)
+    }
+  })
+})
+
+describe('isInsideRoot (TODO-006 §1: notes:open-file path guard)', () => {
+  it('accepts a legal rel_path and rejects traversal on posix', () => {
+    expect(isInsideRoot('/u/notes', '/u/notes/e2e-topic/note.md')).toBe(true)
+    expect(isInsideRoot('/u/notes', '/u/notes/note.md')).toBe(true)
+    expect(isInsideRoot('/u/notes', '/u/notes')).toBe(true)
+    expect(isInsideRoot('/u/notes', '/u/other/note.md')).toBe(false)
+    expect(isInsideRoot('/u/notes', '/u/notes/../escape.md')).toBe(false)
+  })
+
+  // The P1 regression: `path.resolve` returns backslashes on win32, so the old
+  // `startsWith(root + '/')` guard rejected EVERY valid rel_path there and
+  // 「预览」could never open a file. Re-run the guard under win32 semantics.
+  it('accepts a legal rel_path under win32 semantics (P1 regression)', async () => {
+    vi.resetModules()
+    vi.doMock('path', async () => {
+      const actual: any = await vi.importActual('path')
+      return { ...actual.win32, default: actual.win32 }
+    })
+    try {
+      // Self-check: without the win32 path semantics in effect these assertions
+      // would also hold on posix (a backslash is just a character there).
+      const mockedPath: any = await import('path')
+      expect(mockedPath.sep).toBe('\\')
+      const win32Guard = await import('../src/main/notes/format')
+      expect(win32Guard.isInsideRoot('C:\\Users\\kylin\\notes', 'C:\\Users\\kylin\\notes\\e2e-topic\\note.md')).toBe(true)
+      expect(win32Guard.isInsideRoot('C:\\Users\\kylin\\notes', 'C:\\Users\\kylin\\notes\\note.md')).toBe(true)
+      expect(win32Guard.isInsideRoot('C:\\Users\\kylin\\notes', 'C:\\Users\\kylin\\notes\\..\\escape.md')).toBe(false)
+      expect(win32Guard.isInsideRoot('C:\\Users\\kylin\\notes', 'D:\\other\\note.md')).toBe(false)
+    } finally {
+      vi.doUnmock('path')
+      vi.resetModules()
+    }
+  })
+})
+
+describe('packaged skill assets (plan §4.1)', () => {
+  it('ships SKILL.md and all four references, visual-assets.md included', () => {
+    const skillDir = join(__dirname, '..', 'src', 'main', 'skills', 'create-knowledge-doc')
+    expect(readdirSync(skillDir)).toContain('SKILL.md')
+    const references = readdirSync(join(skillDir, 'references'))
+    for (const file of [
+      'simple-brief-doc-format.md',
+      'single-doc-format.md',
+      'folder-based-guide-format.md',
+      'visual-assets.md'
+    ]) {
+      expect(references).toContain(file)
     }
   })
 })

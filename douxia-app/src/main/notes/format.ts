@@ -1,4 +1,4 @@
-import { basename, dirname, normalize } from 'path'
+import { basename, dirname, isAbsolute, normalize, relative } from 'path'
 import { createHash } from 'crypto'
 import * as L from '../../shared/logger'
 
@@ -53,6 +53,16 @@ export function safeRelPath(relPath: string): string | null {
   const norm = normalize(p).replace(/\\/g, '/')
   if (norm.startsWith('..') || norm.startsWith('/')) return null
   return norm.endsWith('.md') ? norm : `${norm}.md`
+}
+
+// TODO-006 §1: is `full` (resolved from a recorded rel_path) still inside `root`?
+// Decided on the RELATIVE form, never on a separator-prefixed string compare:
+// `path.resolve` returns backslashes on win32, so `full.startsWith(root + '/')`
+// was false for every valid path there. Exported (not inlined in ipc.ts) so the
+// win32 semantics are unit-testable on any host.
+export function isInsideRoot(root: string, full: string): boolean {
+  const rel = relative(root, full)
+  return !rel.startsWith('..') && !isAbsolute(rel)
 }
 
 // Plan §4.3: an explicit request wins; `auto` follows the format the model

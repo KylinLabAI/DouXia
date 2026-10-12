@@ -178,7 +178,19 @@ async function handleGenerate() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" data-testid="generate-note-dialog" :title="t('knowledgeNotes.dialog.title')" width="520px" :close-on-click-modal="!generating">
+  <!-- §12.1: cancel is not implemented — a run cannot be interrupted once started,
+       so every way out of the dialog is disabled while it runs (title-bar close,
+       mask click, ESC): dismissing it would only hide the progress mask while the
+       main process keeps writing. -->
+  <el-dialog
+    v-model="visible"
+    data-testid="generate-note-dialog"
+    :title="t('knowledgeNotes.dialog.title')"
+    width="520px"
+    :close-on-click-modal="!generating"
+    :close-on-press-escape="!generating"
+    :show-close="!generating"
+  >
     <div class="notes-dialog-body">
       <p class="notes-dialog-hint">
         {{ t('knowledgeNotes.dialog.sourceCount', { count: conversationIds.length }) }}

@@ -80,6 +80,32 @@ describe('isNoteOutdated', () => {
     ).toBe(true)
   })
 
+  // TODO-006 §5: `updated_at` is not always `YYYY-MM-DD HH:MM:SS`. A vendor's raw
+  // epoch string sorts before any '2026-…' timestamp, so the old lexicographic
+  // pre-filter reported「未变更」and MISSED a real update.
+  it('does not let an unparsable conversation timestamp hide a real change', () => {
+    seedConversation('c1', '1759286400')
+    expect(
+      isNoteOutdated({ id: 1, content_hash: 'deadbeefdeadbeef', source_conversation_ids: ['c1'], created_at: '2026-01-01 11:00:00' })
+    ).toBe(true)
+  })
+
+  it('does not let an unparsable note timestamp hide a real change', () => {
+    seedConversation('c1', '2026-01-01 12:00:00')
+    expect(
+      isNoteOutdated({ id: 1, content_hash: 'deadbeefdeadbeef', source_conversation_ids: ['c1'], created_at: 'not-a-timestamp' })
+    ).toBe(true)
+  })
+
+  // gpt writes `toISOString()` — still parsed, still local-timezone agnostic when
+  // both sides are ISO. The cheap path must keep working for it.
+  it('still skips the hash when both sides parse and the source predates the note', () => {
+    seedConversation('c1', '2026-01-01T09:00:00.000Z')
+    expect(
+      isNoteOutdated({ id: 1, content_hash: 'deadbeefdeadbeef', source_conversation_ids: ['c1'], created_at: '2026-01-01T11:00:00.000Z' })
+    ).toBe(false)
+  })
+
   it('is true for same-second updates (equal timestamps never skip the hash)', () => {
     seedConversation('c1', '2026-01-01 11:00:00')
     expect(
