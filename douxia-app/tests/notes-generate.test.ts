@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'fs'
-import { join } from 'path'
+import { join, sep } from 'path'
 import { tmpdir } from 'os'
 
 const { settings, conversations, callAiMock, savedNotes, createGeneratedNoteMock, updateGeneratedNoteMock } =
@@ -111,6 +111,38 @@ describe('generateNote', () => {
 
     expect(result.written[0]).toBe(join(outDir, 'web-security', 'note.md'))
     expect(existsSync(result.written[0])).toBe(true)
+  })
+
+  // TODO-006 §3: regenerate must write in place. The model returns a different
+  // slug than last time here — without the pinned subdir the files would land in
+  // a second directory and the recorded ones would be orphaned.
+  it('writes into the pinned subdir (overrideSubdir) instead of the recomputed slug', async () => {
+    settings['note_subdir_by_topic'] = 'true'
+    callAiMock.mockResolvedValue({
+      content: JSON.stringify({
+        title: '测试笔记',
+        topic_slug: 'new-slug',
+        files: [{ rel_path: 'note.md', content: '# 测试笔记' }]
+      })
+    })
+
+    const result = await generateNote({ conversationIds: ['c1'], overrideSubdir: 'old-slug' })
+
+    expect(result.written[0]).toBe(join(outDir, 'old-slug', 'note.md'))
+    expect(existsSync(join(outDir, 'new-slug'))).toBe(false)
+    // The record keeps pointing at the folder root, so rel_paths stay relative to it.
+    expect(savedNotes[0].relPaths).toEqual(['old-slug/note.md'])
+    expect(savedNotes[0].localFolder).toBe(outDir)
+  })
+
+  it('keeps the raw fallback inside the pinned subdir too', async () => {
+    settings['note_subdir_by_topic'] = 'true'
+    callAiMock.mockResolvedValue({ content: '这次不是 JSON' })
+
+    const result = await generateNote({ conversationIds: ['c1'], overrideSubdir: 'old-slug' })
+
+    expect(result.written[0]).toMatch(/_raw\.md$/)
+    expect(result.written[0].startsWith(join(outDir, 'old-slug') + sep)).toBe(true)
   })
 
   it('rejects rel_path traversal', async () => {

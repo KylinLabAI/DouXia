@@ -298,6 +298,15 @@ def _test_electron():
     run(["npm", "run", "lint"], cwd=app)
     run(["npm", "run", "typecheck"], cwd=app)
     run(["npm", "run", "test:unit"], cwd=app)
+    # Real-main-process IPC gate (TODO-006 §6) — the notes IPC suite only landed
+    # in CI with this step. It spawns a real Electron main process, and the shipped
+    # Electron binary has no headless ozone platform, so Linux needs the same X
+    # server the E2E gate uses; macOS / Windows run it directly.
+    if shutil.which("xvfb-run"):
+        log("  running IPC suite (xvfb-run)")
+        run(["xvfb-run", "-a", "npm", "run", "test:ipc"], cwd=app)
+    else:
+        run(["npm", "run", "test:ipc"], cwd=app)
     # E2E core gate: only when a display is available (xvfb on Linux); best-effort elsewhere.
     if shutil.which("xvfb-run"):
         log("  running E2E core (xvfb-run)")

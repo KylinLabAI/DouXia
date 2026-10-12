@@ -233,6 +233,19 @@ function runMigrations(): void {
     db().pragma('user_version = 7')
   }
 
+  // TODO-006 §7: reconcile BEFORE the version gate — a dev database can sit at
+  // `user_version < 8` while already carrying the pre-release `generated_notes`
+  // draft (extra columns topic_slug/last_git_commit/updated_at), and there
+  // `CREATE TABLE IF NOT EXISTS` silently keeps the old schema instead of
+  // rebuilding it, so the 7-column INSERT in `createGeneratedNote` fails.
+  // The real design schema has no `topic_slug`, so this is a no-op for every
+  // released database; only the never-shipped draft is recreated — and its rows
+  // (dev-only history of a schema that never shipped) go with it.
+  const noteCols = db().prepare('PRAGMA table_info(generated_notes)').all() as { name: string }[]
+  if (noteCols.some((c) => c.name === 'topic_slug')) {
+    db().exec(`DROP TABLE generated_notes;\n${GENERATED_NOTES_DDL}`)
+  }
+
   if (version < 8) {
     // Migration v8: knowledge-note generation history (design §5). One row per
     // `notes:generate` run — the .md files stay on disk, this table only indexes
@@ -240,14 +253,6 @@ function runMigrations(): void {
     // rel_paths / source_conversation_ids are JSON string arrays.
     db().exec(GENERATED_NOTES_DDL)
     db().pragma('user_version = 8')
-  } else {
-    // Pre-release reconcile: dev databases that ran an earlier v8 draft carry
-    // extra columns (topic_slug/last_git_commit/updated_at). That draft never
-    // shipped, so recreate the table against the design schema.
-    const cols = db().prepare('PRAGMA table_info(generated_notes)').all() as { name: string }[]
-    if (cols.some((c) => c.name === 'topic_slug')) {
-      db().exec(`DROP TABLE generated_notes;\n${GENERATED_NOTES_DDL}`)
-    }
   }
 }
 

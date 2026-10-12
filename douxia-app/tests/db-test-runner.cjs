@@ -460,6 +460,45 @@ app.on('ready', async () => {
     if (!table) throw new Error('generated_notes table missing')
   })
 
+  // TODO-006 §7: the reconcile used to live in the `else` of `if (version < 8)`,
+  // so a dev DB carrying the pre-release draft table (with topic_slug) at
+  // user_version 7 kept the old schema — CREATE TABLE IF NOT EXISTS is a no-op —
+  // and the 7-column INSERT in createGeneratedNote then failed.
+  test('migration v8 reconcile rebuilds a pre-release generated_notes left at user_version < 8', () => {
+    getDb().exec('DROP TABLE generated_notes')
+    getDb().exec(`CREATE TABLE generated_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      format TEXT NOT NULL,
+      topic_slug TEXT,
+      repo_url TEXT,
+      local_folder TEXT NOT NULL,
+      rel_paths TEXT NOT NULL,
+      source_conversation_ids TEXT NOT NULL,
+      content_hash TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    )`)
+    getDb().prepare("INSERT INTO generated_notes (title, format, topic_slug, local_folder, rel_paths, source_conversation_ids) VALUES ('draft', 'single', 'draft-slug', '/tmp/n', '[]', '[]')").run()
+    getDb().pragma('user_version = 7')
+    closeDatabase()
+
+    initDatabase(TEST_DB)
+
+    const cols = getDb().prepare('PRAGMA table_info(generated_notes)').all()
+    if (cols.some((c) => c.name === 'topic_slug')) {
+      throw new Error('pre-release topic_slug column survived the migration')
+    }
+    assertEqual(getDb().pragma('user_version', { simple: true }), 8, 'user_version bumped')
+    const note = createGeneratedNote({
+      title: 'after reconcile',
+      format: 'single',
+      localFolder: '/tmp/n',
+      relPaths: ['a.md'],
+      sourceConversationIds: []
+    })
+    if (!note || !note.id) throw new Error('createGeneratedNote failed against the reconciled schema')
+  })
+
   test('create + get round-trips JSON arrays and content hash', () => {
     const note = createGeneratedNote({
       title: '测试笔记',

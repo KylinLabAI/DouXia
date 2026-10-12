@@ -9,6 +9,17 @@ export type OutdatedNote = Pick<
 
 export type OutdatedGeneratedNote = GeneratedNote & { outdated: boolean }
 
+// TODO-006 §5: `updated_at` / `created_at` are not always `YYYY-MM-DD HH:MM:SS`
+// — a vendor's raw epoch string reaches the row untouched, and its lexicographic
+// order says nothing about time. Parse both sides; anything unparsable means
+// "cannot prove it predates the note", so the cheap pre-filter is skipped and the
+// hash decides (fail-open towards「需更新」, never towards a missed update).
+function parseTimestamp(value?: string | null): number | null {
+  if (!value) return null
+  const ms = Date.parse(value)
+  return Number.isNaN(ms) ? null : ms
+}
+
 // Plan §12.5: a note is `outdated` when its source conversations changed since
 // generation. Cheap pre-filter first — a conversation last touched strictly
 // before the note was created cannot have changed the merged snapshot — then
@@ -21,9 +32,13 @@ export function isNoteOutdated(note: OutdatedNote): boolean {
     .map((id) => getConversation(id))
     .filter((c): c is NonNullable<typeof c> => c !== null)
   if (conversations.length === 0) return false
-  const untouched = conversations.every(
-    (c) => c.updated_at && c.updated_at < note.created_at
-  )
+  const noteTime = parseTimestamp(note.created_at)
+  const untouched =
+    noteTime !== null &&
+    conversations.every((c) => {
+      const updated = parseTimestamp(c.updated_at)
+      return updated !== null && updated < noteTime
+    })
   if (untouched) return false
   const current = createHash('sha256')
     .update(mergedPromptText(mergeConversationList(conversations)))

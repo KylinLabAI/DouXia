@@ -83,7 +83,7 @@ arguments, then shells out to the app's own tooling in `douxia-app/`. The tables
 |---|---|---|
 | dev | `build.py dev` | `npm ci` (only when `node_modules` is missing) → `npm run dev` |
 | build | `build.py build` | `_consume_kylin_sdk()` → `npm ci` → `npm run build` → `npx electron-rebuild --arch <arch>` → `npx electron-builder --mac --config --publish=never --<arch>` (Windows: `--win`), then `_stage()` copies installers into `build/<p>/<c>/pkg` |
-| test | `build.py test` | `npm run lint` → `npm run typecheck` → `npm run test:unit` (+ `npm run test:e2e` only when `xvfb-run` exists) |
+| test | `build.py test` | `npm run lint` → `npm run typecheck` → `npm run test:unit` → `npm run test:ipc` (`xvfb-run -a`-wrapped when available, since the Electron main process needs an X server on Linux) (+ `npm run test:e2e` only when `xvfb-run` exists) |
 
 `clean` / `package` / `publish` do no app compilation: they move or delete files under
 `build/` and call `kyart.py publish`.
