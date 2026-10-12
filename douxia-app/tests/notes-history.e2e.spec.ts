@@ -228,6 +228,16 @@ test('generation lands in the history view and pushes a commit to the note repo'
   expect(git(['rev-list', '--count', '--all'], bareDir).trim()).toBe('2')
   expect(git(['log', '--oneline', '--all'], bareDir)).toContain(NOTE_TITLE)
 
+  // TODO-011: the detail-page note row shows the COMPLETE file path (name
+  // included), with the full path as the hover tooltip.
+  await page.evaluate((id: string) => {
+    window.location.hash = `#/manage/detail/${id}`
+  }, VENDOR_ID)
+  const detailPath = page.locator('[data-testid="detail-note-path"]')
+  await expect(detailPath).toBeVisible({ timeout: 15000 })
+  await expect(detailPath).toHaveText(written)
+  await expect(detailPath).toHaveAttribute('title', written)
+
   // The same run shows up in the history view (selectors are language-independent).
   await page.evaluate(() => {
     window.location.hash = '#/manage/notes'
@@ -237,6 +247,10 @@ test('generation lands in the history view and pushes a commit to the note repo'
   await expect(historyRow.locator('[data-testid="note-format"]')).toBeVisible()
   await expect(historyRow.locator('[data-testid="note-open-folder"]')).toBeVisible()
   await expect(historyRow.locator('[data-testid="note-regenerate"]')).toBeVisible()
+
+  // TODO-011: the history cell carries the COMPLETE file path (the ellipsis
+  // is CSS-only, so the DOM text stays full).
+  await expect(historyRow).toContainText(written)
 
   // Deleting the record keeps the file and the commit on disk.
   await historyRow.locator('[data-testid="note-delete"]').click()
