@@ -379,6 +379,15 @@ export default {
       outdated: 'Outdated',
       preview: 'Preview',
       noteCount: '{count} note(s)'
+    },
+    // TODO-012: in-app preview dialog (NotePreviewDialog).
+    preview: {
+      title: 'Note preview',
+      loadFailed: 'Failed to load the preview',
+      tooLarge: 'The note file is too large to preview in the app',
+      notText: 'This file is not text and cannot be previewed in the app',
+      readFailed: 'Failed to read the note file',
+      openExternally: 'Open with system app'
     }
   },
   prompts: {

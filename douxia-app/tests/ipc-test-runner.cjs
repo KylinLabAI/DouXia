@@ -863,6 +863,110 @@ app.on('ready', async () => {
     }
   })
 
+  // --- In-app preview read-back (TODO-012) ---
+  console.log('\n--- notes:get-content (TODO-012) ---')
+
+  await test('notes:get-content reads a note file back (UTF-8, multi-file, binary)', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-getcontent-'))
+    const mainFile = path.join(noteDir, 'note.md')
+    const secondFile = path.join(noteDir, '02-second.md')
+    const binFile = path.join(noteDir, 'blob.md')
+    fs.writeFileSync(mainFile, '# 预览内容\n\n中文 **加粗**。', 'utf-8')
+    fs.writeFileSync(secondFile, '# 第二篇\n\nsecond body', 'utf-8')
+    // A "markdown" file that is really binary — read must succeed (NUL survives
+    // as a char), the RENDERER decides it is not text.
+    fs.writeFileSync(binFile, Buffer.from([0x23, 0x00, 0xff, 0xfe]))
+    const { createGeneratedNote } = require('../src/main/database')
+    const note = createGeneratedNote({
+      title: '读盘笔记',
+      localFolder: noteDir,
+      relPaths: ['note.md', '02-second.md', 'blob.md'],
+      sourceConversationIds: []
+    })
+
+    try {
+      const read = await invokeHandler('notes:get-content', { id: note.id, relPath: 'note.md' })
+      assertEqual(read.success, true, 'read success')
+      assertEqual(read.data.content, '# 预览内容\n\n中文 **加粗**。', 'content round-trips byte-for-byte')
+      assertEqual(read.data.relPath, 'note.md', 'relPath echoed')
+
+      const second = await invokeHandler('notes:get-content', { id: note.id, relPath: '02-second.md' })
+      assertEqual(second.success, true, 'second file read success')
+      assertEqual(second.data.content, '# 第二篇\n\nsecond body', 'second file content')
+
+      const bin = await invokeHandler('notes:get-content', { id: note.id, relPath: 'blob.md' })
+      assertEqual(bin.success, true, 'binary-ish file still reads (renderer sniffs)')
+      assertEqual(bin.data.content.includes('\u0000'), true, 'NUL byte preserved for the renderer sniff')
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+    }
+  })
+
+  await test('notes:get-content rejects with NOT_FOUND / INVALID_INPUT / FILE_MISSING / TOO_LARGE (TODO-012)', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-getcontent-err-'))
+    const noteFile = path.join(noteDir, 'note.md')
+    fs.writeFileSync(noteFile, '# 将被校验', 'utf-8')
+    const { createGeneratedNote } = require('../src/main/database')
+    const note = createGeneratedNote({
+      title: '校验笔记',
+      localFolder: noteDir,
+      relPaths: ['note.md'],
+      sourceConversationIds: []
+    })
+
+    try {
+      const unknown = await invokeHandler('notes:get-content', { id: 999999, relPath: 'note.md' })
+      assertEqual(unknown.success, false, 'unknown id rejected')
+      assertEqual(unknown.error.code, 'NOT_FOUND', 'NOT_FOUND code')
+
+      const notOwned = await invokeHandler('notes:get-content', { id: note.id, relPath: 'other.md' })
+      assertEqual(notOwned.success, false, 'relPath outside rel_paths rejected')
+      assertEqual(notOwned.error.code, 'INVALID_INPUT', 'INVALID_INPUT code for non-owned relPath')
+
+      const traversal = await invokeHandler('notes:get-content', { id: note.id, relPath: '../escape.md' })
+      assertEqual(traversal.success, false, 'traversal relPath rejected')
+      assertEqual(traversal.error.code, 'INVALID_INPUT', 'INVALID_INPUT code for traversal')
+
+      const missingField = await invokeHandler('notes:get-content', { id: note.id })
+      assertEqual(missingField.success, false, 'missing relPath rejected')
+      assertEqual(missingField.error.code, 'INVALID_INPUT', 'INVALID_INPUT code for missing field')
+
+      // Non-regular file (a directory wearing a note name).
+      fs.mkdirSync(path.join(noteDir, 'dir.md'))
+      const dirNote = createGeneratedNote({
+        title: '目录伪装笔记',
+        localFolder: noteDir,
+        relPaths: ['dir.md'],
+        sourceConversationIds: []
+      })
+      const notRegular = await invokeHandler('notes:get-content', { id: dirNote.id, relPath: 'dir.md' })
+      assertEqual(notRegular.success, false, 'non-regular file rejected')
+      assertEqual(notRegular.error.code, 'INVALID_INPUT', 'INVALID_INPUT code for a directory')
+
+      // Over the 2 MB preview cap.
+      fs.writeFileSync(path.join(noteDir, 'big.md'), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61))
+      const bigNote = createGeneratedNote({
+        title: '超限笔记',
+        localFolder: noteDir,
+        relPaths: ['big.md'],
+        sourceConversationIds: []
+      })
+      const tooLarge = await invokeHandler('notes:get-content', { id: bigNote.id, relPath: 'big.md' })
+      assertEqual(tooLarge.success, false, 'oversized file rejected')
+      assertEqual(tooLarge.error.code, 'TOO_LARGE', 'TOO_LARGE code')
+
+      // Hand-deleted file — same TODO-009 mapping as notes:open-file.
+      fs.unlinkSync(noteFile)
+      const fileMissing = await invokeHandler('notes:get-content', { id: note.id, relPath: 'note.md' })
+      assertEqual(fileMissing.success, false, 'missing file rejected')
+      assertEqual(fileMissing.error.code, 'FILE_MISSING', 'FILE_MISSING code')
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+    }
+  })
+
   // --- Skill sync (TODO-007) ---
   console.log('\n--- skill sync handlers (TODO-007) ---')
 

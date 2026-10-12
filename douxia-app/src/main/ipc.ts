@@ -3,7 +3,7 @@ import { normalizeConversationTitle, extractTitleAndCreateTime } from "../shared
 import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments"
 import { materializeAttachments } from "./attachments"
 import { ipcMain, BrowserView, BrowserWindow, app, dialog, shell } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import * as os from 'os'
 import { createHash } from 'crypto'
@@ -3885,6 +3885,73 @@ export function registerIpcHandlers(): void {
       return ok(true)
     } catch (err: any) {
       return fail('INTERNAL_ERROR', err.message)
+    }
+  })
+
+  // TODO-012 §12.3: read one note file back for the in-app preview dialog — the
+  // external open above is now the fallback, not the preview itself. Same three
+  // guards as notes:open-file (ownership → traversal → existence), then a size
+  // cap and readability check: renderer input is untrusted, and a 2 MB ceiling
+  // keeps the dialog from choking on an oversized or runaway file.
+  const NOTE_PREVIEW_MAX_BYTES = 2 * 1024 * 1024
+  ipcMain.handle('notes:get-content', async (_e, params: { id: number; relPath: string }) => {
+    try {
+      const note = getGeneratedNote(Number(params?.id))
+      if (!note) return fail('NOT_FOUND', '笔记记录不存在')
+      const relPath = params?.relPath
+      if (typeof relPath !== 'string' || !note.rel_paths.includes(relPath)) {
+        L.warn('notes', 'get-content: file does not belong to the note record', {
+          rel_path: typeof relPath === 'string' ? relPath : '<non-string>',
+          status: 'rejected'
+        })
+        return fail('INVALID_INPUT', '文件不属于该笔记记录')
+      }
+      const root = resolve(note.local_folder)
+      const full = resolve(root, relPath)
+      if (!isInsideRoot(root, full)) {
+        L.warn('notes', 'get-content: resolved path escapes the note folder, rejected', {
+          rel_path: relPath,
+          status: 'rejected'
+        })
+        return fail('INVALID_INPUT', '非法文件路径')
+      }
+      if (!existsSync(full)) {
+        L.warn('notes', 'get-content: note file missing on disk', {
+          rel_path: relPath,
+          status: 'missing'
+        })
+        return fail('FILE_MISSING', '笔记文件已不在原位置')
+      }
+      const st = statSync(full)
+      if (!st.isFile()) {
+        L.warn('notes', 'get-content: path is not a regular file', {
+          rel_path: relPath,
+          status: 'rejected'
+        })
+        return fail('INVALID_INPUT', '不是普通文件')
+      }
+      if (st.size > NOTE_PREVIEW_MAX_BYTES) {
+        L.warn('notes', 'get-content: note file exceeds the preview size cap', {
+          rel_path: relPath,
+          size: st.size,
+          status: 'too_large'
+        })
+        return fail('TOO_LARGE', '笔记文件过大，无法在应用内预览')
+      }
+      const content = readFileSync(full, 'utf-8')
+      return ok({ content, relPath })
+    } catch (err: any) {
+      // A file deleted between existsSync and readFileSync is "missing", not
+      // "unreadable" — the renderer must show the TODO-009 regenerate guidance.
+      if (err?.code === 'ENOENT') {
+        L.warn('notes', 'get-content: note file vanished mid-read', { status: 'missing' })
+        return fail('FILE_MISSING', '笔记文件已不在原位置')
+      }
+      L.warn('notes', 'get-content: read failed', {
+        status: 'error',
+        error: String(err?.message ?? err)
+      })
+      return fail('READ_FAILED', '读取笔记文件失败')
     }
   })
 
