@@ -338,6 +338,8 @@ export default {
       deleteFailed: '删除笔记记录失败',
       openFailed: '打开目录失败',
       openFileFailed: '打开文件失败',
+      fileMissing: '笔记文件已不在原位置，可点『重新生成』重新写入',
+      folderMissing: '笔记目录已不在原位置，可点『重新生成』重新写入',
       loadFailed: '加载笔记历史失败'
     },
     progress: {

@@ -339,6 +339,10 @@ export default {
       deleteFailed: 'Failed to delete the note record',
       openFailed: 'Failed to open the folder',
       openFileFailed: 'Failed to open the file',
+      fileMissing:
+        'The note file is no longer at its original location — click "Regenerate" to rewrite it',
+      folderMissing:
+        'The note folder is no longer at its original location — click "Regenerate" to rewrite it',
       loadFailed: 'Failed to load note history'
     },
     progress: {

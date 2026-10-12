@@ -814,6 +814,45 @@ app.on('ready', async () => {
     }
   })
 
+  // TODO-009: the record is a DB row, the .md lives in the user's own folder —
+  // after a hand deletion the open handlers must report the dedicated
+  // FILE_MISSING / FOLDER_MISSING codes instead of shell.openPath's raw
+  // "Failed to open path" (identical to "no app to open .md").
+  await test('notes:open-file / notes:open-folder report FILE_MISSING / FOLDER_MISSING when the on-disk note is gone (TODO-009)', async () => {
+    const os = require('os')
+    const noteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douxia-notes-missing-'))
+    const noteFile = path.join(noteDir, 'note.md')
+    fs.writeFileSync(noteFile, '# 将被手工删除')
+    const { createGeneratedNote } = require('../src/main/database')
+    const note = createGeneratedNote({
+      title: '文件被删笔记',
+      localFolder: noteDir,
+      relPaths: ['note.md'],
+      sourceConversationIds: []
+    })
+
+    try {
+      // Hand-deleted file, DB record kept → preview must not surface OPEN_FAILED.
+      fs.unlinkSync(noteFile)
+      const fileMissing = await invokeHandler('notes:open-file', { id: note.id, relPath: 'note.md' })
+      assertEqual(fileMissing.success, false, 'missing file rejected')
+      assertEqual(fileMissing.error.code, 'FILE_MISSING', 'FILE_MISSING code for a deleted file')
+
+      // Whole folder gone → open-folder must not surface OPEN_FAILED either.
+      fs.rmSync(noteDir, { recursive: true, force: true })
+      const folderMissing = await invokeHandler('notes:open-folder', note.id)
+      assertEqual(folderMissing.success, false, 'missing folder rejected')
+      assertEqual(folderMissing.error.code, 'FOLDER_MISSING', 'FOLDER_MISSING code for a deleted folder')
+
+      // File gone together with its folder → preview still reports FILE_MISSING.
+      const fileGoneWithFolder = await invokeHandler('notes:open-file', { id: note.id, relPath: 'note.md' })
+      assertEqual(fileGoneWithFolder.success, false, 'missing file rejected after folder removal')
+      assertEqual(fileGoneWithFolder.error.code, 'FILE_MISSING', 'FILE_MISSING code after folder removal')
+    } finally {
+      fs.rmSync(noteDir, { recursive: true, force: true })
+    }
+  })
+
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
   if (failures.length > 0) {
     console.log('Failures:')

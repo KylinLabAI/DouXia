@@ -201,9 +201,20 @@ async function onNotesGenerated() {
   await Promise.all([loadNotesBlock(), notes.refreshDocMap([conversationId.value])])
 }
 
+// TODO-009: a hand-deleted note file/folder is a normal user action — map the
+// dedicated missing-path codes to actionable Chinese guidance (points at
+// 「重新生成」) instead of leaking shell.openPath's raw English error. Any other
+// error code returns null so each call site keeps its existing handling.
+function noteMissingText(error: { code?: string } | undefined): string | null {
+  if (error?.code === 'FILE_MISSING') return t('knowledgeNotes.history.fileMissing')
+  if (error?.code === 'FOLDER_MISSING') return t('knowledgeNotes.history.folderMissing')
+  return null
+}
+
 function openNoteFolder(note: NoteRow) {
   window.api.notes.openFolder(note.id).then((r: any) => {
-    if (!r.success) ElMessage.error(t('knowledgeNotes.history.openFailed'))
+    if (!r.success)
+      ElMessage.error(noteMissingText(r.error) || t('knowledgeNotes.history.openFailed'))
   })
 }
 
@@ -213,7 +224,10 @@ async function previewNoteFile(note: NoteRow) {
   if (!rel) return
   try {
     const r = await window.api.notes.openFile(note.id, rel)
-    if (!r.success) ElMessage.error(r.error?.message || t('knowledgeNotes.history.openFileFailed'))
+    if (!r.success)
+      ElMessage.error(
+        noteMissingText(r.error) || r.error?.message || t('knowledgeNotes.history.openFileFailed')
+      )
   } catch (err: any) {
     ElMessage.error(err?.message || t('knowledgeNotes.history.openFileFailed'))
   }

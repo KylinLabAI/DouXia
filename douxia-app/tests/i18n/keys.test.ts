@@ -38,5 +38,11 @@ describe('i18n parity (zh-CN ↔ en)', () => {
     expect(zhCN.conversationList.importCancelled).toBeTruthy()
     // F4 — restore default for path settings
     expect(zhCN.settings.restoreDefault).toBeTruthy()
+    // TODO-009 — missing on-disk note → actionable guidance (zh + en parity
+    // enforced by the test above)
+    expect(zhCN.knowledgeNotes.history.fileMissing).toBeTruthy()
+    expect(zhCN.knowledgeNotes.history.folderMissing).toBeTruthy()
+    expect(en.knowledgeNotes.history.fileMissing).toBeTruthy()
+    expect(en.knowledgeNotes.history.folderMissing).toBeTruthy()
   })
 })
