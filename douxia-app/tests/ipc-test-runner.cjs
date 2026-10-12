@@ -1,6 +1,16 @@
 // IPC handler tests — runs via: npx electron tests/ipc-test-runner.cjs
 // Tests IPC handlers by calling them directly (no renderer process needed).
 const { app, ipcMain } = require('electron')
+const osMod = require('os')
+const fsMod = require('fs')
+const pathMod = require('path')
+
+// TODO-007: the skill-sync suite writes into `app.getPath('userData')`, so pin
+// it to a scratch dir — a developer machine's real app data must never be
+// touched. notes/skill.ts resolves userData on every read, so this applies to
+// the whole run without racing module load.
+const TEST_USER_DATA = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'douxia-ipc-userdata-'))
+app.setPath('userData', TEST_USER_DATA)
 
 app.disableHardwareAcceleration()
 app.on('ready', async () => {
@@ -853,11 +863,98 @@ app.on('ready', async () => {
     }
   })
 
+  // --- Skill sync (TODO-007) ---
+  console.log('\n--- skill sync handlers (TODO-007) ---')
+
+  // Upstream-shaped source folder: the whitelist plus the deliberately
+  // non-embedded entries (README.md / references/add_bottom_nav.py / evals/).
+  function makeSkillSource(root, skip) {
+    const { SKILL_SYNC_WHITELIST, SKILL_SYNC_EXCLUDED } = require('../src/main/notes/sync')
+    const src = path.join(root, 'src-skill')
+    fs.mkdirSync(path.join(src, 'references'), { recursive: true })
+    for (const rel of [...SKILL_SYNC_WHITELIST, ...SKILL_SYNC_EXCLUDED]) {
+      if (skip.includes(rel)) continue
+      const abs = path.join(src, rel)
+      fs.mkdirSync(path.dirname(abs), { recursive: true })
+      fs.writeFileSync(abs, `# synced ${rel}\n`)
+    }
+    return src
+  }
+
+  await test('notes:sync-skill rejects an empty source (INVALID_INPUT)', async () => {
+    const res = await invokeHandler('notes:sync-skill', { sourceDir: '   ' })
+    assertEqual(res.success, false, 'empty source rejected')
+    assertEqual(res.error.code, 'INVALID_INPUT', 'INVALID_INPUT code')
+  })
+
+  await test('notes:sync-skill reports SKILL_SOURCE_INCOMPLETE and writes nothing', async () => {
+    const root = fs.mkdtempSync(path.join(osMod.tmpdir(), 'douxia-skill-incomplete-'))
+    try {
+      const src = makeSkillSource(root, ['references/visual-assets.md'])
+      const res = await invokeHandler('notes:sync-skill', { sourceDir: src })
+      assertEqual(res.success, false, 'incomplete source rejected')
+      assertEqual(res.error.code, 'SKILL_SOURCE_INCOMPLETE', 'SKILL_SOURCE_INCOMPLETE code')
+      assertEqual(
+        res.error.message.includes('references/visual-assets.md'),
+        true,
+        'missing file listed in the error'
+      )
+
+      const { getSkillWriteDir } = require('../src/main/notes/skill')
+      assertEqual(fs.existsSync(getSkillWriteDir()), false, 'nothing written on an incomplete source')
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  await test('notes:sync-skill copies the whitelist into userData and drops the prompt cache', async () => {
+    const root = fs.mkdtempSync(path.join(osMod.tmpdir(), 'douxia-skill-sync-'))
+    const { SKILL_SYNC_WHITELIST, SKILL_SYNC_EXCLUDED } = require('../src/main/notes/sync')
+    const { buildSystemPrompt, getSkillWriteDir } = require('../src/main/notes/skill')
+    try {
+      const src = makeSkillSource(root, [])
+      // Warm the in-memory prompt cache from the *shipped* snapshot first, so a
+      // missing invalidation would be caught by the assertion below.
+      assertEqual(
+        buildSystemPrompt('brief').includes('synced SKILL.md'),
+        false,
+        'cache holds pre-sync bytes'
+      )
+
+      const res = await invokeHandler('notes:sync-skill', { sourceDir: src })
+      assertEqual(res.success, true, 'sync success')
+      assertEqual(res.data.copied.length, SKILL_SYNC_WHITELIST.length, 'every whitelist file copied')
+      assertEqual(res.data.missing.length, 0, 'no missing files on success')
+      assertEqual(res.data.skipped.length, SKILL_SYNC_EXCLUDED.length, 'excluded entries reported as skipped')
+
+      const dest = getSkillWriteDir()
+      for (const rel of SKILL_SYNC_WHITELIST) {
+        assertEqual(fs.readFileSync(path.join(dest, rel), 'utf-8'), `# synced ${rel}\n`, `copied ${rel}`)
+      }
+      for (const rel of SKILL_SYNC_EXCLUDED) {
+        assertEqual(fs.existsSync(path.join(dest, rel)), false, `not copied: ${rel}`)
+      }
+
+      // skill.ts must serve the freshly synced bytes, not the stale cache.
+      assertEqual(
+        buildSystemPrompt('brief').includes('synced SKILL.md'),
+        true,
+        'prompt rebuilt from the synced copy'
+      )
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+      try { fs.rmSync(getSkillWriteDir(), { recursive: true, force: true }) } catch {}
+    }
+  })
+
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`)
   if (failures.length > 0) {
     console.log('Failures:')
     failures.forEach(f => console.log(`  - ${f}`))
   }
+
+  // TODO-007: this run's scratch userData dir must not outlive the run.
+  try { fsMod.rmSync(TEST_USER_DATA, { recursive: true, force: true }) } catch {}
 
   app.exit(failed > 0 ? 1 : 0)
 })

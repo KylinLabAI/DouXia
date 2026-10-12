@@ -22,7 +22,9 @@ export const NOTE_KEYS = [
   'note_repo_url',
   'note_default_format',
   'note_git_auto_push',
-  'note_subdir_by_topic'
+  'note_subdir_by_topic',
+  // TODO-007: last-used create-knowledge-doc sync source ("" = use the default).
+  'note_skill_source'
 ] as const
 export type NoteKey = (typeof NOTE_KEYS)[number]
 
@@ -33,7 +35,8 @@ export const NOTE_DEFAULTS: Record<NoteKey, string> = {
   note_repo_url: '',
   note_default_format: 'auto',
   note_git_auto_push: 'false',
-  note_subdir_by_topic: 'true'
+  note_subdir_by_topic: 'true',
+  note_skill_source: ''
 }
 
 export type { NoteFormat, NoteManifest, NoteShape } from './format'

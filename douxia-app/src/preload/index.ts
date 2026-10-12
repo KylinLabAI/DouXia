@@ -88,7 +88,10 @@ contextBridge.exposeInMainWorld('api', {
     configGet: () => ipcRenderer.invoke('notes:config-get'),
     configSet: (entries: Record<string, string | boolean>) =>
       ipcRenderer.invoke('notes:config-set', entries),
-    pickFolder: () => ipcRenderer.invoke('notes:pick-folder'),
+    // TODO-007: the same picker doubles as the skill sync source chooser.
+    pickFolder: (title?: string) => ipcRenderer.invoke('notes:pick-folder', title),
+    // TODO-007: refresh the embedded create-knowledge-doc skill from a local folder.
+    syncSkill: (sourceDir: string) => ipcRenderer.invoke('notes:sync-skill', { sourceDir }),
     list: (params?: { page?: number; pageSize?: number }) =>
       ipcRenderer.invoke('notes:list', params),
     openFolder: (id: number) => ipcRenderer.invoke('notes:open-folder', id),

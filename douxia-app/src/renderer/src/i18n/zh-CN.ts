@@ -282,7 +282,17 @@ export default {
     knowledgeNoteAutoPushTip: '生成后自动在笔记目录执行 git add / commit / push（笔记目录需已是 Git 仓库，且已配置远程）',
     knowledgeNoteSubdir: '按主题子目录',
     knowledgeNoteSubdirTip: '开启后笔记写入「目录/主题slug/」子目录',
-    knowledgeNoteSaved: '知识笔记设置已保存'
+    knowledgeNoteSaved: '知识笔记设置已保存',
+    skillSyncTitle: '技能同步',
+    skillSource: '技能源目录',
+    skillSourcePickTitle: '选择技能源文件夹',
+    skillSourcePlaceholder: '未设置（使用内置默认路径）',
+    skillSourceTip:
+      'create-knowledge-doc 技能的来源文件夹；同步只把运行时必需的白名单文件拷到应用可写目录，内置快照保持不动',
+    syncSkill: '同步技能',
+    syncSkillSuccess: '技能同步成功：已更新 {copied} 个文件（跳过 {skipped} 个有意不内嵌的文件）',
+    syncSkillMissing: '源目录缺少必需文件，未写入任何内容：{list}',
+    syncSkillFailed: '技能同步失败'
   },
   knowledgeNotes: {
     formatOptions: {
