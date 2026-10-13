@@ -7,9 +7,11 @@
  * Run: npx vitest run tests/yuanbao-import.test.ts
  */
 import { describe, it, expect } from 'vitest'
+import { JSDOM } from 'jsdom'
 import type { VendorEngine, VendorInfo } from '../src/main/engines/types'
 import { YuanbaoEngine } from '../src/main/engines/yuanbao'
 import { DoubaoEngine } from '../src/main/engines/doubao'
+import { scrapeGroupConversations, expandAllSidebarSections } from '../src/shared/yuanbao-import'
 
 // ═══════════════════════════════════════════════════
 // Helper: Create a mini registry for testing
@@ -521,5 +523,168 @@ describe('Auto-Capture Payload Structure', () => {
     expect(dbResult.vendor).toBe('doubao')
     expect(dbResult.vendor_id).toBe('12345')
     expect(dbResult.doubao_id).toBe('12345')
+  })
+})
+
+// ═══════════════════════════════════════════════════
+// 11. Sidebar Group Scraping (TODO-015: new-framework DOM)
+//
+// The 2026-10 yuanbao redesign inlines groups and their conversations in the
+// sidebar (.yb-projects-section__item--expanded / --child) and moves
+// conversation IDs out of DOM attributes into React Fiber
+// (memoizedProps.item.name + memoizedProps.sessions[] on the group header).
+// Fixtures mirror the real DOM recorded on 2026-10-13 (recon in TODO-015).
+// ═══════════════════════════════════════════════════
+
+/** Install a JSDOM document/window as the globals the shared scrapers use. */
+function installGroupTestDom(html: string): Document {
+  const dom = new JSDOM(html, { url: 'https://yuanbao.tencent.com/chat/naQivTmsDa' })
+  ;(globalThis as unknown as { document: Document }).document = dom.window.document
+  ;(globalThis as unknown as { window: unknown }).window = dom.window
+  return dom.window.document
+}
+
+/** Mock React Fiber on an element: memoizedProps + return chain. */
+function attachFiberProps(el: Element, props: unknown): void {
+  ;(el as unknown as Record<string, unknown>)['__reactFiber$test'] = {
+    memoizedProps: props,
+    return: null
+  }
+}
+
+const NEW_FRAMEWORK_SIDEBAR_HTML = `
+<div class="yb-nav__content">
+  <div class="yb-projects-section yb-projects-section--new-framework">
+    <div class="yb-projects-section__header">
+      <div class="yb-projects-section__title-hit yb-projects-section__title-hit--collapsible">
+        <div class="yb-projects-section__title">Group</div>
+      </div>
+      <div class="yb-projects-section__add" aria-label="New blank group"></div>
+    </div>
+    <div class="yb-projects-section__item yb-projects-section__item--expanded" id="grp1">
+      <div class="yb-projects-section__item-hit">
+        <div class="yb-projects-section__item-content">
+          <span class="yb-projects-section__item-name">ClaudeCode</span>
+        </div>
+      </div>
+    </div>
+    <div class="yb-projects-section__item yb-projects-section__item--child">
+      <div class="yb-projects-section__item-hit">
+        <div class="yb-projects-section__item-content">
+          <span class="yb-projects-section__item-name">Creating Agent for ClaudeCode</span>
+        </div>
+      </div>
+    </div>
+    <div class="yb-projects-section__item yb-projects-section__item--child yb-projects-section__more-sessions">
+      <div class="yb-projects-section__item-content">
+        <span class="yb-projects-section__item-name">More</span>
+      </div>
+    </div>
+    <div class="yb-projects-section__item yb-projects-section__item--expanded" id="grp2">
+      <div class="yb-projects-section__item-hit">
+        <div class="yb-projects-section__item-content">
+          <span class="yb-projects-section__item-name">Translator</span>
+        </div>
+      </div>
+    </div>
+    <div class="yb-projects-section__item yb-projects-section__item--child">
+      <div class="yb-projects-section__item-hit">
+        <div class="yb-projects-section__item-content">
+          <span class="yb-projects-section__item-name">Lieu 的中文释义</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="yb-recent-conv-list yb-recent-conv-list--new-framework">
+    <div class="yb-recent-conv-list__item">
+      <div class="yb-recent-conv-list__item-name" data-item-id="recentA" data-item-name="Recent Conv A">Recent Conv A</div>
+    </div>
+  </div>
+</div>`
+
+describe('Sidebar Group Scraping (TODO-015)', () => {
+  it('scrapes inline groups via React Fiber sessions[] (new framework DOM)', async () => {
+    const doc = installGroupTestDom(NEW_FRAMEWORK_SIDEBAR_HTML)
+    attachFiberProps(doc.querySelector('#grp1')!, {
+      item: { project_id: 'p1', name: 'ClaudeCode' },
+      sessions: [
+        { id: 'convA1', title: 'Creating Agent for ClaudeCode' },
+        { id: 'convA2', title: 'Second Session' }
+      ]
+    })
+    attachFiberProps(doc.querySelector('#grp2')!, {
+      item: { project_id: 'p2', name: 'Translator' },
+      sessions: [{ id: 'convB1', title: 'Lieu 的中文释义' }]
+    })
+
+    const result = await scrapeGroupConversations()
+
+    // Group items come first (contract: ipc.ts/headless.ts index into this order)
+    expect(result.items).toEqual([
+      { id: 'convA1', title: 'Creating Agent for ClaudeCode' },
+      { id: 'convA2', title: 'Second Session' },
+      { id: 'convB1', title: 'Lieu 的中文释义' }
+    ])
+    expect(result.projectGroups).toEqual([
+      { name: 'ClaudeCode', start: 0, count: 2 },
+      { name: 'Translator', start: 2, count: 1 }
+    ])
+  })
+
+  it('keeps scraping the legacy click-based DOM (old fixture preserved)', async () => {
+    installGroupTestDom(`
+      <div class="yb-nav__content">
+        <div class="yb-project-list">
+          <div class="yb-project-list__item">OldGroup</div>
+        </div>
+        <div class="yb-project-page">
+          <div class="yb-project-chat-item" id="oldconv1">
+            <div class="yb-project-chat-item-title">Old Conv 1</div>
+          </div>
+        </div>
+      </div>`)
+
+    const result = await scrapeGroupConversations()
+
+    expect(result.items).toEqual([{ id: 'oldconv1', title: 'Old Conv 1' }])
+    expect(result.projectGroups).toEqual([{ name: 'OldGroup', start: 0, count: 1 }])
+  })
+
+  it('returns empty (no throw) when the Group section exists but nothing matches', async () => {
+    installGroupTestDom(`
+      <div class="yb-nav__content">
+        <div class="yb-projects-section">
+          <div class="yb-projects-section__title">Group</div>
+        </div>
+      </div>`)
+
+    const result = await scrapeGroupConversations()
+
+    expect(result.items).toEqual([])
+    expect(result.projectGroups).toEqual([])
+  })
+
+  it('expandAllSidebarSections does not click group headers or sidebar triggers (TODO-015)', async () => {
+    const doc = installGroupTestDom(`
+      <div>
+        <div class="yb-common-nav__trigger" data-desc="fold" aria-label="Hide Sidebar">H</div>
+        <div class="yb-projects-section__item yb-projects-section__item--expanded">GroupHeader</div>
+        <button class="other-expander" aria-expanded="false">x</button>
+      </div>`)
+    let headerClicks = 0
+    let triggerClicks = 0
+    let expanderClicks = 0
+    doc.querySelector('.yb-projects-section__item--expanded')!.addEventListener('click', () => { headerClicks++ })
+    doc.querySelector('.yb-common-nav__trigger')!.addEventListener('click', () => { triggerClicks++ })
+    doc.querySelector('.other-expander')!.addEventListener('click', () => { expanderClicks++ })
+
+    await expandAllSidebarSections()
+
+    // `--expanded` headers match [class*="expand"] and the Hide-Sidebar
+    // trigger matches [class*="fold"]; clicking either mid-scrape folds/hides
+    // sections and breaks the capture (TODO-015 recon evidence).
+    expect(headerClicks).toBe(0)
+    expect(triggerClicks).toBe(0)
+    expect(expanderClicks).toBeGreaterThan(0)
   })
 })
