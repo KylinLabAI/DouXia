@@ -631,6 +631,15 @@ app.on('ready', async () => {
     if (cipher.includes('sk-secret-ABCD1234')) throw new Error('encryptSecret leaked plaintext')
   })
 
+  test('secret-storage health tracks real keychain availability after ready (TODO-014)', () => {
+    // This runner imports secretStore inside app.on('ready'), so the reported
+    // health must agree with the real OS keychain state on whatever platform
+    // runs it (macOS Keychain / Windows CredMan / Linux libsecret — or none).
+    // Guards the no-keychain degradation against being overcorrected away.
+    const realAvailable = require('electron').safeStorage.isEncryptionAvailable()
+    assertEqual(getSecretStorageHealth().encryptionActive, realAvailable, 'encryptionActive vs real keychain')
+  })
+
   test('ai_credentials stored encrypted at rest (raw DB row), read back plaintext', () => {
     const realCreds = JSON.stringify({ deepseek: { apiKey: 'sk-secret-ABCD1234', baseUrl: '' } })
     setSetting('ai_credentials', realCreds)
