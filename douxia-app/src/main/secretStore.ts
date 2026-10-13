@@ -14,14 +14,19 @@
  *  - Graceful fallback: if safeStorage is unavailable (e.g. headless tests, Linux
  *    without libsecret), the value is stored in PLAINTEXT and logged at ERROR level
  *    (loud, never silent). This is an insecure path — ensure the host has a keychain.
+ *  - Readiness-aware (TODO-014): safeStorage is only usable after Electron's
+ *    'ready' event, but this module is imported BEFORE ready (index.ts →
+ *    database.ts → secretStore.ts). Availability is therefore resolved lazily on
+ *    first use after ready — never cached from a pre-ready (module-load) check,
+ *    which would falsely report plaintext storage on healthy hosts.
  *
  * SECURITY NOTE: when the fallback path is active, getAllSettings() still returns a
  * masked value to the renderer, but the on-disk DB row is plaintext. Production
  * deployments on Linux MUST ship libsecret (or gnome-keyring) so encryption is on.
  */
 
-import { safeStorage } from 'electron'
-import { error as L_error } from '../shared/logger'
+import { app, safeStorage } from 'electron'
+import { error as L_error, info as L_info } from '../shared/logger'
 
 /** Keys whose values must be encrypted at rest. */
 export const SECRET_KEYS = new Set<string>([
@@ -39,8 +44,11 @@ const CIPHER_PREFIX = 'enc::'
  * and must be surfaced to the user — it is NOT silent. UI should query
  * getSecretStorageStatus() and show a hard warning when `encryptionActive` is false
  * or `decryptFailed` is true. (See code-review follow-ups #1/#2/#5.)
+ *
+ * `null` means "not yet resolved after ready" (TODO-014): a pre-ready answer is
+ * unreliable and must never be cached here.
  */
-let encryptionActive = safeStorageAvailable()
+let encryptionActive: boolean | null = null
 let decryptFailed = false
 
 function safeStorageAvailable(): boolean {
@@ -51,6 +59,38 @@ function safeStorageAvailable(): boolean {
   }
 }
 
+/** app.isReady() that also works where the electron module is mocked/stubbed. */
+function isAppReady(): boolean {
+  try {
+    return !!app && app.isReady()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Resolve whether encryption is active (TODO-014).
+ *
+ * The OS keychain backend (macOS Keychain / Windows CredMan / Linux libsecret) is
+ * only initialized after Electron's 'ready' event, so:
+ *  - after 'ready': evaluate once on first use and cache the answer;
+ *  - before 'ready': evaluate fresh on every call WITHOUT caching — a pre-ready
+ *    answer is unreliable and must never stick.
+ */
+function resolveEncryptionActive(): boolean {
+  if (!isAppReady()) return safeStorageAvailable()
+  if (encryptionActive === null) {
+    encryptionActive = safeStorageAvailable()
+    L_info('secretStore', `[secretStore] secret-storage availability resolved after ready: encryptionActive=${encryptionActive}`)
+  }
+  return encryptionActive
+}
+
+/** Reflect a write-path outcome into the status; pre-ready results must not stick. */
+function setEncryptionActive(active: boolean): void {
+  if (isAppReady()) encryptionActive = active
+}
+
 /**
  * Query secret-storage health for the UI.
  *  - encryptionActive: false means secrets are (or would be) stored plaintext.
@@ -58,7 +98,7 @@ function safeStorageAvailable(): boolean {
  *       crashed/moved host) — the user's existing secret is currently unrecoverable.
  */
 export function getSecretStorageStatus(): { encryptionActive: boolean; decryptFailed: boolean } {
-  return { encryptionActive, decryptFailed }
+  return { encryptionActive: resolveEncryptionActive(), decryptFailed }
 }
 
 /**
@@ -73,7 +113,7 @@ export function getSecretStorageStatus(): { encryptionActive: boolean; decryptFa
  */
 export function encryptSecret(plain: string): string {
   if (!safeStorageAvailable()) {
-    encryptionActive = false
+    setEncryptionActive(false)
     L_error(
       'secretStore',
       '[secretStore] ⚠️ SECURITY: safeStorage unavailable — secret will be stored in PLAINTEXT. ' +
@@ -81,12 +121,12 @@ export function encryptSecret(plain: string): string {
     )
     return plain
   }
-  encryptionActive = true
+  setEncryptionActive(true)
   try {
     const buf = safeStorage.encryptString(plain)
     return CIPHER_PREFIX + buf.toString('base64')
   } catch (e: any) {
-    encryptionActive = false
+    setEncryptionActive(false)
     L_error('secretStore', `[secretStore] ⚠️ SECURITY: encryption failed — storing secret in PLAINTEXT: ${e?.message ?? e}`)
     return plain
   }
