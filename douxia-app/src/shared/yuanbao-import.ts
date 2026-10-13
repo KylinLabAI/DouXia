@@ -274,10 +274,25 @@ export async function expandAllSidebarSections(): Promise<void> {
     '[class*="fold"]', '[aria-expanded="false"]', '[data-expanded="false"]'
   ]
 
+  // Never-click elements (2026-10 "new-framework" sidebar, TODO-015): the
+  // generic selectors above hit stateful controls whose click TOGGLES them
+  // away instead of revealing hidden items:
+  //   - `--expanded` group headers match [class*="expand"] — clicking one
+  //     folds the inline Group conversations mid-capture.
+  //   - .yb-common-nav__trigger matches [class*="fold"] (data-desc=fold,
+  //     "Hide Sidebar") — clicking it hides the whole sidebar; the search /
+  //     temporary-chat triggers share the class and are likewise useless here.
+  const neverClickClassTokens = [
+    'yb-projects-section__item--expanded',
+    'yb-common-nav__trigger'
+  ]
+
   for (const selector of expandSelectors) {
     try {
       for (const el of document.querySelectorAll(selector)) {
         const htmlEl = el as HTMLElement
+        const cls = typeof htmlEl.className === 'string' ? htmlEl.className : ''
+        if (neverClickClassTokens.some((t) => cls.includes(t))) continue
         const rect = htmlEl.getBoundingClientRect()
         if (rect.left < 350 && rect.width < 500) {
           htmlEl.click()
@@ -290,13 +305,78 @@ export async function expandAllSidebarSections(): Promise<void> {
 
 /**
  * Scrape conversations from group/project sections in the sidebar.
- * Groups are in .yb-project-list__item elements. Clicking a group expands it
- * to reveal its conversations.
+ *
+ * New framework (2026-10 sidebar redesign, TODO-015): groups and their
+ * conversations are inlined in the sidebar — group headers are
+ * `.yb-projects-section__item--expanded`, conversations are sibling
+ * `.yb-projects-section__item--child` rows. Conversation IDs are NOT in DOM
+ * attributes; they live in React Fiber: walking up from a header reaches the
+ * component whose memoizedProps carry `item.name` (group name) and
+ * `sessions[]` (full conversation objects with `id` + `title`). No clicks.
+ *
+ * Legacy DOM (pre-redesign): groups are `.yb-project-list__item`; clicking one
+ * navigates to the group page whose conversations render as
+ * `.yb-project-chat-item`. Kept as a fallback for old DOM / rollback safety.
+ *
+ * Contract (TODO-002, unchanged): `{ items, projectGroups: {name,start,count} }`
+ * with group items first — ipc.ts and cli/headless.ts index into this order.
  */
 export async function scrapeGroupConversations(): Promise<{ items: { id: string; title: string }[]; projectGroups: { name: string; start: number; count: number }[] }> {
   const items: { id: string; title: string }[] = []
   const seen = new Set<string>()
   const projectGroups: { name: string; start: number; count: number }[] = []
+
+  // ── New framework: inline groups + Fiber sessions[] ──────────────────────
+  const groupHeaders = document.querySelectorAll('.yb-projects-section__item--expanded')
+  if (groupHeaders.length > 0) {
+    for (const headerEl of groupHeaders) {
+      const htmlHeader = headerEl as HTMLElement
+      const domName = headerEl.querySelector('.yb-projects-section__item-name')?.textContent?.trim() || ''
+      let projectName = domName.substring(0, 50)
+
+      let sessions: unknown[] | null = null
+      const fiberKey = Object.keys(htmlHeader).find(k => k.startsWith('__reactFiber'))
+      if (fiberKey) {
+        try {
+          let fiber = (htmlHeader as any)[fiberKey]
+          for (let d = 0; d < 15 && fiber; d++) {
+            const props = fiber.memoizedProps
+            if (props?.item && Array.isArray(props.sessions)) {
+              if (!projectName) projectName = String(props.item.name || '').substring(0, 50)
+              sessions = props.sessions
+              break
+            }
+            fiber = fiber.return
+          }
+        } catch { /* ignore */ }
+      }
+
+      const groupStart = items.length
+      let groupCount = 0
+      if (sessions) {
+        for (const s of sessions) {
+          const conv = s as { id?: unknown; title?: unknown; sessionTitle?: unknown }
+          const id = conv && conv.id ? String(conv.id) : ''
+          const title = conv ? String(conv.title || conv.sessionTitle || '') : ''
+          if (id && title && !seen.has(id)) {
+            seen.add(id)
+            items.push({ id, title: title.substring(0, 200) })
+            groupCount++
+          }
+        }
+      }
+
+      if (groupCount > 0) {
+        projectGroups.push({ name: projectName, start: groupStart, count: groupCount })
+        L.clog("yuanbao-capture", '[yuanbao-capture] Group (inline):', projectName, '->', groupCount, 'conversations')
+      }
+    }
+
+    L.clog("yuanbao-capture", '[yuanbao-capture] Group scraping (inline) found', items.length, 'conversations in', projectGroups.length, 'groups')
+    if (projectGroups.length > 0) return { items, projectGroups }
+    // Headers found but no sessions extracted — fall through to legacy path,
+    // then WARN below if still nothing (silent-regression anchor, TODO-015).
+  }
 
   const projectItems = document.querySelectorAll('.yb-project-list__item')
   L.clog("yuanbao-capture", '[yuanbao-capture] Found', projectItems.length, 'project items')
@@ -350,6 +430,15 @@ export async function scrapeGroupConversations(): Promise<{ items: { id: string;
   }
 
   L.clog("yuanbao-capture", '[yuanbao-capture] Group scraping found', items.length, 'conversations in', projectGroups.length, 'groups')
+
+  // Silent-regression anchor (TODO-015): the Group section is visibly present
+  // but neither selector set extracted anything — the vendor very likely
+  // redesigned the sidebar DOM again. Surface it loudly instead of failing
+  // silently with an empty group list.
+  if (items.length === 0 && document.querySelector('.yb-projects-section')) {
+    L.clogWarn("yuanbao-capture", '[yuanbao-capture] WARN: Group section exists but 0 groups extracted (inline Fiber path and legacy .yb-project-list__item path both matched nothing) — sidebar DOM may have changed again')
+  }
+
   return { items, projectGroups }
 }
 
