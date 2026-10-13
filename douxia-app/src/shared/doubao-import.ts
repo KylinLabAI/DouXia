@@ -371,9 +371,21 @@ export function findSidebarScrollContainers(): HTMLElement[] {
 }
 
 /**
+ * Upper bound on expand clicks per `expandAllSidebarSections` call (TODO-016):
+ * candidates scale with sidebar size across 11 overlapping selector groups and
+ * every click costs a fixed sleep, so clicking used to be unbounded.
+ */
+export const MAX_SIDEBAR_EXPAND_CLICKS = 60
+
+/**
  * Try to expand all collapsible date sections in the sidebar.
  * Doubao groups conversations by date: 今天, 昨天, 7天内, 30天内, 更早, etc.
  * These may be collapsed and need clicking to expand.
+ *
+ * Clicking is bounded (TODO-016): hidden 0×0 measurement clones are skipped
+ * and the total click count is capped — candidates scale with sidebar size
+ * and every click sleeps, so unbounded clicking used to blow the group
+ * scrape's time budget.
  */
 export async function expandAllSidebarSections(shouldAbort?: () => boolean): Promise<void> {
   // Look for expand/collapse toggles, date group headers, etc.
@@ -391,17 +403,24 @@ export async function expandAllSidebarSections(shouldAbort?: () => boolean): Pro
     '[data-expanded="false"]'
   ]
 
+  let clicks = 0
+  const stop = () => clicks >= MAX_SIDEBAR_EXPAND_CLICKS || (shouldAbort?.() ?? false)
+
   for (const selector of expandSelectors) {
-    if (shouldAbort?.()) return
+    if (stop()) return
     try {
       const elements = document.querySelectorAll(selector)
       for (const el of elements) {
-        if (shouldAbort?.()) return
+        if (stop()) return
         const htmlEl = el as HTMLElement
-        // Only click if it looks like a sidebar element (left side of page)
         const rect = htmlEl.getBoundingClientRect()
+        // 0×0 = not rendered: doubao's visibility:hidden measurement clones.
+        // Clicking them expanded nothing yet burned the click budget.
+        if (rect.width === 0 || rect.height === 0) continue
+        // Only click if it looks like a sidebar element (left side of page)
         if (rect.left < 400 && rect.width < 600) {
           htmlEl.click()
+          clicks++
           await new Promise((r) => setTimeout(r, 300))
         }
       }
@@ -411,17 +430,19 @@ export async function expandAllSidebarSections(shouldAbort?: () => boolean): Pro
   // Also look for "显示更多" / "加载更多" / "more" type buttons in the sidebar
   const allButtons = document.querySelectorAll('button, [role="button"], span[class*="more"], div[class*="more"]')
   for (const btn of allButtons) {
-    if (shouldAbort?.()) return
+    if (stop()) return
     const text = (btn.textContent || '').trim()
     const htmlBtn = btn as HTMLElement
     const rect = htmlBtn.getBoundingClientRect()
     if (
+      rect.width > 0 && rect.height > 0 &&
       rect.left < 400 && rect.width < 600 &&
       (text.includes('更多') || text.includes('加载') || text.includes('展开') ||
        text.includes('more') || text.includes('load') || text.includes('expand'))
     ) {
       L.clog("doubao-capture", '[douxia] Clicking expand button:', text)
       htmlBtn.click()
+      clicks++
       await new Promise((r) => setTimeout(r, 500))
     }
   }
@@ -668,9 +689,20 @@ function folderAncestorOf(link: HTMLElement, section: HTMLElement): HTMLElement 
   return null
 }
 
-export async function scrapeProjectGroups(): Promise<{ name: string; ids: string[] }[]> {
+/**
+ * Time budget for one group scrape (ms) — comfortably below the caller's
+ * 45s timeout (ipc.ts / headless.ts). When the sidebar grows faster than
+ * the expand loop can click, we stop expanding and map what is already
+ * visible instead of being aborted mid-scrape and losing every group (TODO-016).
+ */
+const DEFAULT_GROUP_SCRAPE_BUDGET_MS = 32000
+
+export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise<{ name: string; ids: string[] }[]> {
   const groups: { name: string; ids: string[] }[] = []
   groupScrapeAbort = false
+  const budgetMs = opts?.budgetMs ?? DEFAULT_GROUP_SCRAPE_BUDGET_MS
+  const deadline = Date.now() + budgetMs
+  const budgetExceeded = () => Date.now() >= deadline
   // Everything this scrape changes must be undone: sidebar scroll positions
   // and the section/ folder toggles it flips open.
   const savedScroll = new Map<HTMLElement, number>()
@@ -687,7 +719,9 @@ export async function scrapeProjectGroups(): Promise<{ name: string; ids: string
     return rect.left < 400 && rect.width < 600
   })
   try {
-    await expandAllSidebarSections(() => groupScrapeAbort)
+    // Budget feeds the expand predicate: clicks stop converging before the
+    // caller's 45s timeout can abort the whole scrape.
+    await expandAllSidebarSections(() => groupScrapeAbort || budgetExceeded())
     noteScroll(findSidebarScrollContainers())
     const section = await findProjectSection(savedScroll)
     if (groupScrapeAbort) return groups
@@ -701,7 +735,7 @@ export async function scrapeProjectGroups(): Promise<{ name: string; ids: string
       section.querySelectorAll<HTMLElement>('[aria-expanded="false"]')
     ).slice(0, 30)
     for (const el of collapsed) {
-      if (groupScrapeAbort) break
+      if (groupScrapeAbort || budgetExceeded()) break
       try {
         el.click()
       } catch {
@@ -710,6 +744,16 @@ export async function scrapeProjectGroups(): Promise<{ name: string; ids: string
       await groupSleep(300)
     }
     if (groupScrapeAbort) return groups
+
+    // Budget exhaustion is not an abort: map the folders that are already
+    // visible — partial groups beat an empty result — and leave an anchor
+    // for the next diagnosis (TODO-016).
+    if (budgetExceeded()) {
+      L.clogWarn(
+        "doubao-capture",
+        `[douxia] group scrape budget: ${budgetMs}ms exhausted — mapping the already-visible folders instead of returning nothing`
+      )
+    }
 
     const chatLinks = section.querySelectorAll('a[href*="/chat/"]')
     if (chatLinks.length === 0) {

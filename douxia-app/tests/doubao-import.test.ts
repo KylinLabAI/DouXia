@@ -1,7 +1,22 @@
-import { describe, it, expect } from 'vitest'
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { extractTitleAndCreateTime, extractMessageText, normalizeConversationTitle, resolveImportTitle } from '../src/shared/doubao-import'
+import {
+  extractTitleAndCreateTime,
+  extractMessageText,
+  normalizeConversationTitle,
+  resolveImportTitle,
+  expandAllSidebarSections,
+  scrapeProjectGroups,
+  MAX_SIDEBAR_EXPAND_CLICKS,
+} from '../src/shared/doubao-import'
+import * as L from '../src/shared/logger'
+
+vi.mock('../src/shared/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/shared/logger')>()
+  return { ...actual, clogWarn: vi.fn() }
+})
 
 interface FixtureConv {
   id: string
@@ -85,5 +100,100 @@ describe('resolveImportTitle (upsert must not keep a junk blob)', () => {
 
   it('overwrites an existing real title with a new real title', () => {
     expect(resolveImportTitle('Old title', 'New title')).toBe('New title')
+  })
+})
+
+// ─── TODO-016: expand click bounds + group scrape time budget ───────────────
+//
+// Doubao renders visibility:hidden 0×0 measurement clones next to every
+// folder row; the expand loop used to click them together with the real
+// nodes across 11 overlapping selector groups (300ms sleep each), blowing
+// the caller's 45s budget. The scrape was then aborted and silently
+// returned [], so every imported conversation lost its group ("–").
+
+describe('expandAllSidebarSections click bounds (TODO-016)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** jsdom has no layout: simulate a rendered element's rect (clones keep the default 0×0). */
+  const visibleRect = (): DOMRect =>
+    ({ x: 20, y: 0, left: 20, top: 0, right: 140, bottom: 30, width: 120, height: 30, toJSON: () => ({}) } as DOMRect)
+
+  it('skips hidden 0×0 measurement clones instead of clicking them', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML =
+      '<div><span aria-expanded="false">Daily-Tool</span><span aria-expanded="false" data-clone="1">Daily-Tool</span></div>'
+    const spans = Array.from(document.querySelectorAll('span'))
+    const real = spans[0] as HTMLElement
+    const clone = spans[1] as HTMLElement
+    real.getBoundingClientRect = visibleRect
+    // clone keeps jsdom's default 0×0 rect — the shape doubao's hidden clone has.
+    const clicked: Element[] = []
+    document.body.addEventListener('click', (e) => clicked.push(e.target as Element))
+
+    const p = expandAllSidebarSections()
+    await vi.runAllTimersAsync()
+    await p
+
+    expect(clicked).toContain(real)
+    // RED before the fix: the clone was clicked too (0×0 still passed the sidebar rect filter).
+    expect(clicked).not.toContain(clone)
+  })
+
+  it('caps the total number of expand clicks', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = `<div>${'<span aria-expanded="false"></span>'.repeat(80)}</div>`
+    document.querySelectorAll('span').forEach((s) => {
+      const span = s as HTMLElement
+      span.getBoundingClientRect = visibleRect
+    })
+    let clicks = 0
+    document.body.addEventListener('click', () => {
+      clicks++
+    })
+
+    const p = expandAllSidebarSections()
+    await vi.runAllTimersAsync()
+    await p
+
+    expect(clicks).toBeGreaterThan(0)
+    // RED before the fix: all 80 candidates were clicked with no upper bound.
+    expect(clicks).toBeLessThanOrEqual(MAX_SIDEBAR_EXPAND_CLICKS)
+  })
+})
+
+describe('scrapeProjectGroups time budget (TODO-016)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    vi.mocked(L.clogWarn).mockClear()
+  })
+
+  it('still returns the folder mapping when the budget is exhausted', async () => {
+    // Sidebar: two folders under「项目」, each with a hidden measurement clone and one conversation.
+    document.body.innerHTML =
+      '<div>' +
+      '<span>项目</span>' +
+      '<section aria-expanded="false"><div><span>Daily-Tool</span><span style="visibility: hidden">Daily-Tool</span></div><a href="/chat/11111111111">Refine AI Prompt</a></section>' +
+      '<section aria-expanded="false"><div><span>财经</span><span style="visibility: hidden">财经</span></div><a href="/chat/22222222222">市场早报</a></section>' +
+      '</div>'
+
+    const groups = await scrapeProjectGroups({ budgetMs: 0 })
+
+    // Budget exhaustion is not an abort: folders that are already visible
+    // must still be returned — partial groups beat an empty result.
+    expect(groups).toEqual([
+      { name: 'Daily-Tool', ids: ['11111111111'] },
+      { name: '财经', ids: ['22222222222'] },
+    ])
+    // Anchor WARN log: the next diagnosis greps for "group scrape budget".
+    // RED before the fix: no budget existed, so this warning never fired.
+    expect(vi.mocked(L.clogWarn)).toHaveBeenCalledWith(
+      'doubao-capture',
+      expect.stringContaining('group scrape budget')
+    )
   })
 })
