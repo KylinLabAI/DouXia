@@ -2512,11 +2512,18 @@ export function registerIpcHandlers(): void {
       // Delegate to preload's scrollAndScrapeSidebar (handles vendor-specific DOM)
       // Yuanbao preload returns { items, projectGroups }; others return { items: [...] }
       const sidebarResult: { items: { id: string; title: string }[]; projectGroups?: { name: string; start: number; count: number }[] } = await new Promise((resolve) => {
+        // TODO-017: yuanbao's group scrape now click-navigates every group row
+        // (click → read post-click URL → history.back) as part of the sidebar
+        // preload pass (expand → group click-navigation → lazy scroll), so it
+        // needs far more headroom than a pure DOM walk — 90s can cut the pass
+        // short and lose all group attribution. Scoped to yuanbao only; every
+        // other vendor keeps 90s, so working platforms are unaffected.
+        const sidebarTimeoutMs = vendorName === 'yuanbao' ? 300000 : 90000
         const timeout = setTimeout(() => {
           ;(global as any).__sidebarResolver = null
-          L.clog("ipc", `[import][${vendorName}] Sidebar scrape timed out after 90s`)
+          L.clog("ipc", `[import][${vendorName}] Sidebar scrape timed out after ${Math.round(sidebarTimeoutMs / 1000)}s`)
           resolve({ items: [], projectGroups: [] })
-        }, 90000)
+        }, sidebarTimeoutMs)
 
         ;(global as any).__sidebarResolver = (result: any) => {
           clearTimeout(timeout)

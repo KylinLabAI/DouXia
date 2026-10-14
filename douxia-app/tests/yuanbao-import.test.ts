@@ -11,7 +11,7 @@ import { JSDOM } from 'jsdom'
 import type { VendorEngine, VendorInfo } from '../src/main/engines/types'
 import { YuanbaoEngine } from '../src/main/engines/yuanbao'
 import { DoubaoEngine } from '../src/main/engines/doubao'
-import { scrapeGroupConversations, expandAllSidebarSections } from '../src/shared/yuanbao-import'
+import { scrapeGroupConversations, expandAllSidebarSections, parseGroupRowUrl } from '../src/shared/yuanbao-import'
 
 // ═══════════════════════════════════════════════════
 // Helper: Create a mini registry for testing
@@ -526,15 +526,19 @@ describe('Auto-Capture Payload Structure', () => {
   })
 })
 
-// ═══════════════════════════════════════════════════
-// 11. Sidebar Group Scraping (TODO-015: new-framework DOM)
+// ═══════════════════════════════════════════════════════════
+// 11. Sidebar Group Scraping (TODO-015 / TODO-017: new-framework DOM)
 //
 // The 2026-10 yuanbao redesign inlines groups and their conversations in the
-// sidebar (.yb-projects-section__item--expanded / --child) and moves
-// conversation IDs out of DOM attributes into React Fiber
-// (memoizedProps.item.name + memoizedProps.sessions[] on the group header).
-// Fixtures mirror the real DOM recorded on 2026-10-13 (recon in TODO-015).
-// ═══════════════════════════════════════════════════
+// sidebar (.yb-projects-section__item--expanded headers, --child rows).
+// TODO-017 (2026-10-14 live DOM inspection) proved that group-row
+// conversation IDs are NOT in DOM attributes and NOT in readable Fiber
+// props — they only appear in the URL AFTER the row is clicked
+// (/chat/{agentId}/{convId}?projectId={pid}). The fixtures below mirror that
+// live structure; the SPA is simulated with history.pushState (click) and
+// history.back (JSDOM traverses asynchronously — the scraper polls).
+// ═══════════════════════════════════════════════════════════
+
 
 /** Install a JSDOM document/window as the globals the shared scrapers use. */
 function installGroupTestDom(html: string): Document {
@@ -544,7 +548,10 @@ function installGroupTestDom(html: string): Document {
   return dom.window.document
 }
 
-/** Mock React Fiber on an element: memoizedProps + return chain. */
+/** Mock React Fiber on an element: memoizedProps + return chain.
+ *  NOTE: Fiber `sessions[]` on group headers is a HISTORICAL ASSUMPTION the
+ *  2026-10-14 live DOM inspection disproved — kept only to assert the
+ *  scraper no longer trusts it (TODO-017). */
 function attachFiberProps(el: Element, props: unknown): void {
   ;(el as unknown as Record<string, unknown>)['__reactFiber$test'] = {
     memoizedProps: props,
@@ -552,15 +559,15 @@ function attachFiberProps(el: Element, props: unknown): void {
   }
 }
 
-const NEW_FRAMEWORK_SIDEBAR_HTML = `
+const GROUP_ROW_TARGETS: Record<string, { convId: string; projectId: string }> = {
+  'Creating Agent for ClaudeCode': { convId: 'convA1', projectId: 'p1' },
+  'Second Session': { convId: 'convA2', projectId: 'p1' },
+  'Lieu 的中文释义': { convId: 'convB1', projectId: 'p2' }
+}
+
+const GROUP_SIDEBAR_HTML = `
 <div class="yb-nav__content">
   <div class="yb-projects-section yb-projects-section--new-framework">
-    <div class="yb-projects-section__header">
-      <div class="yb-projects-section__title-hit yb-projects-section__title-hit--collapsible">
-        <div class="yb-projects-section__title">Group</div>
-      </div>
-      <div class="yb-projects-section__add" aria-label="New blank group"></div>
-    </div>
     <div class="yb-projects-section__item yb-projects-section__item--expanded" id="grp1">
       <div class="yb-projects-section__item-hit">
         <div class="yb-projects-section__item-content">
@@ -568,14 +575,21 @@ const NEW_FRAMEWORK_SIDEBAR_HTML = `
         </div>
       </div>
     </div>
-    <div class="yb-projects-section__item yb-projects-section__item--child">
+    <div class="yb-projects-section__item yb-projects-section__item--child" id="rowA1">
       <div class="yb-projects-section__item-hit">
         <div class="yb-projects-section__item-content">
           <span class="yb-projects-section__item-name">Creating Agent for ClaudeCode</span>
         </div>
       </div>
     </div>
-    <div class="yb-projects-section__item yb-projects-section__item--child yb-projects-section__more-sessions">
+    <div class="yb-projects-section__item yb-projects-section__item--child" id="rowA2">
+      <div class="yb-projects-section__item-hit">
+        <div class="yb-projects-section__item-content">
+          <span class="yb-projects-section__item-name">Second Session</span>
+        </div>
+      </div>
+    </div>
+    <div class="yb-projects-section__item yb-projects-section__item--child yb-projects-section__more-sessions" id="rowMore">
       <div class="yb-projects-section__item-content">
         <span class="yb-projects-section__item-name">More</span>
       </div>
@@ -587,7 +601,7 @@ const NEW_FRAMEWORK_SIDEBAR_HTML = `
         </div>
       </div>
     </div>
-    <div class="yb-projects-section__item yb-projects-section__item--child">
+    <div class="yb-projects-section__item yb-projects-section__item--child" id="rowB1">
       <div class="yb-projects-section__item-hit">
         <div class="yb-projects-section__item-content">
           <span class="yb-projects-section__item-name">Lieu 的中文释义</span>
@@ -602,35 +616,204 @@ const NEW_FRAMEWORK_SIDEBAR_HTML = `
   </div>
 </div>`
 
-describe('Sidebar Group Scraping (TODO-015)', () => {
-  it('scrapes inline groups via React Fiber sessions[] (new framework DOM)', async () => {
-    const doc = installGroupTestDom(NEW_FRAMEWORK_SIDEBAR_HTML)
+/**
+ * Simulate the yuanbao SPA: clicking a group row routes to
+ * /chat/{agentId}/{convId}?projectId={pid} via history.pushState.
+ * Returns the click log (row titles); `skipTitles` leaves those rows inert
+ * (click yields no navigation — the live failure mode).
+ */
+function wireFakeSpa(doc: Document, skipTitles: string[] = []): string[] {
+  const clickLog: string[] = []
+  for (const row of doc.querySelectorAll('.yb-projects-section__item--child')) {
+    if (row.classList.contains('yb-projects-section__more-sessions')) continue
+    const title = row.querySelector('.yb-projects-section__item-name')?.textContent?.trim() || ''
+    row.addEventListener('click', () => {
+      clickLog.push(title)
+      const target = GROUP_ROW_TARGETS[title]
+      if (!target || skipTitles.includes(title)) return
+      ;(globalThis as unknown as { window: Window }).window.history.pushState(
+        null, '', `https://yuanbao.tencent.com/chat/naQivTmsDa/${target.convId}?projectId=${target.projectId}`
+      )
+    })
+  }
+  return clickLog
+}
+
+const EXPECTED_GROUP_ITEMS = [
+  { id: 'convA1', title: 'Creating Agent for ClaudeCode' },
+  { id: 'convA2', title: 'Second Session' },
+  { id: 'convB1', title: 'Lieu 的中文释义' }
+]
+
+const EXPECTED_PROJECT_GROUPS = [
+  { name: 'ClaudeCode', start: 0, count: 2 },
+  { name: 'Translator', start: 2, count: 1 }
+]
+
+// ═══════════════════════════════════════════════════════════
+
+// 11a. parseGroupRowUrl (TODO-017) — pure URL parsing, no DOM / no Fiber
+// ═══════════════════════════════════════════════════════════
+
+
+describe('parseGroupRowUrl (TODO-017)', () => {
+  it('parses the canonical post-click URL into convId + projectId', () => {
+    expect(parseGroupRowUrl(
+      'https://yuanbao.tencent.com/chat/naQivTmsDa/0OnRqcbdWNM?projectId=8c4edadb91794256a67e35e91002c1a5'
+    )).toEqual({ convId: '0OnRqcbdWNM', projectId: '8c4edadb91794256a67e35e91002c1a5' })
+  })
+
+  it('parses when projectId is not the first query param', () => {
+    expect(parseGroupRowUrl(
+      'https://yuanbao.tencent.com/chat/naQivTmsDa/conv-1_x?foo=bar&projectId=pid123'
+    )).toEqual({ convId: 'conv-1_x', projectId: 'pid123' })
+  })
+
+  it('returns null when projectId is missing', () => {
+    expect(parseGroupRowUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/0OnRqcbdWNM')).toBeNull()
+    expect(parseGroupRowUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/0OnRqcbdWNM?foo=bar')).toBeNull()
+  })
+
+  it('returns null for the sidebar/home URL and non-chat URLs', () => {
+    expect(parseGroupRowUrl('https://yuanbao.tencent.com/')).toBeNull()
+    expect(parseGroupRowUrl('https://yuanbao.tencent.com/chat/naQivTmsDa')).toBeNull()
+    expect(parseGroupRowUrl('https://yuanbao.tencent.com/settings')).toBeNull()
+  })
+
+  it('returns null for single-segment /chat/{id} URLs (no agentId split)', () => {
+    expect(parseGroupRowUrl('https://yuanbao.tencent.com/chat/someId?projectId=p1')).toBeNull()
+  })
+
+  it('returns null when projectId value is empty', () => {
+    expect(parseGroupRowUrl('https://yuanbao.tencent.com/chat/naQivTmsDa/conv1?projectId=')).toBeNull()
+  })
+})
+
+// ═══════════════════════════════════════════════════════════
+
+// 11b. Click-navigation scraping (TODO-017)
+// ═══════════════════════════════════════════════════════════
+
+
+describe('Sidebar Group Scraping (TODO-017 click-navigation)', () => {
+  it('clicks group rows and reads the post-click URL (IDs + membership)', async () => {
+    const doc = installGroupTestDom(GROUP_SIDEBAR_HTML)
+    const clicks = wireFakeSpa(doc)
+
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0 })
+
+    // Group items come first (contract: ipc.ts/headless.ts index into this order)
+    expect(result.items).toEqual(EXPECTED_GROUP_ITEMS)
+    expect(result.projectGroups).toEqual(EXPECTED_PROJECT_GROUPS)
+    // Every real child row clicked exactly once; the "More" row never clicked
+    expect(clicks).toEqual([
+      'Creating Agent for ClaudeCode', 'Second Session', 'Lieu 的中文释义'
+    ])
+    // Sidebar URL restored after the last row (history.back worked)
+    expect((globalThis as unknown as { window: Window }).window.location.href)
+      .toBe('https://yuanbao.tencent.com/chat/naQivTmsDa')
+  })
+
+  it('Fiber sessions[] cannot seed entries or short-circuit the click path (TODO-017)', async () => {
+    const doc = installGroupTestDom(GROUP_SIDEBAR_HTML)
+    wireFakeSpa(doc)
+    // Historical (disproven) Fiber shape: includes a "ghost" conversation
+    // that no clickable row can confirm — it must NOT leak into the result.
     attachFiberProps(doc.querySelector('#grp1')!, {
       item: { project_id: 'p1', name: 'ClaudeCode' },
       sessions: [
-        { id: 'convA1', title: 'Creating Agent for ClaudeCode' },
-        { id: 'convA2', title: 'Second Session' }
+        { id: 'ghostConv', title: 'Ghost Session' },
+        { id: 'convA1', title: 'Fiber Title' }
       ]
     })
-    attachFiberProps(doc.querySelector('#grp2')!, {
-      item: { project_id: 'p2', name: 'Translator' },
-      sessions: [{ id: 'convB1', title: 'Lieu 的中文释义' }]
-    })
 
-    const result = await scrapeGroupConversations()
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0 })
 
-    // Group items come first (contract: ipc.ts/headless.ts index into this order)
+    expect(result.items).toEqual(EXPECTED_GROUP_ITEMS)
+    expect(result.items.some((i) => i.id === 'ghostConv')).toBe(false)
+    expect(result.projectGroups).toEqual(EXPECTED_PROJECT_GROUPS)
+  })
+
+  it('skips a row whose click yields no group-row URL and continues (no hang)', async () => {
+    const doc = installGroupTestDom(GROUP_SIDEBAR_HTML)
+    const clicks = wireFakeSpa(doc, ['Creating Agent for ClaudeCode'])
+
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0, clickTimeoutMs: 300 })
+
     expect(result.items).toEqual([
-      { id: 'convA1', title: 'Creating Agent for ClaudeCode' },
       { id: 'convA2', title: 'Second Session' },
       { id: 'convB1', title: 'Lieu 的中文释义' }
     ])
     expect(result.projectGroups).toEqual([
-      { name: 'ClaudeCode', start: 0, count: 2 },
-      { name: 'Translator', start: 2, count: 1 }
+      { name: 'ClaudeCode', start: 0, count: 1 },
+      { name: 'Translator', start: 1, count: 1 }
     ])
+    // The dead row was still clicked once (attempted), then skipped
+    expect(clicks[0]).toBe('Creating Agent for ClaudeCode')
   })
 
+  it('retries history.back() when one back leaves a chat URL, then continues', async () => {
+    const doc = installGroupTestDom(GROUP_SIDEBAR_HTML)
+    wireFakeSpa(doc)
+    // Simulate a click that pushes TWO chat entries: a single back() lands on
+    // another chat URL; the scraper must back again to reach the sidebar.
+    doc.querySelector('#rowA1')!.addEventListener('click', () => {
+      const w = (globalThis as unknown as { window: Window }).window
+      w.history.pushState(null, '', 'https://yuanbao.tencent.com/chat/naQivTmsDa/convA1?projectId=p1')
+      w.history.pushState(null, '', 'https://yuanbao.tencent.com/chat/naQivTmsDa/convA1?projectId=p1')
+    })
+
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0, backTimeoutMs: 1000 })
+
+    expect(result.items).toEqual(EXPECTED_GROUP_ITEMS)
+    expect(result.projectGroups).toEqual(EXPECTED_PROJECT_GROUPS)
+    expect((globalThis as unknown as { window: Window }).window.location.href)
+      .toBe('https://yuanbao.tencent.com/chat/naQivTmsDa')
+  })
+
+  it('a group whose rows all yield no URL produces no projectGroups entry', async () => {
+    const doc = installGroupTestDom(GROUP_SIDEBAR_HTML)
+    wireFakeSpa(doc, ['Creating Agent for ClaudeCode', 'Second Session'])
+
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0, clickTimeoutMs: 300 })
+
+    // ClaudeCode produced nothing → no entry and no sparse hole: Translator's
+    // start is 0 because items stay contiguous (ipc.ts slices start..start+count).
+    expect(result.items).toEqual([{ id: 'convB1', title: 'Lieu 的中文释义' }])
+    expect(result.projectGroups).toEqual([{ name: 'Translator', start: 0, count: 1 }])
+  })
+
+  it('dedupes a convId that two rows navigate to', async () => {
+    const doc = installGroupTestDom(GROUP_SIDEBAR_HTML)
+    wireFakeSpa(doc)
+    // The second row ends up navigating to the SAME conversation as the first:
+    // the id must be recorded once, under the first row's group.
+    doc.querySelector('#rowA2')!.addEventListener('click', () => {
+      ;(globalThis as unknown as { window: Window }).window.history.pushState(
+        null, '', 'https://yuanbao.tencent.com/chat/naQivTmsDa/convA1?projectId=p1'
+      )
+    })
+
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0 })
+
+    expect(result.items).toEqual([
+      { id: 'convA1', title: 'Creating Agent for ClaudeCode' },
+      { id: 'convB1', title: 'Lieu 的中文释义' }
+    ])
+    expect(result.projectGroups).toEqual([
+      { name: 'ClaudeCode', start: 0, count: 1 },
+      { name: 'Translator', start: 1, count: 1 }
+    ])
+  })
+})
+
+// ═══════════════════════════════════════════════════════════
+
+// 12. Legacy DOM + guards (TODO-015 preserved)
+// ═══════════════════════════════════════════════════════════
+
+
+describe('Sidebar Group Scraping (legacy + guards)', () => {
   it('keeps scraping the legacy click-based DOM (old fixture preserved)', async () => {
     installGroupTestDom(`
       <div class="yb-nav__content">
@@ -644,7 +827,7 @@ describe('Sidebar Group Scraping (TODO-015)', () => {
         </div>
       </div>`)
 
-    const result = await scrapeGroupConversations()
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0 })
 
     expect(result.items).toEqual([{ id: 'oldconv1', title: 'Old Conv 1' }])
     expect(result.projectGroups).toEqual([{ name: 'OldGroup', start: 0, count: 1 }])
@@ -658,7 +841,7 @@ describe('Sidebar Group Scraping (TODO-015)', () => {
         </div>
       </div>`)
 
-    const result = await scrapeGroupConversations()
+    const result = await scrapeGroupConversations({ sectionTimeoutMs: 0 })
 
     expect(result.items).toEqual([])
     expect(result.projectGroups).toEqual([])

@@ -303,16 +303,163 @@ export async function expandAllSidebarSections(): Promise<void> {
   }
 }
 
+// ── TODO-017: click-navigation group scraping ────────────────────────────────
+//
+// 2026-10-14 live DOM inspection (TODO-017) disproved the TODO-015 assumption
+// that group-row conversations were readable from React Fiber `sessions[]`
+// on the group header. On the live sidebar, a group row
+// (`.yb-projects-section__item--child`) carries NO conversation id in its DOM
+// attributes, and the id only exists in the URL AFTER the row is clicked:
+//   /chat/{agentId}/{convId}?projectId={pid}
+// So the primary path clicks each row, reads the post-click URL, attributes
+// the conversation to the group owning the row, then history.back()s to the
+// sidebar and re-enumerates the DOM before the next row. Fiber `sessions[]`
+// never seeds entries and never short-circuits this path (it may still supply
+// a group NAME hint when the DOM name is empty).
+
+const GROUP_POLL_MS = 150
+/** Tighter than GROUP_POLL_MS: every history.back() costs a full cycle. */
+const GROUP_BACK_POLL_MS = 50
+const GROUP_SECTION_TIMEOUT_MS = 5000
+const GROUP_CLICK_TIMEOUT_MS = 10000
+const GROUP_BACK_TIMEOUT_MS = 10000
+/** Safety bound so a pathological ever-growing sidebar cannot loop forever. */
+const GROUP_MAX_ROWS = 500
+const YUANBAO_HOME_URL = 'https://yuanbao.tencent.com'
+
+export interface GroupScrapeOptions {
+  /** Max wait for the lazy-loaded group section to render. 0 = check once. */
+  sectionTimeoutMs?: number
+  /** Max wait for a clicked row's URL to become a group-row URL. 0 = check once. */
+  clickTimeoutMs?: number
+  /** Max wait for history.back() to leave the conversation URL. 0 = check once. */
+  backTimeoutMs?: number
+}
+
+/**
+ * Parse the URL a group row navigates to (TODO-017):
+ *   /chat/{agentId}/{convId}?projectId={pid}
+ * The two-segment path plus a non-empty projectId distinguish it from the
+ * sidebar URL; the convId half matches YuanbaoEngine.parseConversationUrl.
+ */
+export function parseGroupRowUrl(href: string): { convId: string; projectId: string } | null {
+  if (!href) return null
+  const m = href.match(/\/chat\/[a-zA-Z0-9_-]+\/([a-zA-Z0-9_-]+)/)
+  const convId = m?.[1]
+  if (!convId) return null
+  const qIdx = href.indexOf('?')
+  if (qIdx < 0) return null
+  const query = href.slice(qIdx + 1).split('#')[0]
+  const projectId = new URLSearchParams(query).get('projectId') || ''
+  if (!projectId) return null
+  return { convId, projectId }
+}
+
+/** Poll `cond` until true or `timeoutMs` elapses. 0 = check once, never sleep. */
+async function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean> {
+  if (timeoutMs <= 0) return cond()
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (cond()) return true
+    if (Date.now() >= deadline) return false
+    await new Promise((r) => setTimeout(r, GROUP_POLL_MS))
+  }
+}
+
+/**
+ * React Fiber NAME HINT ONLY (TODO-017): the group display name may be
+ * reachable through Fiber `item.name` even when the DOM name node is missing.
+ * Conversation ids / membership from Fiber (`sessions[]`) were disproven live
+ * and are never read.
+ */
+function fiberGroupName(el: Element): string {
+  const fiberKey = Object.keys(el).find((k) => k.startsWith('__reactFiber'))
+  if (!fiberKey) return ''
+  try {
+    let fiber = (el as unknown as Record<string, any>)[fiberKey]
+    for (let d = 0; d < 15 && fiber; d++) {
+      const item = fiber.memoizedProps?.item
+      if (item && typeof item.name === 'string' && item.name) return item.name.substring(0, 50)
+      fiber = fiber.return
+    }
+  } catch { /* ignore */ }
+  return ''
+}
+
+interface GroupPlan { name: string; rows: HTMLElement[] }
+
+/**
+ * Walk the group section in DOM order: a `--expanded` header starts a group,
+ * `--child` rows join the current group (`--more-sessions` rows are controls,
+ * not conversations). Rows with no header above them become one group whose
+ * name falls back to the Fiber hint. Groups with no rows are dropped.
+ */
+function enumerateGroupPlans(): GroupPlan[] {
+  const plans: GroupPlan[] = []
+  let current: GroupPlan | null = null
+  for (const el of document.querySelectorAll('.yb-projects-section__item')) {
+    const cls = typeof el.className === 'string' ? el.className : ''
+    if (cls.includes('yb-projects-section__more-sessions')) continue
+    if (cls.includes('yb-projects-section__item--child')) {
+      if (!current) {
+        current = { name: fiberGroupName(el), rows: [] }
+        plans.push(current)
+      }
+      current.rows.push(el as HTMLElement)
+    } else if (cls.includes('yb-projects-section__item--expanded')) {
+      const domName = el.querySelector('.yb-projects-section__item-name')?.textContent?.trim() || ''
+      current = { name: (domName || fiberGroupName(el)).substring(0, 50), rows: [] }
+      plans.push(current)
+    }
+  }
+  return plans.filter((p) => p.rows.length > 0)
+}
+
+/**
+ * After reading a group row's URL, walk history back to the sidebar list.
+ * One click can push more than one history entry and traversal is async —
+ * poll and retry (tighter than GROUP_POLL_MS because each back() costs a
+ * cycle), then fall back to re-navigating: to the URL we started from, or to
+ * the yuanbao home page when we started inside a conversation.
+ */
+async function restoreSidebarList(startUrl: string, backTimeoutMs: number): Promise<void> {
+  // 0 = check once (no back retry), matching the GroupScrapeOptions contract.
+  const deadline = Date.now() + Math.max(backTimeoutMs, 0)
+  for (;;) {
+    const href = window.location.href
+    if (href === startUrl || parseGroupRowUrl(href) === null) return
+    if (Date.now() >= deadline) break
+    try { window.history.back() } catch { /* ignore */ }
+    await new Promise((r) => setTimeout(r, GROUP_BACK_POLL_MS))
+  }
+  // Last resort: force navigation back to the list URL. This tears down the
+  // page context, so it aborts this scrape pass rather than recovering from
+  // it (GUI resolves at the ipc sidebar timeout; CLI evaluate rejects).
+  L.clogWarn("yuanbao-capture", '[yuanbao-capture] WARN: history.back() could not leave the conversation URL within', backTimeoutMs, 'ms — force-navigating, group scrape pass ends')
+  const target = parseGroupRowUrl(startUrl) === null ? startUrl : YUANBAO_HOME_URL
+  try { window.location.href = target } catch { /* ignore */ }
+}
+
+/** Lazy-load precondition: the group section renders at the top of the list. */
+function scrollSidebarToTop(): void {
+  for (const sel of ['.yb-nav__content-wrapper', '.yb-nav__content']) {
+    const el = document.querySelector(sel) as HTMLElement | null
+    if (!el) continue
+    try { el.scrollTop = 0 } catch { /* ignore */ }
+  }
+}
+
 /**
  * Scrape conversations from group/project sections in the sidebar.
  *
- * New framework (2026-10 sidebar redesign, TODO-015): groups and their
- * conversations are inlined in the sidebar — group headers are
- * `.yb-projects-section__item--expanded`, conversations are sibling
- * `.yb-projects-section__item--child` rows. Conversation IDs are NOT in DOM
- * attributes; they live in React Fiber: walking up from a header reaches the
- * component whose memoizedProps carry `item.name` (group name) and
- * `sessions[]` (full conversation objects with `id` + `title`). No clicks.
+ * TODO-017 (2026-10-14 live DOM): a group row's conversation id exists ONLY
+ * in the URL after the row is clicked — not in DOM attributes, and not in
+ * readable React Fiber props (the old Fiber `sessions[]` read returned [] on
+ * the live sidebar). Primary path: click each `.yb-projects-section__item--child`
+ * row → read the post-click URL → attribute {id,title} to the owning group →
+ * history.back() to the sidebar → re-enumerate → next row. A row whose click
+ * yields no group-row URL within the timeout is skipped (no hang), and a
+ * click that pushes no URL change at all is skipped without backing.
  *
  * Legacy DOM (pre-redesign): groups are `.yb-project-list__item`; clicking one
  * navigates to the group page whose conversations render as
@@ -320,63 +467,86 @@ export async function expandAllSidebarSections(): Promise<void> {
  *
  * Contract (TODO-002, unchanged): `{ items, projectGroups: {name,start,count} }`
  * with group items first — ipc.ts and cli/headless.ts index into this order.
+ *
+ * `opts` timeouts are injectable for tests; 0 = check once.
  */
-export async function scrapeGroupConversations(): Promise<{ items: { id: string; title: string }[]; projectGroups: { name: string; start: number; count: number }[] }> {
+export async function scrapeGroupConversations(opts: GroupScrapeOptions = {}): Promise<{ items: { id: string; title: string }[]; projectGroups: { name: string; start: number; count: number }[] }> {
+  const sectionTimeoutMs = opts.sectionTimeoutMs ?? GROUP_SECTION_TIMEOUT_MS
+  const clickTimeoutMs = opts.clickTimeoutMs ?? GROUP_CLICK_TIMEOUT_MS
+  const backTimeoutMs = opts.backTimeoutMs ?? GROUP_BACK_TIMEOUT_MS
+
   const items: { id: string; title: string }[] = []
   const seen = new Set<string>()
-  const projectGroups: { name: string; start: number; count: number }[] = []
+  // Group index → aggregate. A Map (not an array) so a group whose rows all
+  // fail to yield a URL leaves no sparse hole in the final list.
+  const aggByGroup = new Map<number, { name: string; start: number; count: number }>()
+  const startUrl = window.location.href
 
-  // ── New framework: inline groups + Fiber sessions[] ──────────────────────
-  const groupHeaders = document.querySelectorAll('.yb-projects-section__item--expanded')
-  if (groupHeaders.length > 0) {
-    for (const headerEl of groupHeaders) {
-      const htmlHeader = headerEl as HTMLElement
-      const domName = headerEl.querySelector('.yb-projects-section__item-name')?.textContent?.trim() || ''
-      let projectName = domName.substring(0, 50)
+  // ── New framework: click each group row and read the post-click URL ──────
+  scrollSidebarToTop()
+  // Lazy-load precondition: the section renders only at the list top (bounded
+  // wait — 0 in tests means check once and move on).
+  await waitFor(() => !!document.querySelector('.yb-projects-section--new-framework'), sectionTimeoutMs)
 
-      let sessions: unknown[] | null = null
-      const fiberKey = Object.keys(htmlHeader).find(k => k.startsWith('__reactFiber'))
-      if (fiberKey) {
-        try {
-          let fiber = (htmlHeader as any)[fiberKey]
-          for (let d = 0; d < 15 && fiber; d++) {
-            const props = fiber.memoizedProps
-            if (props?.item && Array.isArray(props.sessions)) {
-              if (!projectName) projectName = String(props.item.name || '').substring(0, 50)
-              sessions = props.sessions
-              break
-            }
-            fiber = fiber.return
-          }
-        } catch { /* ignore */ }
-      }
+  let processed = 0
+  while (processed < GROUP_MAX_ROWS) {
+    // Re-enumerate every row: navigating away and back can re-render the
+    // sidebar (and re-scroll it), so element references from a previous pass
+    // may be stale — re-apply the scroll-top lazy-load precondition first so
+    // a collapsed/deferred section does not silently shrink the row list.
+    scrollSidebarToTop()
+    const plans = enumerateGroupPlans()
+    const flatRows: HTMLElement[] = []
+    const flatGroup: number[] = []
+    plans.forEach((p, gi) => {
+      for (const r of p.rows) { flatRows.push(r); flatGroup.push(gi) }
+    })
+    const row = flatRows[processed]
+    const gi = flatGroup[processed]
+    if (!row || gi === undefined) break
+    processed++
 
-      const groupStart = items.length
-      let groupCount = 0
-      if (sessions) {
-        for (const s of sessions) {
-          const conv = s as { id?: unknown; title?: unknown; sessionTitle?: unknown }
-          const id = conv && conv.id ? String(conv.id) : ''
-          const title = conv ? String(conv.title || conv.sessionTitle || '') : ''
-          if (id && title && !seen.has(id)) {
-            seen.add(id)
-            items.push({ id, title: title.substring(0, 200) })
-            groupCount++
-          }
+    const title = (row.querySelector('.yb-projects-section__item-name')?.textContent || '').trim()
+    const planName = plans[gi]?.name || ''
+    const preUrl = window.location.href
+    const clickTarget = (row.querySelector('.yb-projects-section__item-hit') as HTMLElement | null) ?? row
+    try { clickTarget.click() } catch { /* ignore */ }
+
+    const hit = await waitFor(
+      () => window.location.href !== preUrl && parseGroupRowUrl(window.location.href) !== null,
+      clickTimeoutMs
+    )
+    if (hit) {
+      const convId = parseGroupRowUrl(window.location.href)?.convId || ''
+      if (convId && title && !seen.has(convId)) {
+        seen.add(convId)
+        let agg = aggByGroup.get(gi)
+        if (!agg) {
+          agg = { name: planName, start: items.length, count: 0 }
+          aggByGroup.set(gi, agg)
         }
+        items.push({ id: convId, title: title.substring(0, 200) })
+        agg.count++
+        L.clog("yuanbao-capture", '[yuanbao-capture]   Group row:', planName, '/', title, '->', convId)
+      } else if (convId && seen.has(convId)) {
+        L.clog("yuanbao-capture", '[yuanbao-capture]   Duplicate group-row conv skipped:', convId)
+      } else if (convId) {
+        L.clogWarn("yuanbao-capture", '[yuanbao-capture] WARN: group row navigated but has no title, skipping:', convId)
       }
-
-      if (groupCount > 0) {
-        projectGroups.push({ name: projectName, start: groupStart, count: groupCount })
-        L.clog("yuanbao-capture", '[yuanbao-capture] Group (inline):', projectName, '->', groupCount, 'conversations')
-      }
+    } else {
+      L.clogWarn("yuanbao-capture", '[yuanbao-capture] WARN: group row click yielded no group-row URL, skipping:', title || '(untitled)')
     }
-
-    L.clog("yuanbao-capture", '[yuanbao-capture] Group scraping (inline) found', items.length, 'conversations in', projectGroups.length, 'groups')
-    if (projectGroups.length > 0) return { items, projectGroups }
-    // Headers found but no sessions extracted — fall through to legacy path,
-    // then WARN below if still nothing (silent-regression anchor, TODO-015).
+    // Cheap no-op when the URL never changed (already back on the sidebar).
+    await restoreSidebarList(startUrl, backTimeoutMs)
   }
+
+  const projectGroups = Array.from(aggByGroup.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, v]) => v)
+  L.clog("yuanbao-capture", '[yuanbao-capture] Group scraping (click-nav) found', items.length, 'conversations in', projectGroups.length, 'groups')
+  if (items.length > 0) return { items, projectGroups }
+  // Nothing clicked through — fall through to the legacy path below, then
+  // WARN if still nothing (silent-regression anchor, TODO-015).
 
   const projectItems = document.querySelectorAll('.yb-project-list__item')
   L.clog("yuanbao-capture", '[yuanbao-capture] Found', projectItems.length, 'project items')
@@ -436,7 +606,7 @@ export async function scrapeGroupConversations(): Promise<{ items: { id: string;
   // redesigned the sidebar DOM again. Surface it loudly instead of failing
   // silently with an empty group list.
   if (items.length === 0 && document.querySelector('.yb-projects-section')) {
-    L.clogWarn("yuanbao-capture", '[yuanbao-capture] WARN: Group section exists but 0 groups extracted (inline Fiber path and legacy .yb-project-list__item path both matched nothing) — sidebar DOM may have changed again')
+    L.clogWarn("yuanbao-capture", '[yuanbao-capture] WARN: Group section exists but 0 groups extracted (click-navigation path and legacy .yb-project-list__item path both matched nothing) — sidebar DOM may have changed again')
   }
 
   return { items, projectGroups }
