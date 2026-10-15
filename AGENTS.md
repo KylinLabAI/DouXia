@@ -158,7 +158,7 @@ gitignored and never commit them.
 
 ## Tech Stack Rules
 
-- Runtime: Electron 33.x with electron-vite 3.x build tooling
+- Runtime: Electron 42.x with electron-vite 3.x build tooling
 - Frontend: Vue 3 Composition API + Element Plus + Pinia + Vue Router
 - Database: better-sqlite3 (synchronous API, FTS5 for full-text search)
 - Language: TypeScript throughout (main, preload, renderer)

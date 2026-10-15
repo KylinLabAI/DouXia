@@ -20,12 +20,12 @@
 
 | 层级 | 技术 | 版本 |
 |------|------|------|
-| 桌面框架 | Electron | 33.x |
+| 桌面框架 | Electron | 42.x |
 | 构建工具 | electron-vite | 3.x |
 | 前端框架 | Vue 3 | 3.5.x |
 | UI 组件库 | Element Plus | 2.9.x |
-| 数据库 | better-sqlite3 | 11.x |
-| AI 引擎 | 豆包 API / Qwen API | — |
+| 数据库 | better-sqlite3 | 12.x |
+| AI 引擎（智能功能） | 豆包 / 通义千问 / DeepSeek / OpenAI / Anthropic | — |
 
 ## 项目结构
 
