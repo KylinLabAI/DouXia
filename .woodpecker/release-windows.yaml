@@ -1,0 +1,44 @@
+# .woodpecker/release-windows.yaml
+#
+# douxia — OFFICIAL RELEASE track: Windows BUILDER.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml),
+# modelled on the validated SenBox reference. windows-x64 native; linux-x64 through WSL2.
+labels: { platform: windows/amd64 }
+depends_on: [ release-verify ]
+when:
+  event: [ tag, manual ]
+  evaluate: 'not ((RELEASE_TAG + CI_COMMIT_TAG) contains "-rc")'
+steps:
+  - name: build-windows
+    image: cmd
+    environment:
+      PRODUCT: douxia
+      SCRIPT: scripts/build.py
+    commands:
+      - set "TAG=%RELEASE_TAG%"
+      - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
+      - set "REL=x%RELEASE_TAG%%CI_COMMIT_TAG%"
+      - if "%REL:-rc=%"=="%REL%" echo pre-release %RELEASE_TAG%%CI_COMMIT_TAG% - build-windows skipped, use ci-* track
+      - if "%REL:-rc=%"=="%REL%" exit /b 0
+      - python -c "import importlib.util,os,re,sys;s=importlib.util.spec_from_file_location('b','scripts/build.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=re.sub(r'^v','',str(m.resolve_version(None)));t=re.sub(r'-rc[0-9]+$','',os.environ['TAG'].lstrip('v'));t=re.sub(r'^v','',t);print('version gate: tag='+t+' manifest='+v);sys.exit(0 if v==t else 2)"
+      - python scripts/build.py test    --lang all --version "%TAG%" --strict
+      - python scripts/build.py build   --platform windows-x64 --lang all --version "%TAG%" --allow-cross --strict
+      - python scripts/build.py package --platform windows-x64  --version "%TAG%" --allow-cross --strict
+      - set "BS=\"
+      - set "KEY=%CI_REPO_OWNER%-%CI_REPO_NAME%\%CI_PIPELINE_NUMBER%"
+      - set "ROOT=%BS%%BS%192.168.3.158%BS%artifacts%BS%%KEY%"
+      - set "SDIR=%ROOT%\windows"
+      - set "DEST=%SDIR%\dist"
+      - set "META=%ROOT%\_meta"
+      - cmd /c "if exist %SDIR% rmdir /s /q %SDIR% & exit /b 0"
+      - cmd /c "if not exist %DEST% mkdir %DEST% & exit /b 0"
+      - cmd /c "robocopy build\dist %DEST% /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
+      - cmd /c "if not exist %META% mkdir %META% & exit /b 0"
+      - '>  "%META%\windows.txt" echo repo=%CI_REPO%'
+      - '>> "%META%\windows.txt" echo owner=%CI_REPO_OWNER%'
+      - '>> "%META%\windows.txt" echo name=%CI_REPO_NAME%'
+      - '>> "%META%\windows.txt" echo number=%CI_PIPELINE_NUMBER%'
+      - '>> "%META%\windows.txt" echo sha=%CI_COMMIT_SHA%'
+      - '>> "%META%\windows.txt" echo tag=%TAG%'
+      - '>> "%META%\windows.txt" echo event=%CI_PIPELINE_EVENT%'
+      - '>> "%META%\windows.txt" echo os=windows'

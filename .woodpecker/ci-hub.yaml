@@ -1,0 +1,81 @@
+# .woodpecker/ci-hub.yaml
+#
+# douxia — PRE-RELEASE (vX.Y.Z-rcN) track: Linux HUB.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
+# HUB ONLY — never compiles. Gathers builders' build/dist/ from the LAN Samba
+# bridge + publishes to KylinArtifacts (internal QA channel ONLY; no github/gitee
+# release channel is declared by this repo).
+labels: { platform: linux/amd64 }
+depends_on: [ ci-macos, ci-windows ]
+when:
+  event: [ tag, manual ]
+  evaluate: '(RELEASE_TAG + CI_COMMIT_TAG) contains "-rc"'
+steps:
+  - name: publish-hub
+    image: bash
+    environment:
+      PRODUCT: douxia
+      SCRIPT: scripts/build.py
+      KYLINARTIFACTS_VERSION: master
+      KYLINARTIFACTS_DIR: /tmp/kylinartifacts
+      KYLIN_ARTIFACTS_REPO: https://gitee.com/KylinLab/KylinArtifacts.git
+      GH_CI_PUBLIC_TOKEN:
+        from_secret: GH_CI_PUBLIC_TOKEN
+      GITEE_RELEASE_TOKEN:
+        from_secret: GITEE_RELEASE_TOKEN
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      - |
+        case "$${RELEASE_TAG}$${CI_COMMIT_TAG}" in
+          *-rc*) :;;
+          *) echo "official tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: publish-hub skipped (use the release-* track)."; exit 0;;
+        esac
+      - export GIT_CONFIG_COUNT=3
+      - export GIT_CONFIG_KEY_0="http.proxy"
+      - export GIT_CONFIG_VALUE_0=""
+      - export GIT_CONFIG_KEY_1="https.proxy"
+      - export GIT_CONFIG_VALUE_1=""
+      - export GIT_CONFIG_KEY_2="url.https://oauth2:$${GITEE_RELEASE_TOKEN}@gitee.com/.insteadOf"
+      - export GIT_CONFIG_VALUE_2="https://gitee.com/"
+      - set -e
+      - git fetch --tags --quiet 2>/dev/null || true
+      - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME/$CI_PIPELINE_NUMBER"
+      - |
+        for d in macos windows; do
+          meta="$BRIDGE/_meta/$d.txt"
+          if [ ! -f "$meta" ]; then
+            echo "ERROR: missing $meta - the $d builder did not stamp this run"
+            exit 1
+          fi
+          norm="$(tr -d '\r' < "$meta")"
+          for kv in "repo=$CI_REPO" "number=$CI_PIPELINE_NUMBER" "sha=$CI_COMMIT_SHA"; do
+            if ! printf '%s\n' "$norm" | grep -qxF "$kv"; then
+              echo "ERROR: $meta does not belong to this run (expected '$kv'):"
+              sed 's/^/    /' "$meta"
+              exit 1
+            fi
+          done
+        done
+      - |
+        for d in macos windows; do
+          if [ ! -d "$BRIDGE/$d/dist" ]; then
+            echo "ERROR: missing $BRIDGE/$d/dist - the $d builder did not push"
+            exit 1
+          fi
+          if [ -z "$(ls -A "$BRIDGE/$d/dist")" ]; then
+            echo "ERROR: EMPTY $BRIDGE/$d/dist - the $d builder pushed nothing"
+            exit 1
+          fi
+        done
+      - mkdir -p build/dist
+      - cp -r "$BRIDGE/macos/dist/." build/dist/
+      - cp -r "$BRIDGE/windows/dist/." build/dist/
+      - find build/dist -maxdepth 1 -name '._*' -delete
+      - find build/dist -maxdepth 1 -name '.DS_Store' -delete
+      - ls -l build/dist/
+      - rm -rf "$KYLINARTIFACTS_DIR"
+      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLIN_ARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
+      - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      - git fetch --tags --quiet 2>/dev/null || true
+      - python3 "$SCRIPT" publish --version "$TAG" --strict
+      - ls -l build/dist/
