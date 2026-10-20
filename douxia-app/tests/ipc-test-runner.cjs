@@ -97,6 +97,28 @@ app.on('ready', async () => {
 
   console.log('\n=== IPC Handler Tests ===\n')
 
+  // --- App info handlers ---
+  console.log('--- app handlers ---')
+
+  await test('app:getVersion returns { version, commit } (TODO-018)', async () => {
+    const res = await invokeHandler('app:getVersion')
+    assertEqual(res.success, true, 'success envelope')
+    // The version is a pass-through of Electron's app.getVersion(). Under this
+    // source-level runner the app path is tests/, so it resolves Electron's own
+    // version — the envelope and the commit seam are what this test pins here;
+    // the built-app E2E asserts the real 1.0.3.
+    assertEqual(res.data.version, app.getVersion(), 'version passthrough')
+    assertEqual(typeof res.data.commit, 'string', 'commit string')
+    // The vite `define` is not applied when transpiling sources on the fly, so
+    // the SHA must have fallen back to the env seam / 'unknown' — never a
+    // stale hardcoded value.
+    assertEqual(
+      res.data.commit,
+      process.env.DOUXIA_GIT_COMMIT ?? 'unknown',
+      'commit comes from the build-time injection seam'
+    )
+  })
+
   // --- Settings handlers ---
   console.log('--- settings handlers ---')
 

@@ -109,6 +109,12 @@ import {
   refreshUpgradeInfo,
 } from './lianxia'
 
+// Full 40-char git commit SHA baked in at build time by electron.vite.config.ts
+// (`process.env.DOUXIA_GIT_COMMIT` is replaced at compile time). Falls back to
+// 'unknown' when the build had no git metadata; the About page shows the first
+// 7 chars (TODO-018).
+const GIT_COMMIT: string = process.env.DOUXIA_GIT_COMMIT ?? 'unknown'
+
 function ok<T>(data: T) {
   return { success: true, data }
 }
@@ -135,7 +141,7 @@ export function registerIpcHandlers(): void {
 
   // ─── App ───────────────────────────────────────────
 
-  ipcMain.handle('app:getVersion', () => ok(app.getVersion()))
+  ipcMain.handle('app:getVersion', () => ok({ version: app.getVersion(), commit: GIT_COMMIT }))
 
   // ─── Conversations ────────────────────────────────
 

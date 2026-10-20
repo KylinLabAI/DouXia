@@ -1,4 +1,5 @@
 import { resolve, basename } from 'path'
+import { execSync } from 'child_process'
 import { mkdirSync, cpSync } from 'fs'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
@@ -58,9 +59,32 @@ export function copySkillMarkdown(): Plugin {
   }
 }
 
+/**
+ * Build-time git commit injection (TODO-018): a packaged artifact carries no
+ * `.git`, and the installed app has no git metadata next to the executable, so
+ * the HEAD SHA must be resolved while building and baked into the main bundle
+ * as `process.env.DOUXIA_GIT_COMMIT`. The About page shows its first 7 chars;
+ * a build outside a git checkout (source tarball, CI without .git) degrades to
+ * 'unknown' instead of failing the build.
+ */
+export function resolveGitCommit(cwd: string = __dirname): string {
+  try {
+    return execSync('git rev-parse HEAD', {
+      cwd,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+  } catch {
+    return 'unknown'
+  }
+}
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin(), copySkillMarkdown()],
+    define: {
+      'process.env.DOUXIA_GIT_COMMIT': JSON.stringify(resolveGitCommit())
+    },
     build: {
       rollupOptions: {
         external: ['better-sqlite3']

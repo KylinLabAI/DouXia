@@ -190,9 +190,11 @@ contextBridge.exposeInMainWorld('api', {
     reset: (key: string) => ipcRenderer.invoke('prompts:reset', key)
   },
 
-  // App info
+  // App info — getVersion resolves to the { success, data: { version, commit } }
+  // envelope (TODO-018; commit is the build-time git SHA or 'unknown').
   app: {
-    getVersion: () => ipcRenderer.invoke('app:getVersion')
+    getVersion: (): Promise<{ success: boolean; data?: { version: string; commit: string } }> =>
+      ipcRenderer.invoke('app:getVersion')
   },
 
   // Feedback

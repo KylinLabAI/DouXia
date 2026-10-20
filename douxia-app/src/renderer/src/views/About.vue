@@ -11,6 +11,7 @@
       <el-descriptions :column="1" border size="small">
         <el-descriptions-item :label="$t('settings.appName')">{{ $t('app.name') }}</el-descriptions-item>
         <el-descriptions-item :label="$t('settings.version')">{{ appVersion }}</el-descriptions-item>
+        <el-descriptions-item v-if="shortCommit" :label="$t('settings.commit')">{{ shortCommit }}</el-descriptions-item>
         <el-descriptions-item label="Copyright">© KylinLab.tech</el-descriptions-item>
       </el-descriptions>
     </el-card>
@@ -18,19 +19,29 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import appIcon from '@/assets/icon.png'
 
 const appVersion = ref('')
+const appCommit = ref('')
+
+// First 7 chars of the build-time git SHA; hidden for builds without git
+// metadata ('unknown') so the row never shows a meaningless value (TODO-018).
+const shortCommit = computed(() => {
+  const commit = appCommit.value
+  return commit && commit !== 'unknown' ? commit.slice(0, 7) : ''
+})
 
 onMounted(async () => {
   try {
     const result = await window.api.app.getVersion()
     if (result.success) {
-      appVersion.value = result.data
+      appVersion.value = result.data.version
+      appCommit.value = result.data.commit ?? ''
     }
   } catch {
     appVersion.value = ''
+    appCommit.value = ''
   }
 })
 </script>

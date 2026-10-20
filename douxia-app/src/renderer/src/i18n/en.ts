@@ -263,6 +263,7 @@ export default {
     about: 'About',
     appName: 'App Name',
     version: 'Version',
+    commit: 'Commit',
     framework: 'Framework',
     backupSuccess: 'Database backed up',
     backupFailed: 'Backup failed',
