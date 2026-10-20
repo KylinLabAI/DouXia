@@ -263,6 +263,7 @@ export default {
     about: '关于',
     appName: '应用名称',
     version: '版本',
+    commit: '构建提交',
     framework: '框架',
     backupSuccess: '数据库已备份',
     backupFailed: '备份失败',

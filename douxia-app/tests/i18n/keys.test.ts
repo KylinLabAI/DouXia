@@ -44,5 +44,8 @@ describe('i18n parity (zh-CN ↔ en)', () => {
     expect(zhCN.knowledgeNotes.history.folderMissing).toBeTruthy()
     expect(en.knowledgeNotes.history.fileMissing).toBeTruthy()
     expect(en.knowledgeNotes.history.folderMissing).toBeTruthy()
+    // TODO-018 — About page shows the build commit next to the version
+    expect(zhCN.settings.commit).toBeTruthy()
+    expect(en.settings.commit).toBeTruthy()
   })
 })
