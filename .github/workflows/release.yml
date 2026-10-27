@@ -10,36 +10,44 @@
 name: Electron Build & Cross-Repo Release
 
 on:
-  push:
-    # Negative pattern inside the SINGLE `tags` list excludes -rc. GitHub rejects
-    # `tags:` + `tags-ignore:` on the same push event (the file becomes an invalid
-    # workflow and silently never runs). See ci-workflow-creator Rule 17.
-    tags: ['v*', '!v*-rc*']
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
   workflow_dispatch:
+    inputs:
+      RELEASE_TAG:
+        description: 'Official release tag to build & publish, e.g. v1.2.0 (v*-rc* is rejected here)'
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
 
 jobs:
   no-tag-info:
-    if: github.ref_type != 'tag'
+    if: ${{ !startsWith(github.event.inputs.RELEASE_TAG, 'v') || contains(github.event.inputs.RELEASE_TAG, '-rc') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Skipped — no tag selected
+      - name: Skipped — RELEASE_TAG is not an official tag
         run: |
-          echo "⚠️  Workflow triggered without a tag (ref: ${{ github.ref_name }})."
+          echo "⚠️  RELEASE_TAG '${{ github.event.inputs.RELEASE_TAG }}' is not an official tag (expected vX.Y.Z without -rcN)."
           echo "Bump version in douxia-app/package.json, then:"
           echo "  git tag -a v1.0.0 -m 'DouXia v1.0.0' && git push origin v1.0.0"
 
   build-win:
-    if: github.ref_type == 'tag'
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
       - name: Verify package.json version matches tag
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}" -replace '^v', ''
+          $tag = "${{ github.event.inputs.RELEASE_TAG }}" -replace '^v', ''
           $v = (Get-Content douxia-app/package.json | ConvertFrom-Json).version
           if ($tag -ne $v) { Write-Error "tag $tag != package.json $v"; exit 1 }
       - uses: actions/setup-node@v4
@@ -49,8 +57,8 @@ jobs:
           cache-dependency-path: douxia-app/package-lock.json
       - name: Build + package
         run: |
-          python scripts/build.py build --platform windows-x64 --lang all --version "${{ github.ref_name }}" --strict
-          python scripts/build.py package --platform windows-x64 --version "${{ github.ref_name }}" --strict
+          python scripts/build.py build --platform windows-x64 --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+          python scripts/build.py package --platform windows-x64 --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
       - uses: actions/upload-artifact@v4
         with:
           name: windows-build
@@ -58,7 +66,7 @@ jobs:
           retention-days: 1
 
   build-mac:
-    if: github.ref_type == 'tag'
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -69,12 +77,14 @@ jobs:
           runner: macos-13
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
       - name: Verify package.json version matches tag
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
+          TAG="${RELEASE_TAG#v}"
           V=$(node -p "require('./douxia-app/package.json').version")
           [ "$TAG" = "$V" ] || { echo "::error::tag $TAG != package.json $V"; exit 1; }
       - uses: actions/setup-node@v4
@@ -84,8 +94,8 @@ jobs:
           cache-dependency-path: douxia-app/package-lock.json
       - name: Build + package
         run: |
-          python scripts/build.py build --platform ${{ matrix.slug }} --lang all --version "${{ github.ref_name }}" --strict
-          python scripts/build.py package --platform ${{ matrix.slug }} --version "${{ github.ref_name }}" --strict
+          python scripts/build.py build --platform ${{ matrix.slug }} --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+          python scripts/build.py package --platform ${{ matrix.slug }} --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.slug }}-build
@@ -95,7 +105,7 @@ jobs:
   # ─── Cross-Repo Release ───────────────────────────────────────
   publish-release:
     needs: [build-win, build-mac]
-    if: needs.build-win.result == 'success' && needs.build-mac.result == 'success'
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc') && needs.build-win.result == 'success' && needs.build-mac.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -111,28 +121,27 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
         run: |
-          TAG_SHA=$(gh api repos/${{ github.repository }}/git/ref/tags/${{ github.ref_name }} --jq '.object.sha')
+          TAG_SHA=$(gh api repos/${{ github.repository }}/git/ref/tags/${{ github.event.inputs.RELEASE_TAG }} --jq '.object.sha')
           gh api repos/${{ github.repository }}/git/tags/$TAG_SHA --jq '.message' > /tmp/release-notes.md
           cat /tmp/release-notes.md
-      - name: Clean up stale draft release from previous runs
-        env:
-          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        run: gh release delete "${{ github.ref_name }}" --repo KylinLabAI/DouXia-App --yes --cleanup-tag 2>/dev/null || true
+      # NOTE: never `gh release delete … --cleanup-tag` — a delivered tag is never
+      # deleted/moved/reused; withdrawal is delivery-gated (Engine §14). Idempotency
+      # is achieved by overwrite, not by deleting and re-creating a release.
       - name: Create Release on DouXia-App
         uses: softprops/action-gh-release@v2
         with:
           repository: KylinLabAI/DouXia-App
           token: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ github.event.inputs.RELEASE_TAG }}
           body_path: /tmp/release-notes.md
           files: |
             *.exe
             *.dmg
           generate_release_notes: false
           draft: false
-          # Trigger already excludes `-rc` tags (tags: ['v*', '!v*-rc*']), so only
-          # a `beta` tag can ever be a prerelease here.
-          prerelease: ${{ contains(github.ref, 'beta') }}
+          # No `prerelease:` expression: this workflow is official-only (the
+          # job-level guard rejects `-rc`), and release-type has exactly ONE
+          # implementation (PackageConfig §8) — callers never pass it.
       - name: Cleanup build artifacts on success
         if: success()
         env:
@@ -160,8 +169,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
         run: |
           mkdir -p /tmp/gitee-mirror
-          gh release download "${{ github.ref_name }}" --repo "$GITHUB_APP_REPO" --dir /tmp/gitee-mirror
-          gh release view "${{ github.ref_name }}" --repo "$GITHUB_APP_REPO" \
+          gh release download "${{ github.event.inputs.RELEASE_TAG }}" --repo "$GITHUB_APP_REPO" --dir /tmp/gitee-mirror
+          gh release view "${{ github.event.inputs.RELEASE_TAG }}" --repo "$GITHUB_APP_REPO" \
             --json body -q '.body' > /tmp/gitee-mirror/release-notes.md
       - name: Split large assets (Gitee 100MB cap)
         run: |
@@ -202,7 +211,7 @@ jobs:
         env:
           GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
         run: |
-          VERSION="${{ github.ref_name }}"
+          VERSION="${{ github.event.inputs.RELEASE_TAG }}"
           RELEASES=$(curl -s "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_RELEASE_TOKEN}&per_page=100")
           EXISTING_ID=$(echo "$RELEASES" | jq -r ".[] | select(.tag_name == \"${VERSION}\") | .id")
           [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ] && \
@@ -235,6 +244,11 @@ jobs:
   # derives release-type from the version shape; the caller never passes it.
   publish-kylinartifacts:
     needs: [publish-release, mirror-gitee]
+    if: |
+      startsWith(github.event.inputs.RELEASE_TAG, 'v') &&
+      !contains(github.event.inputs.RELEASE_TAG, '-rc') &&
+      (!contains(needs.*.result, 'skipped')) &&
+      needs.publish-release.result == 'success'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
@@ -242,6 +256,8 @@ jobs:
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -252,4 +268,4 @@ jobs:
           merge-multiple: true
           path: build/dist/
       - name: Publish to KylinArtifacts
-        run: python scripts/build.py publish --version "${{ github.ref_name }}" --strict
+        run: python scripts/build.py publish --version "${{ github.event.inputs.RELEASE_TAG }}" --strict

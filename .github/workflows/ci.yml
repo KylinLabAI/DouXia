@@ -7,18 +7,25 @@
 name: CI — Internal Test Environment
 
 on:
-  push:
-    tags: ['v*-rc*']
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
   workflow_dispatch:
+    inputs:
+      RELEASE_TAG:
+        description: 'Pre-release tag to test & publish, e.g. v0.1.0-rc1 (must match v*-rc*)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.inputs.RELEASE_TAG }}
   cancel-in-progress: true
 
 env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
   PRODUCT: douxia
   SCRIPT: scripts/build.py
 
@@ -28,7 +35,7 @@ jobs:
   # `test` subcommand (xvfb enables the Playwright e2e on Linux).
   # ------------------------------------------------------------------
   test:
-    if: github.ref_type == 'tag'
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -37,6 +44,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -69,14 +78,14 @@ jobs:
         working-directory: douxia-app
         run: npm ci
       - name: Static checks + unit + integration + e2e (script-owned)
-        run: python "${{ env.SCRIPT }}" test --lang all --version "${{ github.ref_name }}" --strict
+        run: python "${{ env.SCRIPT }}" test --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
 
   # ------------------------------------------------------------------
   # Release-shaped test packages (same build as release.yml).
   # macOS ships BOTH x64 and arm64; Windows/Linux ship x64 only.
   # ------------------------------------------------------------------
   build-test-package:
-    if: github.ref_type == 'tag'
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     name: Build test package (${{ matrix.platform }})
     needs: test
     runs-on: ${{ matrix.os }}
@@ -92,6 +101,8 @@ jobs:
             platform: windows-x64
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -106,20 +117,20 @@ jobs:
         # `case` pattern using `*(-rc...)` would never match real tags.
         # Use a plain ERE instead (no extglob dependency).
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="${RELEASE_TAG}"
           if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+(\.[0-9]+)*(-rc[0-9]+)?$'; then
             echo "::error::tag '$tag' does not match v[0-9]+(\.[0-9]+)*(-rc[0-9]+)?"
             exit 1
           fi
       - name: Build + package (--strict is MANDATORY in CI)
         run: |
-          python "${{ env.SCRIPT }}" build --platform "${{ matrix.platform }}" --lang all --version "${{ github.ref_name }}" --strict
-          python "${{ env.SCRIPT }}" package --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" --strict
+          python "${{ env.SCRIPT }}" build --platform "${{ matrix.platform }}" --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
+          python "${{ env.SCRIPT }}" package --platform "${{ matrix.platform }}" --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-${{ matrix.platform }}
-          path: build/dist/${{ env.PRODUCT }}-${{ github.ref_name }}-*
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.platform }}
+          path: build/dist/${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-*
           retention-days: 1
           if-no-files-found: error
 
@@ -132,6 +143,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - name: Run E2E core suite
         run: |
           if [ -x tests/e2e/run-core.sh ]; then
@@ -145,7 +158,7 @@ jobs:
   # release-type is derived by the script from -rcN; caller never passes it.
   # ------------------------------------------------------------------
   publish-test-package:
-    if: github.ref_type == 'tag'
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     name: Publish internal test packages (KylinArtifacts)
     needs: build-test-package
     runs-on: ubuntu-latest
@@ -155,6 +168,8 @@ jobs:
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -164,4 +179,4 @@ jobs:
           merge-multiple: true
           path: build/dist/
       - name: Publish to KylinArtifacts (internal QA channel)
-        run: python "${{ env.SCRIPT }}" publish --version "${{ github.ref_name }}" --strict
+        run: python "${{ env.SCRIPT }}" publish --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
