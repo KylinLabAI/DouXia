@@ -3,7 +3,7 @@
  *
  * Implements P4 so the desktop app can offer over-the-air update detection that
  * coexists with the existing `electron-updater` flow (see
- * 50-lianxia-integration-plan.md Phase 4 / LianXia upgrade.md):
+ * docs/engineering/module/lianxia-integration.md Phase 4):
  *
  *  - **Dual source**: `lianxia` (`checkUpgrade`, Source A) or `github` (GitHub
  *    Release API, Source C — direct-source refresh that does NOT depend on the

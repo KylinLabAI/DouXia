@@ -1,7 +1,7 @@
 /**
  * lianxia/auth.ts — LianXia user registration + OAuth identity (Phase 2).
  *
- * Implements the Layer-1 pure-client identity flow (see 50-lianxia-integration-plan.md
+ * Implements the Layer-1 pure-client identity flow (see docs/engineering/module/lianxia-integration.md
  * §1, §2): first-launch anonymous registration bound to the device, then optional
  * OAuth (微信/GitHub) upgrade to a formal account. The desktop app NEVER holds
  * app_secret; the active bearer token (anonymous or OAuth) is persistently stored

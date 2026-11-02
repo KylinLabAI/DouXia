@@ -2,7 +2,7 @@
  * lianxia/licensing.ts — LianXia license management (Phase 3).
  *
  * Implements the Layer-1 anonymous-trial → offline-verified license flow
- * (see 50-lianxia-integration-plan.md §2.3, §2.4, Phase 3):
+ * (see docs/engineering/module/lianxia-integration.md §2.3, §2.4, Phase 3):
  *
  *  - `anonymousTrialCheck` (network) fetches the current license result and the
  *    platform CRL; both are cached in settings (non-secret) so the app stays

@@ -1,7 +1,7 @@
 /**
  * lianxia/config.ts — LianXia BaaS integration configuration (Phase 1).
  *
- * LianXia Layer-1 pure-client model (see 50-lianxia-integration-plan.md):
+ * LianXia Layer-1 pure-client model (see docs/engineering/module/lianxia-integration.md):
  * the desktop app is a registered LianXia "app" and ships with built-in config
  * defaults baked into the packaged build. A desktop app NEVER holds the
  * app_secret (D1) — that credential is only used server-to-server and stays out
