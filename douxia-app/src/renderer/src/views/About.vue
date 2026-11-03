@@ -15,15 +15,121 @@
         <el-descriptions-item label="Copyright">© KylinLab.tech</el-descriptions-item>
       </el-descriptions>
     </el-card>
+
+    <el-card shadow="never" class="about-section">
+      <template #header>{{ $t('settings.updateCheck') }}</template>
+      <div class="about-update">
+        <p class="about-update-status">{{ updateStatusText }}</p>
+        <div class="about-update-actions">
+          <el-button
+            size="small"
+            :loading="updateChecking || updateDownloading"
+            @click="updatePrimaryAction"
+          >
+            {{ updateButtonLabel }}
+          </el-button>
+        </div>
+      </div>
+    </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import appIcon from '@/assets/icon.png'
+
+const { t } = useI18n()
 
 const appVersion = ref('')
 const appCommit = ref('')
+
+// ─── Update lifecycle (Phase D D1 + Phase E) ──────────────────────
+// The main process owns the flow state (lastUpdate / pendingUpdatePath);
+// this card mirrors it: check → download (progress) → install+restart.
+const updateChecking = ref(false)
+const updateDownloading = ref(false)
+const updateProgress = ref(0)
+const updateReady = ref(false)
+const updateVersion = ref<string | null>(null)
+const updateError = ref('')
+
+const updateStatusText = computed(() => {
+  if (updateError.value) return t('settings.updateFailed', { message: updateError.value })
+  if (updateReady.value) return t('settings.updateDownloaded')
+  if (updateDownloading.value) return t('settings.updateDownloading', { percent: updateProgress.value })
+  if (updateVersion.value) return t('settings.updateAvailable', { version: updateVersion.value })
+  return updateChecking.value ? t('settings.updateChecking') : ''
+})
+
+const updateButtonLabel = computed(() => {
+  if (updateReady.value) return t('settings.updateInstall')
+  if (updateDownloading.value) return t('settings.updateDownloading', { percent: updateProgress.value })
+  if (updateChecking.value) return t('settings.updateChecking')
+  return updateVersion.value ? t('settings.updateDownload') : t('settings.updateCheckBtn')
+})
+
+function updatePrimaryAction(): void {
+  if (updateReady.value) {
+    void installUpdate()
+  } else if (updateVersion.value) {
+    void downloadUpdate()
+  } else {
+    void checkForUpdates()
+  }
+}
+
+async function checkForUpdates(): Promise<void> {
+  updateChecking.value = true
+  updateError.value = ''
+  try {
+    const res = await window.api.lianxia.updateCheck()
+    if (!res.success) {
+      updateError.value = res.error?.message ?? ''
+      return
+    }
+    if (!res.data.ok) {
+      updateError.value = res.data.error ?? ''
+      return
+    }
+    if (res.data.result?.action === 'optional' && res.data.result.version) {
+      updateVersion.value = res.data.result.version
+    } else {
+      updateVersion.value = null
+      ElMessage.success(t('settings.updateUpToDate'))
+    }
+  } finally {
+    updateChecking.value = false
+  }
+}
+
+async function downloadUpdate(): Promise<void> {
+  updateDownloading.value = true
+  updateProgress.value = 0
+  updateError.value = ''
+  try {
+    const res = await window.api.lianxia.updateDownload()
+    if (!res.success) {
+      updateError.value = res.error?.message ?? ''
+      return
+    }
+    if (res.data.ok) updateReady.value = true
+  } finally {
+    updateDownloading.value = false
+  }
+}
+
+async function installUpdate(): Promise<void> {
+  updateError.value = ''
+  try {
+    const res = await window.api.lianxia.updateInstall()
+    if (!res.success) updateError.value = res.error?.message ?? ''
+    // On success the main process quits / relaunches as part of the install.
+  } catch {
+    updateError.value = ''
+  }
+}
 
 // First 7 chars of the build-time git SHA; hidden for builds without git
 // metadata ('unknown') so the row never shows a meaningless value (TODO-018).
@@ -88,5 +194,23 @@ onMounted(async () => {
 .about-section {
   width: 100%;
   margin-top: 0;
+}
+
+.about-update {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.about-update-status {
+  margin: 0;
+  font-size: 13px;
+  color: #606266;
+  min-height: 18px;
+}
+
+.about-update-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

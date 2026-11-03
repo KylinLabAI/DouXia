@@ -25,11 +25,12 @@
  * public license metadata (status/expiry); the signature itself stays in the
  * core's own storage.
  */
-import type { LicenseView } from '@lianxia/sdk'
+import type { LicenseView, SliderSolution } from '@lianxia/sdk'
 import { info, warn } from '../../shared/logger'
 import {
   createLicenseManager,
   getDeviceFingerprint,
+  getSessionContext,
   type LianXiaIdentity,
 } from './session'
 
@@ -275,6 +276,42 @@ function keepsPreviousActive(previous: CachedLicense | null, fresh: CachedLicens
 }
 
 /**
+ * Continue a slider escalation for the anonymous trial (Phase E).
+ *
+ * The core's `LicenseManager.trialCheck` cannot carry a solution (no
+ * `licenseTrialCheckWithSlider` native entry), so the continuation goes
+ * through the SDK-documented seam `client.anonymousTrialCheckWithSlider` —
+ * the SAME native core pipeline that runs the plain check, with the solution
+ * bound to the challenge token. The response is the core-processed wire form;
+ * per the SDK's adoption contract (FaXia 方案A) a signed license document in
+ * the response IS the core's adopted verdict — signature present ⇔ adopted —
+ * so the view maps that onto `signatureVerified` instead of re-verifying with
+ * only the baked key.
+ */
+async function trialCheckWithSlider(
+  identity: LianXiaIdentity,
+  fingerprint: string,
+  solution: SliderSolution,
+): Promise<LicenseView> {
+  const ctx = getSessionContext(identity)
+  if (!ctx) throw new Error('lianxia: SDK session unavailable')
+  const r = await ctx.client.anonymousTrialCheckWithSlider(fingerprint, solution)
+  const signed = !!(r.license?.signature || r.license_signature)
+  info('lianxia', '[lianxia] trial check continued with slider solution', {
+    status: r.status,
+    signed,
+  })
+  return {
+    status: (r.status as LicenseView['status']) ?? 'unknown',
+    trialExpiresAt: r.trial_expires_at ?? null,
+    officialExpiresAt: null,
+    remainingDays: r.remaining_days ?? null,
+    offlineGrace: false,
+    signatureVerified: signed,
+  }
+}
+
+/**
  * Refresh the license from LianXia, cache the result and return the resolved
  * view. Best-effort: any network failure falls back to the core's offline
  * verdict, then to the previous cache.
@@ -284,13 +321,21 @@ function keepsPreviousActive(previous: CachedLicense | null, fresh: CachedLicens
  * response the core does not verify. The cached `verified` flag is therefore
  * the core's verdict, not the mere presence of a signature.
  *
- * @throws SliderRequiredError when the server escalates to a slider CAPTCHA
- *         (Phase E solves it; the next refresh resumes normally).
+ * @throws SliderRequiredError when the server escalates to a slider CAPTCHA.
+ *         The caller (runWithSlider) resolves the challenge and retries this
+ *         refresh WITH the solution; the retry continues the escalation
+ *         through `anonymousTrialCheckWithSlider` — the same native core
+ *         pipeline (SDK contract: "retry the SAME SDK call with the
+ *         solution"), so the fail-closed property is preserved: the solution
+ *         never bypasses verification, it only unblocks the request.
  * @param identity `null` when unprovisioned — degrades to the offline view.
+ * @param sliderSolution continues a slider escalation (Phase E); omit on the
+ *        first attempt.
  */
 export async function refreshLicense(
   identity: LianXiaIdentity | null,
   settings: SettingsLike,
+  sliderSolution?: SliderSolution,
 ): Promise<LicenseStatusView> {
   if (!identity) {
     warn('lianxia', '[lianxia] license refresh skipped: app not provisioned')
@@ -307,7 +352,9 @@ export async function refreshLicense(
     return currentLicenseView(settings)
   }
   try {
-    const view = await manager.trialCheck(device.fingerprint)
+    const view = sliderSolution
+      ? await trialCheckWithSlider(identity, device.fingerprint, sliderSolution)
+      : await manager.trialCheck(device.fingerprint)
     const previous = getCachedLicense(settings)
     // The SDK view carries no license id; keep the previously known one so the
     // 许可证 panel does not lose it on refresh.

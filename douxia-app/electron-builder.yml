@@ -1,5 +1,13 @@
 appId: com.douxia.app
 productName: DouXia
+# OAuth deep link (Phase E): the server redirects to `douxia://oauth/callback`
+# after a browser sign-in; this registers the scheme for packaged builds (dev
+# runs register it via app.setAsDefaultProtocolClient). Must match
+# OAUTH_CALLBACK_PROTOCOL in src/main/lianxia/oauth-callback.ts.
+protocols:
+  - name: DouXia OAuth
+    schemes:
+      - douxia
 directories:
   buildResources: build
 files:

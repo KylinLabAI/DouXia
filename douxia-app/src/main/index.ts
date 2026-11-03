@@ -1,6 +1,6 @@
 import * as L from "../shared/logger";
 import { app, shell, BrowserWindow, BrowserView, Menu, nativeImage } from 'electron'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase, runCleanup, getSetting, setSetting, getAllSettings } from './database'
 import { registerIpcHandlers } from './ipc'
@@ -10,11 +10,122 @@ import { registerAttachmentProtocolHandler } from './attachments'
 import { getEngine } from './engines/registry'
 import { logDir as resolveLogDir } from './paths'
 import { resolveConfig } from './lianxia/config'
-import { registerAnonymousFlow, refreshLicense } from './lianxia'
+import {
+  registerAnonymousFlow,
+  refreshLicense,
+  refreshProfile,
+  oauthCallback as authOauthCallback,
+  checkForUpdate,
+  upgradePlatform,
+  OAUTH_CALLBACK_PROTOCOL,
+  isOAuthCallbackUrl,
+  completeOAuthCallback,
+  configureSliderBridge,
+  runWithSlider,
+  startUpdateCheckLoop,
+  recordUpdate,
+  type AuthStore,
+} from './lianxia'
 
 let mainWindow: BrowserWindow | null = null
 let doubaoView: BrowserView | null = null
 const vendorViews = new Map<string, BrowserView>()
+
+/** The main window when it exists and can receive IPC events. */
+function activeMainWindow(): BrowserWindow | null {
+  const win = mainWindow ?? ((global as any).__mainWindow as BrowserWindow | null)
+  return win && !win.isDestroyed() ? win : null
+}
+
+/** Fire-and-forget push to the renderer (update notices, status changes). */
+function sendToMainWindow(channel: string, payload: unknown): void {
+  const win = activeMainWindow()
+  if (!win) return
+  try {
+    win.webContents.send(channel, payload)
+  } catch (e) {
+    L.warn('main', `[main] push to renderer failed: ${channel}`, {
+      error: e instanceof Error ? e.message : String(e),
+    })
+  }
+}
+
+/**
+ * Resolve when the main window can receive events, or after `timeoutMs`.
+ * Polls instead of hooking `did-finish-load` so it also covers a window that
+ * is created (or recreated) while the wait is in flight.
+ */
+function waitForMainWindowReady(timeoutMs: number): Promise<boolean> {
+  const started = Date.now()
+  return new Promise((resolveReady) => {
+    const tick = (): void => {
+      const win = activeMainWindow()
+      if (win && !win.webContents.isLoading()) return resolveReady(true)
+      if (Date.now() - started >= timeoutMs) return resolveReady(false)
+      setTimeout(tick, 250)
+    }
+    tick()
+  })
+}
+
+// ─── Slider bridge (Phase E) ──────────────────────────────────────
+// The challenge UI lives in the renderer; the flow runs here. The bridge
+// parks a challenge when the window is not ready yet and exposes it via
+// `lianxia:slider-pending`, so a startup-time escalation is never lost.
+configureSliderBridge({
+  getWindow: () => activeMainWindow(),
+  waitForWindowReady: waitForMainWindowReady,
+})
+
+// ─── OAuth deep link (Phase E): douxia://oauth/callback ──────────
+async function handleOAuthCallback(url: string): Promise<void> {
+  try {
+    const cfg = resolveConfig({ get: getSetting })
+    if (!cfg) {
+      L.warn('main', '[main] OAuth callback ignored: lianxia not provisioned')
+      return
+    }
+    const store: AuthStore = { getSetting, setSetting }
+    // The state/provider validation lives in oauth-callback.ts; the code
+    // exchange + profile caching reuses the same auth path as the manual
+    // paste flow, so both entries produce identical state.
+    await completeOAuthCallback(url, {
+      oauthCallback: (provider, code, state) => authOauthCallback(cfg, provider, code, state, store),
+    })
+    await refreshProfile(cfg, store)
+    sendToMainWindow('lianxia:status-changed', { reason: 'oauth-callback' })
+  } catch (e) {
+    L.warn('main', '[main] OAuth callback failed', {
+      error: e instanceof Error ? e.message : String(e),
+    })
+    sendToMainWindow('lianxia:status-changed', { reason: 'oauth-callback-failed' })
+  }
+}
+
+// ─── Single instance + deep-link delivery ─────────────────────────
+// The OAuth redirect lands in whatever instance the OS picks; a second
+// launch must hand its argv to the running one and exit, so the callback
+// completes in the instance that holds the session.
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  app.exit(0)
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const url = argv.find((a) => isOAuthCallbackUrl(a))
+    if (url) void handleOAuthCallback(url)
+    // Standard UX: focus the existing window.
+    const win = activeMainWindow()
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    }
+  })
+  // macOS: the OS opens the URL in the running instance directly.
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    if (isOAuthCallbackUrl(url)) void handleOAuthCallback(url)
+  })
+}
 
 /**
  * Lazy-create a BrowserView for the given vendor.
@@ -282,21 +393,61 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   createWindow()
 
-  // First-launch anonymous session (Phase 2/3). Fire-and-forget: any failure
-  // degrades silently (offline / unprovisioned) and never blocks startup.
+  // OAuth deep link (Phase E): register `douxia://oauth/callback` so the
+  // system browser can hand the redirect back to this app. Packaged builds
+  // also declare the scheme in electron-builder.yml `protocols`; the runtime
+  // registration covers dev runs. Windows dev needs the electron binary args
+  // so the registration points at this project, not a bare Electron install.
+  try {
+    const args: string[] = []
+    if (process.platform === 'win32' && !app.isPackaged && process.argv[1]) {
+      args.push(resolve(process.argv[1]))
+    }
+    const configured = app.setAsDefaultProtocolClient(OAUTH_CALLBACK_PROTOCOL, process.execPath, args)
+    L.info('main', '[main] OAuth callback protocol registered', { configured })
+  } catch (e) {
+    L.warn('main', '[main] OAuth callback protocol registration failed', {
+      error: e instanceof Error ? e.message : String(e),
+    })
+  }
+  // Cold start with the deep link (first launch via the redirect): argv scan.
+  const coldCallback = process.argv.find((a) => isOAuthCallbackUrl(a))
+  if (coldCallback) void handleOAuthCallback(coldCallback)
+
+  // Startup identity + license (Phase 2/3, slider escalation via Phase E).
+  // Fire-and-forget: any failure degrades silently (offline / unprovisioned)
+  // and never blocks startup. A slider escalation surfaces the challenge and
+  // retries the SAME call with the solved trajectory.
   const cfg = resolveConfig({ get: getSetting })
   const lianxiaStore = { getSetting, setSetting } as const
-  registerAnonymousFlow(cfg, lianxiaStore)
+  runWithSlider((solution) => registerAnonymousFlow(cfg, lianxiaStore, solution))
     .then((registered) => {
       // Refresh the license after registration so the trial entitlement is
       // cached at first launch. Best-effort — the SDK falls back to its own
       // offline verdict and never blocks startup.
       if (!registered) return null
-      return refreshLicense(cfg, { get: getSetting, set: setSetting })
+      return runWithSlider((solution) => refreshLicense(cfg, { get: getSetting, set: setSetting }, solution))
+    })
+    .then((view) => {
+      if (view) sendToMainWindow('lianxia:status-changed', { reason: 'startup-license' })
     })
     .catch(() => {
       /* registration/refresh already degrade internally; never throw into startup */
     })
+
+  // Background update check (Phase E): a quiet probe ~10 s after readiness,
+  // then every 24 h in-process; the SDK's weekly file cache bounds the actual
+  // network hit to weekly. Discovered updates are pushed to the renderer,
+  // which owns the notice UI and the in-app download + install.
+  startUpdateCheckLoop({
+    probe: async () => {
+      const result = await checkForUpdate(cfg, app.getVersion(), upgradePlatform())
+      recordUpdate(result)
+      return result?.action === 'optional' ? result : null
+    },
+    notify: (update) => sendToMainWindow('lianxia:update-available', update),
+    log: { info: (msg, fields) => L.info('main', msg, fields), warn: (msg, fields) => L.warn('main', msg, fields) },
+  })
 
   // Set macOS dock icon (in dev mode the app bundle doesn't have one)
   if (process.platform === 'darwin' && app.dock) {
