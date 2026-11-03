@@ -1,333 +1,274 @@
-import { describe, it, expect, vi } from 'vitest'
-import {
-  getUpgradeSource,
-  getCachedUpgrade,
-  compareVersions,
-  toUpgradeView,
-  currentUpgradeView,
-  shouldRefresh,
-  refreshUpgradeInfo,
-  fetchGithubUpgrade,
-  LIANXIA_SETTING_UPGRADE_SOURCE,
-  LIANXIA_SETTING_UPGRADE_CACHE,
-  LIANXIA_SETTING_GITHUB_REPO,
-  CACHE_TTL_MS,
-  REFRESH_INTERVAL_MS,
-} from '../src/main/lianxia/upgrade'
-import type {
-  SettingsLike,
-  CachedUpgrade,
-  UpgradeStatusView,
-  UpgradeCheckResult,
-} from '../src/main/lianxia/upgrade'
-
 /**
- * LianXia Phase 4 — pure-unit coverage for the upgrade-check module.
- * upgrade.ts is dependency-injected (settings + client), so these run in plain
- * vitest without Electron and never touch the network.
+ * LianXia upgrade — the thin App-side adapter over the SDK's upgrade module
+ * (plan Phase D, decision D1), offline.
+ *
+ * The SDK owns the orchestration (weekly file cache, GitHub redirect/fallback,
+ * normalization, download). What DouXia still owns and these tests pin:
+ *   - UpgradeConfig assembly: `<userData>` default cache path (electron-host
+ *     seam), `channel: 'stable'`, `githubRepo` passthrough from the config
+ *     extras;
+ *   - delegation of the check and the download to the SDK client;
+ *   - the inert-integration degrade (`null` / `{ ok: false }` when
+ *     unprovisioned);
+ *   - the weekly cache still being effective through the SDK path (a fresh
+ *     cache file answers without any client/network hit).
+ *
+ * The SDK module is mocked for the assembly assertions (the adapter must pass
+ * exactly this config) and REAL for the cache-behaviour test (the SDK reads
+ * and writes the cache file itself).
  */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import {
+  buildUpgradeConfig,
+  checkForUpdate,
+  downloadUpdate,
+  defaultUpgradeCachePath,
+  upgradePlatform,
+} from '../src/main/lianxia/upgrade'
+import type { LianXiaConfig } from '../src/main/lianxia/config'
 
-function inMemorySettings(): SettingsLike & { dump: () => Map<string, string> } {
-  const map = new Map<string, string>()
+const { checkUpgradeMock, sdkCheckForUpdateMock, sdkDownloadUpdateMock, clientMock, realSdk, userDataDir, sessionUp } =
+  vi.hoisted(() => {
+    const checkUpgradeMock = vi.fn()
+    const sdkCheckForUpdateMock = vi.fn()
+    const sdkDownloadUpdateMock = vi.fn()
+    return {
+      checkUpgradeMock,
+      sdkCheckForUpdateMock,
+      sdkDownloadUpdateMock,
+      clientMock: {
+        checkUpgrade: checkUpgradeMock,
+        notifyUpdateAvailable: vi.fn(),
+        downloadUpdate: sdkDownloadUpdateMock,
+      },
+      // The REAL SDK check (captured before the mock) — the weekly cache now
+      // lives inside the SDK, so the cache tests drive it directly.
+      realSdk: {
+        checkForUpdate: {
+          current: null as null | typeof import('@lianxia/sdk').checkForUpdate,
+        },
+      },
+      userDataDir: { current: '' },
+      sessionUp: { current: true },
+    }
+  })
+
+// The SDK orchestration is the unit under delegation — mock its entry points.
+vi.mock('@lianxia/sdk', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@lianxia/sdk')>()
+  realSdk.checkForUpdate.current = actual.checkForUpdate
   return {
-    get: (key: string) => (map.has(key) ? map.get(key)! : null),
-    set: (key: string, value: string) => void map.set(key, value),
-    dump: () => map,
+    ...actual,
+    checkForUpdate: (...args: unknown[]) => sdkCheckForUpdateMock(...args),
+    downloadUpdate: (...args: unknown[]) => sdkDownloadUpdateMock(...args),
+  }
+})
+vi.mock('../src/main/lianxia/session', () => ({
+  getSessionContext: () => (sessionUp.current ? { client: clientMock } : null),
+}))
+// The default cache path comes from the electron host seam (`require('electron')`
+// is unmockable in vitest, the ESM seam is).
+vi.mock('../src/main/lianxia/electron-host', () => ({
+  electronUserDataDir: () => userDataDir.current,
+}))
+
+const CACHE_DIR = join(tmpdir(), 'DouXia', 'tests-out', 'lianxia-upgrade')
+
+function makeCfg(overrides: Partial<LianXiaConfig> = {}): LianXiaConfig {
+  return {
+    enabled: true,
+    appSlug: 'douxia',
+    baseUrl: 'https://cs.kylinlab.tech/api/v1',
+    appId: '98c0ea61-1950-41be-a677-95cd02b3e590',
+    publicKeyHex: '704f7c0c85e02f64a67b93acc5440647a2c049d0d53628c9ff4fbe77314aaf75',
+    upgradeCachePath: join(CACHE_DIR, 'upgrade-cache.json'),
+    githubRepo: '',
+    ...overrides,
   }
 }
 
-describe('getUpgradeSource', () => {
-  it('defaults to lianxia when unset or invalid', () => {
-    expect(getUpgradeSource(inMemorySettings())).toBe('lianxia')
-    const s = inMemorySettings()
-    s.set(LIANXIA_SETTING_UPGRADE_SOURCE, 'bogus')
-    expect(getUpgradeSource(s)).toBe('lianxia')
+describe('upgradePlatform — asset-matching vocabulary', () => {
+  it('uses the release-asset slugs, not the device-registration osType', () => {
+    const platform = upgradePlatform()
+    // Release-asset vocabulary: <build-platform>-<arch>.
+    expect(platform).toMatch(/^(darwin|windows|linux)-(x64|arm64)$/)
+    // The regression this guards: `macos` matches no asset name.
+    expect(platform).not.toBe('macos')
   })
-  it('reads github when configured', () => {
-    const s = inMemorySettings()
-    s.set(LIANXIA_SETTING_UPGRADE_SOURCE, 'github')
-    expect(getUpgradeSource(s)).toBe('github')
+
+  it('matches release assets shaped like the pipeline packages them', () => {
+    const assets = [
+      'douxia-v1.0.3-darwin-arm64.dmg',
+      'douxia-v1.0.3-darwin-x64.dmg',
+      'douxia-v1.0.3-windows-x64.exe',
+    ]
+    // The SDK matches by `asset.name.toLowerCase().includes(platform)`.
+    const platform = upgradePlatform().toLowerCase()
+    expect(assets.some((a) => a.toLowerCase().includes(platform))).toBe(true)
   })
 })
 
-describe('compareVersions', () => {
-  it('orders dotted versions and normalizes missing segments as zero', () => {
-    expect(compareVersions('1.2.3', '1.2.3')).toBe(0)
-    expect(compareVersions('1.2.4', '1.2.3')).toBeGreaterThan(0)
-    expect(compareVersions('1.2', '1.2.3')).toBeLessThan(0)
-    expect(compareVersions('2.0', '1.9.9')).toBeGreaterThan(0)
+describe('LianXia upgrade adapter (Phase D, D1)', () => {
+  beforeEach(() => {
+    rmSync(CACHE_DIR, { recursive: true, force: true })
+    mkdirSync(CACHE_DIR, { recursive: true })
+    checkUpgradeMock.mockReset()
+    sdkCheckForUpdateMock.mockReset()
+    sdkDownloadUpdateMock.mockReset()
+    sessionUp.current = true
+    userDataDir.current = ''
   })
-})
+  afterEach(() => {
+    rmSync(CACHE_DIR, { recursive: true, force: true })
+  })
 
-describe('toUpgradeView', () => {
-  it('returns an empty view for a null result', () => {
-    const v = toUpgradeView(null, 'lianxia', null)
-    expect(v).toEqual({
-      upgradable: false,
-      force: false,
-      source: 'lianxia',
-      latestVersion: null,
-      releaseNotes: null,
-      downloadUrl: null,
-      checkedAt: null,
+  describe('buildUpgradeConfig — UpgradeConfig assembly', () => {
+    it('defaults the cache path to <userData>/lianxia-upgrade-cache-v2.json', () => {
+      userDataDir.current = CACHE_DIR
+      const cfg = buildUpgradeConfig(makeCfg({ upgradeCachePath: '' }))
+      // -v2: the legacy (pre-SDK, settings-backed) cache must not be served
+      // verbatim by the SDK's shape-loose cache validator.
+      expect(cfg.cachePath).toBe(join(CACHE_DIR, 'lianxia-upgrade-cache-v2.json'))
+      expect(cfg.cachePath).not.toBe(join(CACHE_DIR, 'lianxia-upgrade-cache.json'))
+      expect(cfg.channel).toBe('stable')
+      expect(cfg.githubRepo).toBeUndefined()
     })
-  })
-  it('marks upgradable when the action says so', () => {
-    const result: UpgradeCheckResult = {
-      action: 'upgrade_available',
-      version: 'v2.0.0',
-      release_notes: 'new things',
-      download_url: 'https://example.com/douxia.exe',
-      is_force_upgrade: false,
-      source: 'lianxia',
-    }
-    const v = toUpgradeView(result, 'lianxia', '2026-01-01T00:00:00.000Z')
-    expect(v.upgradable).toBe(true)
-    expect(v.force).toBe(false)
-    expect(v.latestVersion).toBe('2.0.0')
-    expect(v.releaseNotes).toBe('new things')
-    expect(v.downloadUrl).toBe('https://example.com/douxia.exe')
-    expect(v.checkedAt).toBe('2026-01-01T00:00:00.000Z')
-  })
-  it('forces the upgrade when flagged', () => {
-    const result: UpgradeCheckResult = {
-      action: 'upgrade_available',
-      version: '3.0.0',
-      is_force_upgrade: true,
-      source: 'lianxia',
-    }
-    expect(toUpgradeView(result, 'github', 'x').force).toBe(true)
-  })
-})
 
-describe('currentUpgradeView (offline cache read)', () => {
-  it('returns empty when nothing is cached', () => {
-    const v = currentUpgradeView(inMemorySettings())
-    expect(v.upgradable).toBe(false)
-    expect(v.checkedAt).toBeNull()
-  })
-  it('reconstructs the view from a cached result without network', () => {
-    const s = inMemorySettings()
-    const cached: CachedUpgrade = {
-      result: { action: 'upgrade_available', version: '2.5.0', is_force_upgrade: false, source: 'lianxia' },
-      source: 'lianxia',
-      checked_at: '2026-01-01T00:00:00.000Z',
-    }
-    s.set(LIANXIA_SETTING_UPGRADE_CACHE, JSON.stringify(cached))
-    const v = currentUpgradeView(s)
-    expect(v.upgradable).toBe(true)
-    expect(v.latestVersion).toBe('2.5.0')
-    expect(v.checkedAt).toBe('2026-01-01T00:00:00.000Z')
-  })
-  it('ignores a corrupt cache blob and returns empty', () => {
-    const s = inMemorySettings()
-    s.set(LIANXIA_SETTING_UPGRADE_CACHE, '{not-json')
-    expect(currentUpgradeView(s).upgradable).toBe(false)
-  })
-})
-
-describe('shouldRefresh', () => {
-  const base = '2026-01-15T00:00:00.000Z'
-  const fresh: CachedUpgrade = {
-    result: { action: 'none', is_force_upgrade: false, source: 'lianxia' },
-    source: 'lianxia',
-    checked_at: '2026-01-14T00:00:00.000Z',
-  }
-  it('always refreshes on force', () => {
-    expect(shouldRefresh(fresh, true, new Date(base))).toBe(true)
-  })
-  it('refreshes when there is no cache', () => {
-    expect(shouldRefresh(null, false, new Date(base))).toBe(true)
-  })
-  it('trusts a fresh cache within TTL', () => {
-    expect(shouldRefresh(fresh, false, new Date(base))).toBe(false)
-  })
-  it('refreshes when the cache is older than the refresh interval', () => {
-    const stale: CachedUpgrade = { ...fresh, checked_at: '2026-01-01T00:00:00.000Z' }
-    expect(shouldRefresh(stale, false, new Date(base))).toBe(true)
-  })
-  it('exposes bounded cache lifetimes', () => {
-    expect(CACHE_TTL_MS).toBe(24 * 60 * 60 * 1000)
-    expect(REFRESH_INTERVAL_MS).toBe(7 * 24 * 60 * 60 * 1000)
-  })
-})
-
-describe('fetchGithubUpgrade', () => {
-  const older = (data: { status: number; body?: unknown; tag_name?: string }): void => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: data.status === 200,
-      status: data.status,
-      text: () => Promise.resolve(JSON.stringify({ message: 'boom' })),
-      json: () => Promise.resolve(data.body ?? { tag_name: data.tag_name }),
-    }))
-  }
-  afterEach(() => vi.unstubAllGlobals())
-
-  it('returns none when the latest release is not newer than current', async () => {
-    older({ status: 200, tag_name: 'v1.0.0' })
-    const r = await fetchGithubUpgrade('owner/repo', '1.0.0')
-    expect(r.action).toBe('none')
-  })
-  it('returns upgrade_available with release metadata when newer', async () => {
-    older({
-      status: 200,
-      body: {
-        tag_name: 'v2.0.0',
-        body: 'release notes',
-        html_url: 'https://github.com/owner/repo/releases/tag/v2.0.0',
-        assets: [{ browser_download_url: 'https://example.com/douxia.dmg', size: 1234 }],
-      },
-    })
-    const r = await fetchGithubUpgrade('owner/repo', '1.0.0')
-    expect(r.action).toBe('upgrade_available')
-    expect(r.version).toBe('2.0.0')
-    expect(r.release_notes).toBe('release notes')
-    expect(r.download_url).toBe('https://example.com/douxia.dmg')
-  })
-  it('throws on a non-2xx response (caller degrades to cache)', async () => {
-    older({ status: 404 })
-    await expect(fetchGithubUpgrade('owner/repo', '1.0.0')).rejects.toThrow('GitHub API error 404')
-  })
-  it('requests owner/repo as separate encoded path segments (no %2F collapse)', async () => {
-    older({ status: 200, tag_name: 'v1.0.0' })
-    await fetchGithubUpgrade('kylinlab/douxia', '1.0.0')
-    expect(vi.mocked(fetch).mock.calls[0][0]).toBe(
-      'https://api.github.com/repos/kylinlab/douxia/releases/latest',
-    )
-  })
-  it('rejects a repo string without an owner/name split', async () => {
-    older({ status: 200 })
-    await expect(fetchGithubUpgrade('noowner', '1.0.0')).rejects.toThrow('owner/name')
-  })
-})
-
-describe('refreshUpgradeInfo', () => {
-  it('writes a cached result and returns the view (lianxia source)', async () => {
-    const s = inMemorySettings()
-    const result: UpgradeCheckResult = {
-      action: 'upgrade_available',
-      version: '2.0.0',
-      is_force_upgrade: false,
-      source: 'lianxia',
-    }
-    const client = { checkUpgrade: vi.fn().mockResolvedValue(result) }
-    const view = await refreshUpgradeInfo({
-      settings: s,
-      client: client as never,
-      currentVersion: '1.0.0',
-      platform: 'macos',
-      source: 'lianxia',
-    })
-    expect(client.checkUpgrade).toHaveBeenCalledWith('1.0.0', 'macos', 'stable', undefined)
-    expect(view.upgradable).toBe(true)
-    const cache = JSON.parse(s.get(LIANXIA_SETTING_UPGRADE_CACHE)!) as CachedUpgrade
-    expect(cache.source).toBe('lianxia')
-    expect(cache.result.action).toBe('upgrade_available')
-  })
-
-  it('uses the GitHub source path and caches its result', async () => {
-    const s = inMemorySettings()
-    s.set(LIANXIA_SETTING_GITHUB_REPO, 'owner/repo')
-    const data = { tag_name: 'v1.1.0', body: 'patch', html_url: 'u' }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: () => Promise.resolve(''),
-      json: () => Promise.resolve(data),
-    }))
-    try {
-      const view = await refreshUpgradeInfo({
-        settings: s,
-        currentVersion: '1.0.0',
-        platform: 'darwin',
-        source: 'github',
+    it('honours an explicit cache path and passes githubRepo through', () => {
+      const cfg = buildUpgradeConfig(
+        makeCfg({ upgradeCachePath: join(CACHE_DIR, 'explicit.json'), githubRepo: 'KylinLab/DouXia' }),
+      )
+      expect(cfg).toEqual({
+        cachePath: join(CACHE_DIR, 'explicit.json'),
+        channel: 'stable',
+        githubRepo: 'KylinLab/DouXia',
       })
-      expect(view.source).toBe('github')
-      expect(view.upgradable).toBe(true)
-      const cache = JSON.parse(s.get(LIANXIA_SETTING_UPGRADE_CACHE)!) as CachedUpgrade
-      expect(cache.source).toBe('github')
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    })
+
+    it('yields no cache path outside Electron (no userData)', () => {
+      userDataDir.current = ''
+      const cfg = buildUpgradeConfig(makeCfg({ upgradeCachePath: '' }))
+      expect(cfg.cachePath).toBeUndefined()
+      expect(defaultUpgradeCachePath()).toBeUndefined()
+    })
   })
 
-  it('degrades to the offline cache when the source throws', async () => {
-    const s = inMemorySettings()
-    const cached: CachedUpgrade = {
-      result: { action: 'upgrade_available', version: '1.5.0', is_force_upgrade: false, source: 'lianxia' },
-      source: 'lianxia',
-      checked_at: '2026-01-01T00:00:00.000Z',
-    }
-    s.set(LIANXIA_SETTING_UPGRADE_CACHE, JSON.stringify(cached))
-    const client = { checkUpgrade: vi.fn().mockRejectedValue(new Error('offline')) }
-    const view = await refreshUpgradeInfo({
-      settings: s,
-      client: client as never,
-      currentVersion: '1.0.0',
-      platform: 'macos',
-      source: 'lianxia',
+  describe('checkForUpdate — SDK delegation', () => {
+    it('passes the assembled UpgradeConfig and returns the normalized result', async () => {
+      const normalized = {
+        action: 'optional' as const,
+        version: '1.1.0',
+        releaseNotes: 'notes',
+        isForceUpgrade: false,
+        downloadUrl: 'https://x.example/app-1.1.0.dmg',
+        checksum: undefined,
+        source: 'lianxia' as const,
+      }
+      sdkCheckForUpdateMock.mockResolvedValue(normalized)
+      const cfg = makeCfg({ githubRepo: 'KylinLab/DouXia' })
+
+      const result = await checkForUpdate(cfg, '1.0.0', 'darwin-arm64')
+
+      expect(result).toEqual(normalized)
+      expect(sdkCheckForUpdateMock).toHaveBeenCalledTimes(1)
+      const [client, version, platform, upgradeCfg] = sdkCheckForUpdateMock.mock.calls[0]!
+      expect(client).toBe(clientMock)
+      expect(version).toBe('1.0.0')
+      expect(platform).toBe('darwin-arm64')
+      expect(upgradeCfg).toEqual({
+        cachePath: cfg.upgradeCachePath,
+        channel: 'stable',
+        githubRepo: 'KylinLab/DouXia',
+      })
+      // The adapter no longer talks to the raw client check itself.
+      expect(checkUpgradeMock).not.toHaveBeenCalled()
     })
-    expect(view.upgradable).toBe(true)
-    expect(view.latestVersion).toBe('1.5.0')
+
+    it('degrades to null when the integration is inert (no SDK context)', async () => {
+      sessionUp.current = false
+      expect(await checkForUpdate(makeCfg(), '1.0.0', 'darwin-arm64')).toBeNull()
+      expect(sdkCheckForUpdateMock).not.toHaveBeenCalled()
+    })
   })
 
-  it('requires a provisioned client for the lianxia source', async () => {
-    const s = inMemorySettings()
-    const view: UpgradeStatusView = await refreshUpgradeInfo({
-      settings: s,
-      currentVersion: '1.0.0',
-      platform: 'macos',
-      source: 'lianxia',
+  describe('downloadUpdate — SDK delegation', () => {
+    it('streams through the SDK client with the per-call progress hook', async () => {
+      const onProgress = vi.fn()
+      const result = {
+        action: 'optional' as const,
+        version: '1.1.0',
+        isForceUpgrade: false,
+        downloadUrl: 'https://x.example/app-1.1.0.dmg',
+        source: 'lianxia' as const,
+      }
+      const dest = join(CACHE_DIR, 'app-1.1.0.dmg')
+      const outcome = { ok: true as const, path: dest }
+      sdkDownloadUpdateMock.mockResolvedValue(outcome)
+
+      const res = await downloadUpdate(makeCfg(), result, dest, onProgress)
+
+      expect(res).toEqual(outcome)
+      expect(sdkDownloadUpdateMock).toHaveBeenCalledTimes(1)
+      const [client, sentResult, sentDest, progress] = sdkDownloadUpdateMock.mock.calls[0]!
+      expect(client).toBe(clientMock)
+      expect(sentResult).toEqual(result)
+      expect(sentDest).toBe(dest)
+      expect(progress).toBe(onProgress)
     })
-    expect(view.upgradable).toBe(false)
-    expect(getCachedUpgrade(s)).toBeNull()
+
+    it('reports a failure outcome instead of throwing when unprovisioned', async () => {
+      sessionUp.current = false
+      const res = await downloadUpdate(makeCfg(), { action: 'optional', isForceUpgrade: false, source: 'lianxia' }, join(CACHE_DIR, 'x.dmg'))
+      expect(res.ok).toBe(false)
+      expect(sdkDownloadUpdateMock).not.toHaveBeenCalled()
+    })
   })
 
-  it('serves a fresh cache without hitting the source (upgrade.md local cache)', async () => {
-    const s = inMemorySettings()
-    const fresh: CachedUpgrade = {
-      result: { action: 'upgrade_available', version: '2.0.0', is_force_upgrade: false, source: 'lianxia' },
-      source: 'lianxia',
-      checked_at: new Date().toISOString(),
-    }
-    s.set(LIANXIA_SETTING_UPGRADE_CACHE, JSON.stringify(fresh))
-    const client = { checkUpgrade: vi.fn() }
-    const view = await refreshUpgradeInfo({
-      settings: s,
-      client: client as never,
-      currentVersion: '1.0.0',
-      platform: 'macos',
-      source: 'lianxia',
-    })
-    expect(client.checkUpgrade).not.toHaveBeenCalled()
-    expect(view.latestVersion).toBe('2.0.0')
-  })
+  describe('weekly cache — still effective through the SDK path (real SDK + real client)', () => {
+    it('answers a fresh cache without any network hit and fires update-available', async () => {
+      // The REAL SDK check with a REAL client (a mock client has no native
+      // handle, so the core FFI cannot run — FaXia carries the same known
+      // limitation). A cache entry within the week is served verbatim — the
+      // never-released 9.9.9 version proves it came from the cache, and the
+      // `optional` outcome also fires the SDK's update-available event.
+      const cached = {
+        result: {
+          action: 'optional',
+          version: '9.9.9',
+          isForceUpgrade: false,
+          source: 'lianxia',
+        },
+        cachedAt: Date.now(),
+      }
+      const cachePath = join(CACHE_DIR, 'upgrade-cache.json')
+      writeFileSync(cachePath, JSON.stringify(cached))
 
-  it('bypasses a fresh cache when forced', async () => {
-    const s = inMemorySettings()
-    const fresh: CachedUpgrade = {
-      result: { action: 'none', is_force_upgrade: false, source: 'lianxia' },
-      source: 'lianxia',
-      checked_at: new Date().toISOString(),
-    }
-    s.set(LIANXIA_SETTING_UPGRADE_CACHE, JSON.stringify(fresh))
-    const client = {
-      checkUpgrade: vi.fn().mockResolvedValue({
-        action: 'upgrade_available',
-        version: '3.0.0',
-        is_force_upgrade: false,
-        source: 'lianxia',
-      }),
-    }
-    const view = await refreshUpgradeInfo({
-      settings: s,
-      client: client as never,
-      currentVersion: '1.0.0',
-      platform: 'macos',
-      source: 'lianxia',
-      force: true,
+      const { LianXiaClient } = await import('@lianxia/sdk')
+      const client = new LianXiaClient({
+        baseUrl: 'https://cs.kylinlab.tech/api/v1',
+        appId: '98c0ea61-1950-41be-a677-95cd02b3e590',
+        appSlug: 'douxia',
+        dataDir: CACHE_DIR,
+      })
+      let event: unknown = null
+      client.onUpdateAvailable((r) => {
+        event = r
+      })
+      try {
+        const result = await realSdk.checkForUpdate.current?.(
+          client,
+          '1.0.0',
+          'darwin-arm64',
+          buildUpgradeConfig(makeCfg()),
+        )
+        expect(result).toEqual(cached.result)
+        expect(event).toEqual(cached.result)
+      } finally {
+        client.dispose()
+      }
     })
-    expect(client.checkUpgrade).toHaveBeenCalled()
-    expect(view.latestVersion).toBe('3.0.0')
   })
 })
