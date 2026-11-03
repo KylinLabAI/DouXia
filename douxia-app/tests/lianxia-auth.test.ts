@@ -1,25 +1,41 @@
-import { describe, it, expect } from 'vitest'
-import { LianXiaClient } from '../src/main/lianxia/client'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   registerAnonymousFlow,
   readAccountStatus,
   refreshProfile,
   logout,
   oauthCallback,
+  oauthAuthorizeUrl,
   emptyStatus,
   LIANXIA_SETTING_ANON_USER,
-  LIANXIA_SETTING_OAUTH_TOKEN,
   LIANXIA_SETTING_USER_PROFILE,
 } from '../src/main/lianxia/auth'
-import type { AuthStore, StoredToken } from '../src/main/lianxia/auth'
+import type { AuthStore } from '../src/main/lianxia/auth'
+import type { LianXiaIdentity } from '../src/main/lianxia/session'
 
 /**
- * LianXia Phase 2 — pure-unit coverage for the auth/identity flows
- * (anonymous registration + OAuth login/logout). auth.ts is dependency-injected
- * (store + client), so these run in plain vitest without Electron.
+ * LianXia Phase 2 — pure-unit coverage for the SDK-backed auth facade
+ * (anonymous registration, OAuth login/logout, cached profile display).
+ *
+ * The SDK session manager is mocked: the real one is a native (koffi) core,
+ * so these tests exercise only DouXia's mapping/caching logic.
  */
+vi.mock('../src/main/lianxia/session', () => ({
+  ensureAnonymousSession: vi.fn(),
+  getCurrentSessionView: vi.fn(() => null),
+  getSessionContext: vi.fn(() => null),
+}))
 
-/** Secret-aware in-memory store (mimics the DB-backed settings accessor). */
+import * as session from '../src/main/lianxia/session'
+
+const ID: LianXiaIdentity = {
+  baseUrl: 'https://fake.example/api/v1',
+  appId: 'app-1',
+  publicKeyHex: 'a',
+  appSlug: 'douxia',
+}
+
+/** In-memory settings store (mimics the DB-backed settings accessor). */
 class StubStore implements AuthStore {
   private map = new Map<string, string>()
   getSetting(key: string): string | null {
@@ -28,92 +44,72 @@ class StubStore implements AuthStore {
   setSetting(key: string, value: string): void {
     this.map.set(key, value)
   }
-  getSecret(key: string): string | null {
-    return this.map.get(key) ?? null
-  }
-  setSecret(key: string, value: string): void {
-    this.map.set(key, value)
+}
+
+/** Fake SDK `SessionContext` with just the session-manager surface auth.ts uses. */
+function fakeCtx(overrides: Record<string, unknown> = {}) {
+  return {
+    client: {},
+    device: {},
+    session: {
+      getView: vi.fn(() => ({ state: 'anonymous', userId: 'u-anon' })),
+      oauthAuthorizeUrl: vi.fn(async () => 'https://auth.example/authorize'),
+      handleCallback: vi.fn(async () => ({ state: 'authenticated', userId: 'u-oauth' })),
+      getCurrentUser: vi.fn(async () => ({ id: 'u-oauth', display_name: '张三', email: 'a@b.c' })),
+      logout: vi.fn(async () => undefined),
+      ...overrides,
+    },
   }
 }
 
-/**
- * Fake client: overrides every network method so no request leaves the test.
- * Runtime flags let specific flows simulate failure (offline/unprovisioned).
- */
-class FakeClient extends LianXiaClient {
-  failRegister = false
-  failOauthCallback = false
-  failProfile = false
-  token: string | null = null
-  constructor() {
-    super({ baseUrl: 'https://fake.example/api/v1', appId: 'app-1', publicKeyHex: 'a' })
-  }
-  setUserToken(token: string | null): void {
-    this.token = token
-  }
-  async registerAnonymous(): Promise<{ user_id: string; token: string }> {
-    if (this.failRegister) throw new Error('network down')
-    return { user_id: 'u-anon', token: 'ANOON_TOKEN' }
-  }
-  async oauthAuthorizeUrl(): Promise<{ authorize_url: string }> {
-    return { authorize_url: 'https://auth.example/authorize' }
-  }
-  async oauthCallback(): Promise<{
-    access_token: string
-    refresh_token: string
-    user: { user_id: string; nickname: string }
-  }> {
-    if (this.failOauthCallback) throw new Error('callback failed')
-    return {
-      access_token: 'ACC_TOKEN',
-      refresh_token: 'REF_TOKEN',
-      user: { user_id: 'u-oauth', nickname: '张三' },
-    }
-  }
-  async getCurrentUser(): Promise<{ user_id: string; nickname: string }> {
-    if (this.failProfile) throw new Error('profile failed')
-    return { user_id: 'u-oauth', nickname: '张三' }
-  }
-  async logout(): Promise<void> {
-    /** no-op server call */
-  }
+const mocked = session as unknown as {
+  ensureAnonymousSession: ReturnType<typeof vi.fn>
+  getCurrentSessionView: ReturnType<typeof vi.fn>
+  getSessionContext: ReturnType<typeof vi.fn>
 }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocked.ensureAnonymousSession.mockResolvedValue(null)
+  mocked.getCurrentSessionView.mockReturnValue(null)
+  mocked.getSessionContext.mockReturnValue(null)
+})
 
 describe('lianxia anonymous registration', () => {
-  it('degrades to false when the app is not provisioned (no client)', async () => {
+  it('degrades to false when the app is not provisioned', async () => {
     const store = new StubStore()
-    expect(await registerAnonymousFlow(null, { device_sn: 'sn', os_type: 'darwin' }, store)).toBe(false)
+    expect(await registerAnonymousFlow(null, store)).toBe(false)
     expect(store.getSetting(LIANXIA_SETTING_ANON_USER)).toBeNull()
+    expect(mocked.ensureAnonymousSession).not.toHaveBeenCalled()
   })
 
-  it('does not mint a duplicate identity when already registered', async () => {
+  it('reuses the core anonymous session instead of minting a duplicate', async () => {
     const store = new StubStore()
     store.setSetting(LIANXIA_SETTING_ANON_USER, JSON.stringify({ user_id: 'u-anon' }))
-    const client = new FakeClient()
-    const ok = await registerAnonymousFlow(client, { device_sn: 'sn', os_type: 'darwin' }, store)
-    expect(ok).toBe(true)
+    // The core returns the restored session for the same user (idempotent ensure).
+    mocked.ensureAnonymousSession.mockResolvedValue({ state: 'anonymous', userId: 'u-anon' })
+    expect(await registerAnonymousFlow(ID, store)).toBe(true)
     expect(store.getSetting(LIANXIA_SETTING_ANON_USER)).toBe(JSON.stringify({ user_id: 'u-anon' }))
   })
 
-  it('persists user_id + bearer token on success', async () => {
+  it('persists only the non-secret user_id on success (no token)', async () => {
     const store = new StubStore()
-    const client = new FakeClient()
-    const ok = await registerAnonymousFlow(client, { device_sn: 'sn', os_type: 'darwin' }, store)
-    expect(ok).toBe(true)
+    mocked.ensureAnonymousSession.mockResolvedValue({ state: 'anonymous', userId: 'u-anon' })
+    expect(await registerAnonymousFlow(ID, store)).toBe(true)
     expect(store.getSetting(LIANXIA_SETTING_ANON_USER)).toBe(JSON.stringify({ user_id: 'u-anon' }))
-    const token = JSON.parse(store.getSecret(LIANXIA_SETTING_OAUTH_TOKEN)!) as StoredToken
-    expect(token.user_type).toBe('anonymous')
-    expect(token.access_token).toBe('ANOON_TOKEN')
   })
 
-  it('degrades to false (offline) on network failure without corrupting state', async () => {
+  it('propagates a slider escalation so the caller can solve it', async () => {
+    const slider = Object.assign(new Error('slider challenge required'), { name: 'SliderRequiredError' })
+    mocked.ensureAnonymousSession.mockRejectedValue(slider)
+    await expect(registerAnonymousFlow(ID, new StubStore())).rejects.toBe(slider)
+  })
+
+  it('degrades to false (offline) without corrupting state', async () => {
     const store = new StubStore()
-    const client = new FakeClient()
-    client.failRegister = true
-    const ok = await registerAnonymousFlow(client, { device_sn: 'sn', os_type: 'darwin' }, store)
-    expect(ok).toBe(false)
+    mocked.ensureAnonymousSession.mockResolvedValue(null)
+    expect(await registerAnonymousFlow(ID, store)).toBe(false)
     expect(store.getSetting(LIANXIA_SETTING_ANON_USER)).toBeNull()
-    expect(store.getSecret(LIANXIA_SETTING_OAUTH_TOKEN)).toBeNull()
   })
 })
 
@@ -122,13 +118,9 @@ describe('lianxia account status', () => {
     expect(readAccountStatus(new StubStore())).toEqual(emptyStatus())
   })
 
-  it('derives an anonymous trial status from a persisted anon identity', () => {
+  it('derives an anonymous status from a persisted anon identity', () => {
     const store = new StubStore()
     store.setSetting(LIANXIA_SETTING_ANON_USER, JSON.stringify({ user_id: 'u-anon' }))
-    store.setSecret(
-      LIANXIA_SETTING_OAUTH_TOKEN,
-      JSON.stringify({ access_token: 't', user_type: 'anonymous' }),
-    )
     const status = readAccountStatus(store)
     expect(status.registered).toBe(true)
     expect(status.type).toBe('anonymous')
@@ -138,54 +130,74 @@ describe('lianxia account status', () => {
   it('surfaces the OAuth identity + cached profile when present', () => {
     const store = new StubStore()
     store.setSetting(LIANXIA_SETTING_USER_PROFILE, JSON.stringify({ user_id: 'u-oauth', nickname: '张三' }))
-    store.setSecret(
-      LIANXIA_SETTING_OAUTH_TOKEN,
-      JSON.stringify({ access_token: 't', user_type: 'oauth' }),
-    )
     const status = readAccountStatus(store)
     expect(status.type).toBe('oauth')
     expect(status.nickname).toBe('张三')
     expect(status.registered).toBe(true)
   })
+
+  it('does not present a logged_out snapshot as a registered account', () => {
+    mocked.getCurrentSessionView.mockReturnValue({ state: 'logged_out' })
+    expect(readAccountStatus(new StubStore())).toEqual(emptyStatus())
+  })
+
+  it('reports an authenticated SDK session as oauth', () => {
+    mocked.getCurrentSessionView.mockReturnValue({ state: 'authenticated', isAnonymous: false, userId: 'u-oauth' })
+    const status = readAccountStatus(new StubStore())
+    expect(status.registered).toBe(true)
+    expect(status.type).toBe('oauth')
+    expect(status.userId).toBe('u-oauth')
+  })
 })
 
 describe('lianxia OAuth callback', () => {
-  it('persists oauth tokens + profile and returns the profile', async () => {
+  it('caches the non-secret profile and returns it', async () => {
+    mocked.getSessionContext.mockReturnValue(fakeCtx())
     const store = new StubStore()
-    const client = new FakeClient()
-    const profile = await oauthCallback(client, 'wechat', 'code-123', 'state-1', store)
+    const profile = await oauthCallback(ID, 'wechat', 'code-123', 'state-1', store)
     expect(profile.user_id).toBe('u-oauth')
     expect(profile.nickname).toBe('张三')
-    const token = JSON.parse(store.getSecret(LIANXIA_SETTING_OAUTH_TOKEN)!) as StoredToken
-    expect(token.user_type).toBe('oauth')
-    expect(token.access_token).toBe('ACC_TOKEN')
-    expect(token.refresh_token).toBe('REF_TOKEN')
     expect(JSON.parse(store.getSetting(LIANXIA_SETTING_USER_PROFILE)!)).toMatchObject({
       user_id: 'u-oauth',
       nickname: '张三',
     })
   })
 
-  it('throws on a callback failure so the UI can surface it', async () => {
-    const store = new StubStore()
-    const client = new FakeClient()
-    client.failOauthCallback = true
-    await expect(oauthCallback(client, 'github', 'code', undefined, store)).rejects.toThrow(
-      'callback failed',
+  it('throws when the app is unprovisioned so the UI can surface it', async () => {
+    await expect(oauthCallback(null, 'github', 'code', undefined, new StubStore())).rejects.toThrow(
+      'not provisioned',
     )
-    expect(store.getSecret(LIANXIA_SETTING_OAUTH_TOKEN)).toBeNull()
+  })
+
+  it('throws when the session did not reach the authenticated state', async () => {
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({ handleCallback: vi.fn(async () => ({ state: 'anonymous' })) }),
+    )
+    await expect(oauthCallback(ID, 'github', 'code', undefined, new StubStore())).rejects.toThrow(
+      'oauth callback left the session',
+    )
+  })
+})
+
+describe('lianxia oauth authorize url', () => {
+  it('returns the SDK authorize URL', async () => {
+    mocked.getSessionContext.mockReturnValue(fakeCtx())
+    expect(await oauthAuthorizeUrl(ID, 'github')).toBe('https://auth.example/authorize')
+  })
+
+  it('throws when unprovisioned', async () => {
+    await expect(oauthAuthorizeUrl(null, 'github')).rejects.toThrow('not provisioned')
   })
 })
 
 describe('lianxia profile refresh', () => {
-  it('refreshes the cached profile from /users/me with the stored token', async () => {
-    const store = new StubStore()
-    store.setSecret(
-      LIANXIA_SETTING_OAUTH_TOKEN,
-      JSON.stringify({ access_token: 't', user_type: 'oauth' }),
+  it('refreshes the cached profile from the authenticated session', async () => {
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({ getView: vi.fn(() => ({ state: 'authenticated', isAnonymous: false, userId: 'u-oauth' })) }),
     )
+    const store = new StubStore()
     store.setSetting(LIANXIA_SETTING_USER_PROFILE, JSON.stringify({})) // stale cache
-    const status = await refreshProfile(new FakeClient(), store)
+    const status = await refreshProfile(ID, store)
     expect(status.nickname).toBe('张三')
     expect(status.type).toBe('oauth')
     const cached = JSON.parse(store.getSetting(LIANXIA_SETTING_USER_PROFILE)!)
@@ -193,32 +205,40 @@ describe('lianxia profile refresh', () => {
   })
 
   it('returns the cached status when the refresh call fails', async () => {
-    const store = new StubStore()
-    store.setSecret(
-      LIANXIA_SETTING_OAUTH_TOKEN,
-      JSON.stringify({ access_token: 't', user_type: 'oauth' }),
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({
+        getView: vi.fn(() => ({ state: 'authenticated', isAnonymous: false, userId: 'u-oauth' })),
+        getCurrentUser: vi.fn(async () => Promise.reject(new Error('profile failed'))),
+      }),
     )
+    const store = new StubStore()
     store.setSetting(LIANXIA_SETTING_USER_PROFILE, JSON.stringify({ user_id: 'u-oauth', nickname: '旧昵称' }))
-    const client = new FakeClient()
-    client.failProfile = true
-    const status = await refreshProfile(client, store)
+    const status = await refreshProfile(ID, store)
     expect(status.nickname).toBe('旧昵称')
     expect(status.userId).toBe('u-oauth')
   })
 })
 
 describe('lianxia logout', () => {
-  it('clears the session token + profile but retains the anonymous identity', async () => {
+  it('clears the cached profile but retains the anonymous identity', async () => {
+    const ctx = fakeCtx()
+    mocked.getSessionContext.mockReturnValue(ctx)
     const store = new StubStore()
     store.setSetting(LIANXIA_SETTING_ANON_USER, JSON.stringify({ user_id: 'u-anon' }))
-    store.setSecret(
-      LIANXIA_SETTING_OAUTH_TOKEN,
-      JSON.stringify({ access_token: 't', user_type: 'oauth' }),
-    )
     store.setSetting(LIANXIA_SETTING_USER_PROFILE, JSON.stringify({ user_id: 'u-oauth', nickname: '张三' }))
-    await logout(new FakeClient(), store)
-    expect(store.getSecret(LIANXIA_SETTING_OAUTH_TOKEN)).toBe('')
+    await logout(ID, store)
+    expect(ctx.session.logout).toHaveBeenCalledOnce()
     expect(store.getSetting(LIANXIA_SETTING_USER_PROFILE)).toBe('')
     expect(store.getSetting(LIANXIA_SETTING_ANON_USER)).toBe(JSON.stringify({ user_id: 'u-anon' }))
+  })
+
+  it('clears locally even when the server logout fails', async () => {
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({ logout: vi.fn(async () => Promise.reject(new Error('offline'))) }),
+    )
+    const store = new StubStore()
+    store.setSetting(LIANXIA_SETTING_USER_PROFILE, JSON.stringify({ user_id: 'u-oauth' }))
+    await expect(logout(ID, store)).resolves.toBeUndefined()
+    expect(store.getSetting(LIANXIA_SETTING_USER_PROFILE)).toBe('')
   })
 })

@@ -21,8 +21,24 @@
  * Security: this module holds no secrets; only the (public) release download
  * URL + notes are cached and returned. No app_secret, ever (D1).
  */
+import type { LianXiaClient } from '@lianxia/sdk'
 import { info, warn } from '../../shared/logger'
-import type { LianXiaClient, UpgradeCheckResult } from './client'
+
+/**
+ * Raw upgrade-check response (wire shape of the SDK `checkUpgrade` call).
+ * Declared locally because the SDK exposes it only as an inline return type.
+ */
+export interface UpgradeCheckResult {
+  action: string
+  version?: string
+  release_notes?: string
+  download_url?: string
+  file_size?: number
+  checksum?: string
+  is_force_upgrade: boolean
+  source?: string
+  source_config?: unknown
+}
 
 /** Upgrade source setting key (values: 'lianxia' | 'github'). */
 export const LIANXIA_SETTING_UPGRADE_SOURCE = 'lianxia_upgrade_source'

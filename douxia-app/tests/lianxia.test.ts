@@ -4,13 +4,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadLianXiaConfig, resolveConfig, LxConfigError } from '../src/main/lianxia/config'
-import { getOrCreateDevice, deriveDeviceSn, LIANXIA_SETTING_DEVICE } from '../src/main/lianxia/dispath'
-import { createClient } from '../src/main/lianxia/client'
+import {
+  osType,
+  getSessionContext,
+  getCurrentSessionView,
+  getClient,
+  resetSessionContext,
+  type LianXiaIdentity,
+} from '../src/main/lianxia/session'
 
 /**
- * LianXia unit coverage — config resolution (SDK loader + baked defaults),
- * device identity, and the client factory. These units are dependency-free /
- * injected so they run in plain vitest without Electron.
+ * LianXia unit coverage — config resolution (SDK loader + baked defaults) and
+ * the SDK session facade's unprovisioned degrade path. These units are
+ * dependency-free / injected so they run in plain vitest without Electron.
  */
 
 const BAKED_PATH = fileURLToPath(new URL('../resources/lianxia.defaults.json', import.meta.url))
@@ -208,55 +214,21 @@ describe('lianxia config', () => {
   })
 })
 
-// A simple in-memory settings stub mirroring SettingsLike.
-class StubSettings {
-  private map = new Map<string, string>()
-  get(key: string): string | null {
-    return this.map.has(key) ? this.map.get(key)! : null
-  }
-  set(key: string, value: string): void {
-    this.map.set(key, value)
-  }
-}
-
-describe('lianxia device identity', () => {
-  it('derives a stable, deterministic device_sn from a hostname', () => {
-    expect(deriveDeviceSn('myhost')).toBe(deriveDeviceSn('myhost'))
-    expect(deriveDeviceSn('host-a')).not.toBe(deriveDeviceSn('host-b'))
-    expect(deriveDeviceSn('myhost')).toHaveLength(16)
+describe('lianxia session facade', () => {
+  afterEach(() => {
+    resetSessionContext()
   })
 
-  it('mints and persists a device on first call, then reuses it', () => {
-    const s = new StubSettings()
-    const first = getOrCreateDevice(s, 'darwin', 'myhost')
-    expect(first.device_id).toBeTruthy()
-    expect(first.device_sn).toBe(deriveDeviceSn('myhost'))
-    expect(first.os_type).toBe('darwin')
-    // Persisted under the settings key.
-    expect(s.get(LIANXIA_SETTING_DEVICE)).toBe(JSON.stringify(first))
-    // Second call returns the SAME identity (stability across restarts).
-    const second = getOrCreateDevice(s, 'darwin', 'myhost')
-    expect(second).toEqual(first)
+  it('maps the host platform onto the SDK fingerprint platform token', () => {
+    expect(osType('darwin')).toBe('macos')
+    expect(osType('win32')).toBe('windows')
+    expect(osType('linux')).toBe('linux')
   })
 
-  it('recreates identity when the stored blob is malformed', () => {
-    const s = new StubSettings()
-    s.set(LIANXIA_SETTING_DEVICE, '{not-json')
-    const device = getOrCreateDevice(s, 'win32', 'pc')
-    expect(device.device_id).toBeTruthy()
-    expect(device.os_type).toBe('win32')
-  })
-})
-
-describe('lianxia client factory', () => {
-  it('returns null when the app has not been provisioned (no app_id)', () => {
-    const client = createClient({ baseUrl: 'https://x/api/v1', appId: '', publicKeyHex: '' })
-    expect(client).toBeNull()
-  })
-
-  it('constructs a client once an app_id is configured', () => {
-    const client = createClient({ baseUrl: 'https://x/api/v1', appId: 'app-1', publicKeyHex: 'a' })
-    expect(client).not.toBeNull()
-    expect(client!.getAppId()).toBe('app-1')
+  it('degrades to null instead of throwing when the app is unprovisioned', () => {
+    const inert: LianXiaIdentity = { baseUrl: '', appId: '', publicKeyHex: '', appSlug: 'douxia' }
+    expect(getSessionContext(inert)).toBeNull()
+    expect(getClient(inert)).toBeNull()
+    expect(getCurrentSessionView()).toBeNull()
   })
 })

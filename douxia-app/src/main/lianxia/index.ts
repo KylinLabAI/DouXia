@@ -1,35 +1,47 @@
 /**
- * lianxia/index.ts — LianXia BaaS integration module (Phase 1).
+ * lianxia/index.ts — LianXia BaaS integration barrel (Phase 1/3).
  *
- * Exposes the Layer-1 client surface used by IPC handlers: resolved config,
- * device identity, and (from later phases) registration/login/licensing/upgrade.
+ * One import surface for IPC/startup. The SDK owns HTTP, token storage, device
+ * identity, license verification and upgrade orchestration; the modules below
+ * are the app-side facades and offline caches.
+ *
  * All LianXia-specific code lives under this module per the multi-vendor
  * isolation rule (AGENTS.md) — nothing here touches engines/* or existing ipc
  * handler signatures.
  */
-export { resolveConfig, type LianXiaConfig } from './config'
-export { getOrCreateDevice, deriveDeviceSn, type DeviceInfo, LIANXIA_SETTING_DEVICE } from './dispath'
-export { LianXiaClient, createClient, type UserTokenUpdater } from './client'
+export { resolveConfig, loadLianXiaConfig, LxConfigError, type LianXiaConfig } from './config'
+export {
+  osType,
+  getSessionContext,
+  resetSessionContext,
+  getCurrentSessionView,
+  getClient,
+  getDeviceFingerprint,
+  ensureAnonymousSession,
+  createLicenseManager,
+  type LianXiaIdentity,
+  type OsType,
+  type SessionContext,
+  type DeviceFingerprint,
+} from './session'
 export {
   registerAnonymousFlow,
   readAccountStatus,
+  getAnonUser,
+  getCachedProfile,
   refreshProfile,
   oauthAuthorizeUrl,
   oauthCallback,
   logout,
   emptyStatus,
-  attachStoredToken,
   LIANXIA_SETTING_ANON_USER,
-  LIANXIA_SETTING_OAUTH_TOKEN,
   LIANXIA_SETTING_USER_PROFILE,
   type AccountStatus,
+  type AnonymousUser,
   type UserProfile,
   type AuthStore,
 } from './auth'
 export {
-  verifyLicenseSignature,
-  isRevoked,
-  canonicalLicenseMessage,
   resolveLicenseStatus,
   evaluateLicense,
   currentLicenseView,
@@ -38,7 +50,6 @@ export {
   coreFeatureAllowed,
   coreFeatureBlockReason,
   LIANXIA_SETTING_LICENSE,
-  LIANXIA_SETTING_CRL,
   type CachedLicense,
   type LicenseStatus,
   type LicenseStatusView,
@@ -61,4 +72,5 @@ export {
   type UpgradeSource,
   type CachedUpgrade,
   type UpgradeStatusView,
+  type UpgradeCheckResult,
 } from './upgrade'

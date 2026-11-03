@@ -31,7 +31,8 @@ import { error as L_error, info as L_info } from '../shared/logger'
 /** Keys whose values must be encrypted at rest. */
 export const SECRET_KEYS = new Set<string>([
   'ai_credentials', // per-provider AI credentials (apiKey + baseUrl), JSON string
-  'lianxia_oauth_token', // LianXia anonymous/OAuth bearer token (access + refresh) — encrypted at rest
+  // LianXia session/license state is owned by the SDK core (keychain + its own
+  // app-data dir) — deliberately NOT persisted in the app DB (Phase C).
   // Add vendor tokens/cookies here as they are persisted, e.g.:
   // 'vendor_gpt_token', 'vendor_deepseek_token',
 ])

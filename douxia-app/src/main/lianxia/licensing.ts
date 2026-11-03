@@ -1,68 +1,53 @@
 /**
- * lianxia/licensing.ts — LianXia license management (Phase 3).
+ * lianxia/licensing.ts — LianXia license state (Phase 3).
  *
- * Implements the Layer-1 anonymous-trial → offline-verified license flow
- * (see docs/engineering/module/lianxia-integration.md §2.3, §2.4, Phase 3):
+ * The SDK core owns the licensing pipeline now (D1): HTTP, Ed25519 verification
+ * against the trust set, CRL evaluation, offline grace and persistence. This
+ * module is the app-side facade the renderer/IPC consume:
  *
- *  - `anonymousTrialCheck` (network) fetches the current license result and the
- *    platform CRL; both are cached in settings (non-secret) so the app stays
- *    fully usable offline.
- *  - Offline **Ed25519 verification** (`verifyLicenseSignature`) proves a license
- *    was issued by the platform (public key is the packed-in `publicKeyHex`);
- *    the canonical message + `+00:00` UTC trial normalization exactly match the
- *    LianXia SDK (`sdk/ts/src/licensing.ts`).
- *  - `isRevoked` + the cached CRL locally reject revoked licenses without a
- *    network round-trip.
+ *  - **Online** — `refreshLicense` requests the anonymous trial through
+ *    `LicenseManager.trialCheck`, the core's fail-closed, Ed25519-verified path
+ *    (TODO-031). The app trusts `LicenseView.signatureVerified` instead of
+ *    re-verifying with only the baked key (a rotated key lives in the core
+ *    keychain cache and would falsely fail a baked-only check — same reasoning
+ *    as FaXia's `verifyLicenseGate`).
+ *  - **Offline** — when the network check fails, `LicenseManager.restore()` +
+ *    `evaluate()` judge the persisted license + cached CRL locally; a verified
+ *    `trial`/`active` verdict is cached so the app keeps working offline. The
+ *    core's grace verdict cannot keep a *lapsed* term open (an `allowed`
+ *    verdict on an already-expired entitlement is discarded, as in FaXia).
  *  - `evaluateLicense` resolves a final status (`trial|active|expired|revoked|
- *    invalid|none`) and a `coreFeatureAllowed` gate primitive for P3-2. Gate
- *    enforcement is intentionally NOT wired into shared vendor handlers — the
- *    renderer reads this status and disables license-restricted actions.
- *  - `activateLicense` redeems an activation key code for a formal license.
+ *    invalid|none`) and `coreFeatureAllowed` / `coreFeatureBlockReason` remain
+ *    the gate primitives (Phase E wires them into the UI).
+ *  - `activateLicense` redeems an activation key code through the core.
  *
- * Security: this module NEVER holds app_secret (D1). Licenses/CRL are cached
- * in plain settings (non-sensitive), while the OAuth bearer token that anchors
- * entitlement stays in secretStore (see auth.ts). Signature verification is
- * dependency-free (Node `crypto` ed25519), fail-closed: any malformed sig/key
- * is treated as an invalid license.
+ * Security: this module NEVER holds app_secret (D1). The cache stores only
+ * public license metadata (status/expiry); the signature itself stays in the
+ * core's own storage.
  */
-import { createPublicKey, verify as edVerify } from 'crypto'
+import type { LicenseView } from '@lianxia/sdk'
 import { info, warn } from '../../shared/logger'
-import type { LianXiaClient } from './client'
+import {
+  createLicenseManager,
+  getDeviceFingerprint,
+  type LianXiaIdentity,
+} from './session'
 
-/** Cached license settings key (non-secret — only signature/status/expiry). */
+/** Cached license settings key (non-secret — only status/expiry metadata). */
 export const LIANXIA_SETTING_LICENSE = 'lianxia_license'
-/** Cached CRL settings key (non-secret — public revocation list). */
-export const LIANXIA_SETTING_CRL = 'lianxia_crl'
 
 /** Final license status the renderer/the gate consume. */
 export type LicenseStatus = 'trial' | 'active' | 'expired' | 'revoked' | 'invalid' | 'none'
 
-/** Raw license result returned by LianXia (mirrors the SDK `LicenseCheckResult`). */
+/** Persisted license snapshot (mirrors the SDK trial response, offline-restorable). */
 export interface LicenseCheckResult {
   license_id?: string
   status: string
   trial_expires_at?: string
+  official_expires_at?: string
   remaining_days?: number
-  license_signature?: string
-  message?: string
-}
-
-/** Certificate Revocation List cache (mirrors the SDK `CrlData`). */
-export interface CrlData {
-  app_id: string
-  entries: Array<{ license_id: string; revoked_at: string; reason?: string }>
-  generated_at: string
-}
-
-/** Result of an activation-key redemption. */
-export interface ActivateResult {
-  license_id?: string
-  status: string
-  trial_expires_at?: string
-  remaining_days?: number
-  activated_at?: string
-  license_signature?: string
-  message: string
+  /** True when the SDK judged the state within its offline grace window. */
+  offline_grace?: boolean
 }
 
 /** Persisted license cache blob (offline-restorable). */
@@ -101,93 +86,53 @@ const STATUS_REASON: Record<LicenseStatus, string> = {
 }
 
 /**
- * Build the canonical message signed by the platform. MUST match the LianXia
- * SDK exactly: `${licenseId}|${appId}|${status}|${canonicalTrial}|${fingerprint}`,
- * where the trial timestamp's trailing `Z` is re-rendered as `+00:00` (chrono
- * `to_rfc3339` form the server signs with). See sdk/ts/src/licensing.ts.
+ * True when an ISO-8601 expiry denotes a term that has already ended. A
+ * present-but-unparseable expiry counts as ended (fail-closed: a cache we
+ * cannot judge must not keep unlocking features).
  */
-export function canonicalLicenseMessage(params: {
-  licenseId: string
-  appId: string
-  status: string
-  trialExpiresAt?: string
-  fingerprint: string
-}): string {
-  const trial = params.trialExpiresAt || 'none'
-  const canonicalTrial = trial.replace(/[zZ]$/, '+00:00')
-  return `${params.licenseId}|${params.appId}|${params.status}|${canonicalTrial}|${params.fingerprint}`
-}
-
-/** Wrap a raw Ed25519 public key (32 bytes) into SubjectPublicKeyInfo DER. */
-function spkiEd25519(rawPub: Buffer): Buffer {
-  // DER SPKI prefix for algorithm 1.3.101.112 (id-Ed25519).
-  return Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), rawPub])
+function termEnded(expiry: string | undefined, now: Date): boolean {
+  if (!expiry) return false
+  const ms = new Date(expiry).getTime()
+  if (Number.isNaN(ms)) return true
+  return ms <= now.getTime()
 }
 
 /**
- * Verify an Ed25519 license signature offline. Dependency-free (Node crypto).
- * Fail-closed: wrong lengths / malformed input / any throw → `false`.
- * @param params license fields (fingerprint = stable device_id for trial checks)
- * @param signatureHex hex Ed25519 signature (64 bytes)
- * @param publicKeyHex hex platform Ed25519 public key (32 bytes)
- */
-export async function verifyLicenseSignature(
-  params: { licenseId: string; appId: string; status: string; trialExpiresAt?: string; fingerprint: string },
-  signatureHex: string,
-  publicKeyHex: string,
-): Promise<boolean> {
-  try {
-    const pubRaw = Buffer.from(publicKeyHex || '', 'hex')
-    const sig = Buffer.from(signatureHex || '', 'hex')
-    if (pubRaw.length !== 32 || sig.length !== 64) return false
-    const msg = Buffer.from(canonicalLicenseMessage(params), 'utf8')
-    const key = createPublicKey({ key: spkiEd25519(pubRaw), format: 'der', type: 'spki' })
-    // Ed25519 uses a fixed internal SHA-512; pass `null` (a named digest, e.g.
-    // 'ed25519', raises ERR_CRYPTO_INVALID_DIGEST).
-    return edVerify(null, msg, key, sig)
-  } catch {
-    return false
-  }
-}
-
-/** Offline check whether a license_id appears in the CRL. */
-export function isRevoked(crl: CrlData | null, licenseId: string): boolean {
-  return !!crl && crl.entries.some((e) => e.license_id === licenseId)
-}
-
-/**
- * Resolve the final status against the (already-verified) cached result and CRL,
- * offline. Signature verification happens at refresh time and is stored in the
- * cache; here we only apply expiry + revocation logic.
+ * Resolve the final status from the cached (already core-verified) snapshot,
+ * offline. Revocation wins first (security does not bend offline), then an
+ * unverified signature is fail-closed (`invalid`), then expiry is applied to
+ * the advertised status — including the **official** expiry of an active
+ * license, so a stale cache cannot stay unlocked past the paid term.
  */
 export function resolveLicenseStatus(
   cached: CachedLicense | null,
-  crl: CrlData | null,
   now: Date = new Date(),
 ): LicenseStatus {
   if (!cached) return 'none'
-  const { result, verified } = cached
-  const licenseId = result.license_id
-  if (licenseId && isRevoked(crl, licenseId)) return 'revoked'
-  if (!verified) return 'invalid'
-  if (result.status === 'active') return 'active'
-  if (result.status === 'trial') {
-    const expiry = result.trial_expires_at
-    if (expiry && new Date(expiry).getTime() <= now.getTime()) return 'expired'
-    return 'trial'
+  if (cached.result.status === 'revoked') return 'revoked'
+  if (!cached.verified) return 'invalid'
+  switch (cached.result.status) {
+    case 'active':
+      return termEnded(cached.result.official_expires_at, now) ? 'expired' : 'active'
+    case 'trial':
+      return termEnded(cached.result.trial_expires_at, now) ? 'expired' : 'trial'
+    case 'expired':
+      return 'expired'
+    case 'none':
+      return 'none'
+    default:
+      // `unknown` (and anything the core may add later) must never present as
+      // a working license.
+      return 'invalid'
   }
-  return 'invalid'
 }
 
 /** Human reason + gate for a resolved status. */
 export function evaluateLicense(
   cached: CachedLicense | null,
-  crl: CrlData | null,
   now: Date = new Date(),
 ): LicenseStatusView {
-  const status = resolveLicenseStatus(cached, crl, now)
-  const licenseId = cached?.result.license_id ?? null
-  const revoked = !!licenseId && isRevoked(crl, licenseId)
+  const status = resolveLicenseStatus(cached, now)
   let remainingDays: number | null = null
   if (cached?.result.remaining_days != null) remainingDays = cached.result.remaining_days
   else if (cached?.result.status === 'trial' && cached.result.trial_expires_at) {
@@ -199,14 +144,14 @@ export function evaluateLicense(
     allowed: coreFeatureAllowed(status),
     reason: STATUS_REASON[status],
     verified: cached?.verified ?? false,
-    revoked,
+    revoked: status === 'revoked',
     trialExpiresAt: cached?.result.trial_expires_at ?? null,
     remainingDays,
-    licenseId,
+    licenseId: cached?.result.license_id ?? null,
   }
 }
 
-/** Settings accessor for the (non-secret) license/CRL caches. */
+/** Settings accessor for the (non-secret) license cache. */
 export interface SettingsLike {
   get(key: string): string | null
   set(key: string, value: string): void
@@ -226,16 +171,11 @@ export function getCachedLicense(settings: SettingsLike): CachedLicense | null {
   return parseJson<CachedLicense>(settings.get(LIANXIA_SETTING_LICENSE))
 }
 
-/** Read the cached CRL (may be absent pre-first-fetch). */
-export function getCachedCrl(settings: SettingsLike): CrlData | null {
-  return parseJson<CrlData>(settings.get(LIANXIA_SETTING_CRL))
-}
-
 /**
  * Offline license status read (no network) for the renderer / startup.
  */
 export function currentLicenseView(settings: SettingsLike, now: Date = new Date()): LicenseStatusView {
-  return evaluateLicense(getCachedLicense(settings), getCachedCrl(settings), now)
+  return evaluateLicense(getCachedLicense(settings), now)
 }
 
 /**
@@ -254,110 +194,195 @@ export function coreFeatureBlockReason(settings: SettingsLike, now: Date = new D
   return null
 }
 
+/** Cache a core verdict read as a `LicenseView` (offline restore path). */
+function cacheFromView(view: LicenseView, licenseId?: string): CachedLicense {
+  return {
+    result: {
+      license_id: licenseId,
+      status: view.status,
+      trial_expires_at: view.trialExpiresAt ?? undefined,
+      official_expires_at: view.officialExpiresAt ?? undefined,
+      remaining_days: view.remainingDays ?? undefined,
+      offline_grace: view.offlineGrace,
+    },
+    // `signatureVerified` is the core's offline Ed25519 verdict; an unverified
+    // cache must never count as a usable license (fail-closed in resolve).
+    verified: view.signatureVerified,
+    checked_at: new Date().toISOString(),
+  }
+}
+
 /**
- * Refresh the license + CRL from LianXia, verify the returned license signature
- * offline, cache everything, and return the resolved view. Best-effort: any
- * network/verify failure keeps the previous cache and returns the offline view.
- * @param client may be `null` when unprovisioned — degrades to offline view.
- * @param deviceId stable device fingerprint (anchors trial entitlement)
- * @param appId app id (signed field + CRL slug)
- * @param publicKeyHex platform Ed25519 pubkey for offline verification
- * @param attachToken optional callback to bind the anonymous/OAuth bearer
+ * Offline verdict from the core's persisted license + cached CRL (the same
+ * `restore()` → `evaluate()` → `getView()` pipeline FaXia uses). Returns the
+ * cached blob for a definite local verdict only:
+ *  - `allowed` ⇒ a **verified** `trial`/`active` view. Anything else (an
+ *    unverified signature, or an `allowed` grace verdict on an already-`expired`
+ *    term) is not a usable license and yields `null`, so grace can never extend
+ *    a lapsed entitlement.
+ *  - denied with `license_expired` / `license_revoked` ⇒ that definite verdict
+ *    is cached (security and expiry do not bend offline).
+ * `null` for `not_found` / `forbidden` / `server` — the caller keeps its
+ * previous cache rather than inventing a state.
+ */
+async function restoreOfflineLicense(identity: LianXiaIdentity, fingerprint: string): Promise<CachedLicense | null> {
+  const manager = createLicenseManager(identity, fingerprint)
+  if (!manager) return null
+  try {
+    if (!(await manager.restore())) return null
+    const verdict = await manager.evaluate()
+    const view = manager.getView()
+    if (verdict.allowed) {
+      if (!view.signatureVerified) return null
+      if (view.status !== 'trial' && view.status !== 'active') return null
+      return cacheFromView(view)
+    }
+    // A revocation verdict is respected even without a signature (fail-closed).
+    if (verdict.reason === 'license_revoked') {
+      if (view.status === 'none' || view.status === 'unknown') return null
+      return cacheFromView(view)
+    }
+    // An expiry the core could not verify must not overwrite a known-good cache
+    // (it would otherwise surface as `invalid`, which the gate lets through).
+    if (verdict.reason === 'license_expired') {
+      if (!view.signatureVerified) return null
+      if (view.status === 'none' || view.status === 'unknown') return null
+      return cacheFromView(view)
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A refresh must never downgrade a verified active license to a weaker state.
+ * An anonymous trial check that does not know about a redeemed key reports
+ * `trial`/`none`/unverified, or even `expired` **based on the trial's own
+ * expiry** — none of those may revoke a paid entitlement. A real downgrade must
+ * come with the official term having ended (or a `revoked` verdict).
+ */
+const NON_DOWNGRADING: ReadonlySet<LicenseStatus> = new Set(['trial', 'none', 'invalid'])
+
+function keepsPreviousActive(previous: CachedLicense | null, fresh: CachedLicense, now = new Date()): boolean {
+  if (!previous) return false
+  if (resolveLicenseStatus(previous, now) !== 'active') return false
+  const freshStatus = resolveLicenseStatus(fresh, now)
+  if (NON_DOWNGRADING.has(freshStatus)) return true
+  // Trial-only expiry: no official term ⇒ not a downgrade of a paid license.
+  if (freshStatus === 'expired' && !fresh.result.official_expires_at) return true
+  return false
+}
+
+/**
+ * Refresh the license from LianXia, cache the result and return the resolved
+ * view. Best-effort: any network failure falls back to the core's offline
+ * verdict, then to the previous cache.
+ *
+ * The trial goes through `LicenseManager.trialCheck`, the core's FAIL-CLOSED,
+ * Ed25519-verified path (TODO-031) — never `client.anonymousTrialCheck`, whose
+ * response the core does not verify. The cached `verified` flag is therefore
+ * the core's verdict, not the mere presence of a signature.
+ *
+ * @throws SliderRequiredError when the server escalates to a slider CAPTCHA
+ *         (Phase E solves it; the next refresh resumes normally).
+ * @param identity `null` when unprovisioned — degrades to the offline view.
  */
 export async function refreshLicense(
-  client: LianXiaClient | null,
+  identity: LianXiaIdentity | null,
   settings: SettingsLike,
-  device: { device_id: string },
-  appId: string,
-  publicKeyHex: string,
-  attachToken?: (c: LianXiaClient) => void,
 ): Promise<LicenseStatusView> {
-  if (!client) {
-    warn('lianxia', '[lianxia] license refresh skipped: app not provisioned (no client)')
+  if (!identity) {
+    warn('lianxia', '[lianxia] license refresh skipped: app not provisioned')
     return currentLicenseView(settings)
   }
-  attachToken?.(client)
+  const device = await getDeviceFingerprint(identity)
+  if (!device) {
+    warn('lianxia', '[lianxia] license refresh skipped: SDK session unavailable')
+    return currentLicenseView(settings)
+  }
+  const manager = createLicenseManager(identity, device.fingerprint)
+  if (!manager) {
+    warn('lianxia', '[lianxia] license refresh skipped: license manager unavailable')
+    return currentLicenseView(settings)
+  }
   try {
-    const crl = await client.getCrl(appId)
-    settings.set(LIANXIA_SETTING_CRL, JSON.stringify(crl))
-
-    const result = await client.anonymousTrialCheck(device.device_id)
-    const reqAppId = appId || crl.app_id
-
-    let verified = false
-    let candidate = result
-    // A returned signature must verify against the platform key offline.
-    if (result.license_signature && publicKeyHex) {
-      verified = await verifyLicenseSignature(
-        {
-          licenseId: result.license_id ?? '',
-          appId: reqAppId,
-          status: result.status,
-          trialExpiresAt: result.trial_expires_at,
-          fingerprint: device.device_id,
-        },
-        result.license_signature,
-        publicKeyHex,
-      )
+    const view = await manager.trialCheck(device.fingerprint)
+    const previous = getCachedLicense(settings)
+    // The SDK view carries no license id; keep the previously known one so the
+    // 许可证 panel does not lose it on refresh.
+    const fresh = cacheFromView(view, previous?.result.license_id)
+    // Never let a plain trial/none/unverified answer overwrite a verified
+    // `active` cache: a fresh trial check must not revoke a paid entitlement.
+    // Definite downgrades (expired / revoked) still win.
+    if (keepsPreviousActive(previous, fresh)) {
+      info('lianxia', '[lianxia] license refresh kept verified active cache', {
+        fresh_status: fresh.result.status,
+      })
+      return evaluateLicense(previous)
     }
-    const cached: CachedLicense = { result: candidate, verified, checked_at: new Date().toISOString() }
-    settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(cached))
+    settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(fresh))
     info('lianxia', '[lianxia] license refreshed', {
-      status: result.status,
-      verified,
-      revoked: isRevoked(crl, result.license_id ?? ''),
+      status: view.status,
+      verified: fresh.verified,
     })
-    return evaluateLicense(cached, crl, new Date())
-  } catch (err: any) {
+    return evaluateLicense(fresh)
+  } catch (err: unknown) {
+    const name = err instanceof Error ? err.name : ''
+    if (name === 'SliderRequiredError') {
+      info('lianxia', '[lianxia] slider challenge required (license trial)')
+      throw err
+    }
+    const offline = await restoreOfflineLicense(identity, device.fingerprint)
+    if (offline) {
+      const previous = getCachedLicense(settings)
+      if (keepsPreviousActive(previous, offline)) {
+        info('lianxia', '[lianxia] offline verdict kept verified active cache', {
+          offline_status: offline.result.status,
+        })
+        return evaluateLicense(previous)
+      }
+      if (!offline.result.license_id && previous?.result.license_id) {
+        offline.result.license_id = previous.result.license_id
+      }
+      settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(offline))
+      info('lianxia', '[lianxia] license verdict derived offline (cache)', {
+        status: offline.result.status,
+        verified: offline.verified,
+      })
+      return evaluateLicense(offline)
+    }
     warn('lianxia', '[lianxia] license refresh failed (offline cache retained)', {
-      error: err?.message ?? String(err),
+      error: err instanceof Error ? err.message : String(err),
     })
     return currentLicenseView(settings)
   }
 }
 
 /**
- * Redeem an activation key code for a formal license (online). On success the
- * returned signed license is cached and reverified offline like the trial flow.
- * @throws when unprovisioned or the server rejects the redemption (caller
- *         surfaces the message to the UI).
+ * Redeem an activation key code for a formal license (online). The core
+ * verifies + persists the returned license, so its view is authoritative and
+ * cached directly; the refresh downgrade guard keeps a later anonymous trial
+ * check from overwriting it.
+ * @throws when unprovisioned or the core rejects the redemption (the IPC
+ *         handler surfaces the message to the UI).
  */
 export async function activateLicense(
-  client: LianXiaClient | null,
+  identity: LianXiaIdentity | null,
   settings: SettingsLike,
-  device: { device_id: string },
-  appId: string,
-  publicKeyHex: string,
   keyCode: string,
-  attachToken?: (c: LianXiaClient) => void,
 ): Promise<LicenseStatusView> {
-  if (!client) throw new Error('lianxia: app not provisioned (no app_id)')
-  attachToken?.(client)
-  const res = await client.activateLicense(device.device_id, keyCode)
-
-  let verified = false
-  if (res.license_signature && publicKeyHex) {
-    verified = await verifyLicenseSignature(
-      {
-        licenseId: res.license_id ?? '',
-        appId,
-        status: res.status,
-        fingerprint: device.device_id,
-      },
-      res.license_signature,
-      publicKeyHex,
-    )
-  }
-  const result: LicenseCheckResult = {
-    license_id: res.license_id,
-    status: res.status,
-    trial_expires_at: res.trial_expires_at,
-    remaining_days: res.remaining_days,
-    license_signature: res.license_signature,
-    message: res.message,
-  }
-  const cached: CachedLicense = { result, verified, checked_at: new Date().toISOString() }
+  if (!identity) throw new Error('lianxia: app not provisioned (no app_id)')
+  const device = await getDeviceFingerprint(identity)
+  if (!device) throw new Error('lianxia: device identity unavailable')
+  const manager = createLicenseManager(identity, device.fingerprint)
+  if (!manager) throw new Error('lianxia: app not provisioned (no app_id)')
+  const view = await manager.activate(keyCode)
+  const cached = cacheFromView(view, getCachedLicense(settings)?.result.license_id)
   settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(cached))
-  info('lianxia', '[lianxia] activation processed', { status: res.status, verified })
-  return evaluateLicense(cached, getCachedCrl(settings), new Date())
+  info('lianxia', '[lianxia] activation processed', {
+    status: view.status,
+    verified: view.signatureVerified,
+  })
+  return evaluateLicense(cached)
 }

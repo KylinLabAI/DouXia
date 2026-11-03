@@ -1,9 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { generateKeyPairSync, sign } from 'crypto'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
-  canonicalLicenseMessage,
-  verifyLicenseSignature,
-  isRevoked,
   resolveLicenseStatus,
   evaluateLicense,
   currentLicenseView,
@@ -12,35 +8,30 @@ import {
   activateLicense,
   coreFeatureAllowed,
   LIANXIA_SETTING_LICENSE,
-  LIANXIA_SETTING_CRL,
   type CachedLicense,
-  type CrlData,
   type LicenseCheckResult,
 } from '../src/main/lianxia/licensing'
-import type { LianXiaClient } from '../src/main/lianxia/client'
+import type { LianXiaIdentity } from '../src/main/lianxia/session'
 
 /**
- * LianXia Phase 3 — pure-unit coverage for offline Ed25519 verification, CRL
- * revocation, status evaluation, and cache/activation flows. Pure/injected so
- * it runs in plain vitest without Electron.
+ * LianXia Phase 3 — coverage for the SDK-backed licensing facade: status
+ * evaluation, the renderer-safe view, the core-feature gate, and the
+ * refresh/activate delegation (SDK session mocked; the real core is native).
  */
+vi.mock('../src/main/lianxia/session', () => ({
+  getDeviceFingerprint: vi.fn(),
+  createLicenseManager: vi.fn(),
+}))
 
-const APP_ID = 'app-lx-1'
+import * as session from '../src/main/lianxia/session'
 
-/** Mint an Ed25519 keypair + helpers using Node's crypto (dependency-free like the impl). */
-function makeKeyPair() {
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
-  // SPKI DER: last 32 bytes are the raw Ed25519 public key.
-  const spki = publicKey.export({ format: 'der', type: 'spki' }) as Buffer
-  const pubHex = spki.subarray(spki.length - 32).toString('hex')
-  return { publicKey, privateKey, pubHex }
+const ID: LianXiaIdentity = {
+  baseUrl: 'https://fake.example/api/v1',
+  appId: 'app-lx-1',
+  publicKeyHex: 'a',
+  appSlug: 'douxia',
 }
-
-/** Sign a canonical list of license fields; returns hex sig over the canonical message. */
-function signLicense(keyPair: ReturnType<typeof makeKeyPair>, params: { licenseId: string; status: string; trialExpiresAt?: string }) {
-  const msg = Buffer.from(canonicalLicenseMessage({ ...params, appId: APP_ID, fingerprint: 'dev-1' }), 'utf8')
-  return sign(null, msg, keyPair.privateKey).toString('hex')
-}
+const DEVICE = { deviceSn: 'sn-1', fingerprint: 'lx1-macos-sn-1', storageKind: 'keychain' as const }
 
 class StubSettings {
   map = new Map<string, string>()
@@ -52,179 +43,324 @@ class StubSettings {
   }
 }
 
-class FakeClient {
-  crl: CrlData = { app_id: APP_ID, entries: [], generated_at: new Date().toISOString() }
-  result: LicenseCheckResult = { license_id: 'lic-1', status: 'trial', trial_expires_at: '2099-01-01T00:00:00Z', remaining_days: 365, license_signature: '' }
-  activateRes: any = undefined
-  calls: string[] = []
-
-  async getCrl(): Promise<CrlData> {
-    this.calls.push('getCrl')
-    return this.crl
-  }
-  async anonymousTrialCheck(): Promise<LicenseCheckResult> {
-    this.calls.push('trialCheck')
-    return this.result
-  }
-  async activateLicense(_fp: string, _code: string): Promise<any> {
-    this.calls.push('activate')
-    return this.activateRes
-  }
+const mocked = session as unknown as {
+  getDeviceFingerprint: ReturnType<typeof vi.fn>
+  createLicenseManager: ReturnType<typeof vi.fn>
 }
 
-describe('lianxia canonical message', () => {
-  it('normalizes a trailing Z to +00:00 (server chrono to_rfc3339 signed form)', () => {
-    const msg = canonicalLicenseMessage({
-      licenseId: 'lic-1',
-      appId: 'app-x',
-      status: 'trial',
-      trialExpiresAt: '2026-09-02T12:00:00Z',
-      fingerprint: 'fp',
-    })
-    expect(msg).toBe('lic-1|app-x|trial|2026-09-02T12:00:00+00:00|fp')
-  })
-
-  it('defaults a missing trial timestamp to "none"', () => {
-    const msg = canonicalLicenseMessage({ licenseId: 'lic-1', appId: 'app-x', status: 'active', fingerprint: 'fp' })
-    expect(msg).toContain('|none|')
-  })
-})
-
-describe('lianxia offline Ed25519 verification', () => {
-  const kp = makeKeyPair()
-
-  it('accepts a valid platform signature', async () => {
-    const sig = signLicense(kp, { licenseId: 'lic-1', status: 'trial', trialExpiresAt: '2099-01-01T00:00:00Z' })
-    const ok = await verifyLicenseSignature(
-      { licenseId: 'lic-1', appId: APP_ID, status: 'trial', trialExpiresAt: '2099-01-01T00:00:00Z', fingerprint: 'dev-1' },
-      sig,
-      kp.pubHex,
-    )
-    expect(ok).toBe(true)
-  })
-
-  it('rejects a signature over tampered fields', async () => {
-    const sig = signLicense(kp, { licenseId: 'lic-1', status: 'trial', trialExpiresAt: '2099-01-01T00:00:00Z' })
-    const ok = await verifyLicenseSignature(
-      { licenseId: 'lic-1', appId: APP_ID, status: 'active', trialExpiresAt: '2099-01-01T00:00:00Z', fingerprint: 'dev-1' },
-      sig,
-      kp.pubHex,
-    )
-    expect(ok).toBe(false)
-  })
-
-  it('is fail-closed on malformed signature / key / missing pubkey', async () => {
-    expect(await verifyLicenseSignature({ licenseId: 'a', appId: APP_ID, status: 'trial', fingerprint: 'd' }, 'abcd', kp.pubHex)).toBe(false)
-    expect(await verifyLicenseSignature({ licenseId: 'a', appId: APP_ID, status: 'trial', fingerprint: 'd' }, kp.pubHex.length ? '00'.repeat(64) : 'x', '')).toBe(false)
-    expect(await verifyLicenseSignature({ licenseId: 'a', appId: APP_ID, status: 'trial', fingerprint: 'd' }, '', kp.pubHex)).toBe(false)
-  })
-})
-
-describe('lianxia CRL revocation', () => {
-  it('flags a license_id present in the CRL', () => {
-    const crl: CrlData = { app_id: APP_ID, entries: [{ license_id: 'lic-bad', revoked_at: new Date().toISOString() }], generated_at: new Date().toISOString() }
-    expect(isRevoked(crl, 'lic-bad')).toBe(true)
-    expect(isRevoked(crl, 'lic-ok')).toBe(false)
-    expect(isRevoked(null, 'lic-ok')).toBe(false)
-  })
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocked.getDeviceFingerprint.mockResolvedValue(null)
+  mocked.createLicenseManager.mockReturnValue(null)
 })
 
 describe('lianxia status evaluation', () => {
   const now = new Date('2026-09-02T00:00:00Z')
 
   function cached(over: Partial<LicenseCheckResult>): CachedLicense {
-    return { result: { license_id: 'lic-1', status: 'trial', trial_expires_at: '2099-01-01T00:00:00Z', ...over }, verified: true, checked_at: now.toISOString() }
+    return {
+      result: { license_id: 'lic-1', status: 'trial', trial_expires_at: '2099-01-01T00:00:00Z', ...over },
+      verified: true,
+      checked_at: now.toISOString(),
+    }
   }
 
-  it('trial → active status mapping', () => {
-    expect(resolveLicenseStatus(cached({ status: 'active' }), null, now)).toBe('active')
-    expect(resolveLicenseStatus(cached({ status: 'trial' }), null, now)).toBe('trial')
+  it('maps the SDK statuses onto the product status', () => {
+    expect(resolveLicenseStatus(cached({ status: 'active' }), now)).toBe('active')
+    expect(resolveLicenseStatus(cached({ status: 'trial' }), now)).toBe('trial')
+    expect(resolveLicenseStatus(cached({ status: 'expired' }), now)).toBe('expired')
+    expect(resolveLicenseStatus(cached({ status: 'revoked' }), now)).toBe('revoked')
+  })
+
+  it('expires an active license whose official term has ended (fail-closed)', () => {
+    const expired = cached({ status: 'active', official_expires_at: '2026-08-01T00:00:00Z' })
+    expect(resolveLicenseStatus(expired, now)).toBe('expired')
+    const unparseable = cached({ status: 'active', official_expires_at: 'not-a-date' })
+    expect(resolveLicenseStatus(unparseable, now)).toBe('expired')
+    const current = cached({ status: 'active', official_expires_at: '2099-01-01T00:00:00Z' })
+    expect(resolveLicenseStatus(current, now)).toBe('active')
   })
 
   it('flags an expired trial offline', () => {
     const c = cached({ status: 'trial', trial_expires_at: '2020-01-01T00:00:00Z' })
-    expect(resolveLicenseStatus(c, null, now)).toBe('expired')
+    expect(resolveLicenseStatus(c, now)).toBe('expired')
     expect(coreFeatureAllowed('expired')).toBe(false)
   })
 
   it('inverts verified=false to invalid (security: unverifiable ⇒ reject)', () => {
-    expect(resolveLicenseStatus({ result: cached({}).result, verified: false, checked_at: now.toISOString() }, null, now)).toBe('invalid')
+    const c: CachedLicense = { result: cached({}).result, verified: false, checked_at: now.toISOString() }
+    expect(resolveLicenseStatus(c, now)).toBe('invalid')
+  })
+
+  it('maps the SDK `unknown` status to invalid, never to a usable license', () => {
+    expect(resolveLicenseStatus(cached({ status: 'unknown' }), now)).toBe('invalid')
   })
 
   it('none when nothing is cached', () => {
-    expect(resolveLicenseStatus(null, null, now)).toBe('none')
+    expect(resolveLicenseStatus(null, now)).toBe('none')
     expect(currentLicenseView(new StubSettings()).status).toBe('none')
   })
 
-  it('revoked beats everything when the id is in the CRL', () => {
-    const crl: CrlData = { app_id: APP_ID, entries: [{ license_id: 'lic-1', revoked_at: now.toISOString() }], generated_at: now.toISOString() }
-    expect(resolveLicenseStatus(cached({ status: 'active' }), crl, now)).toBe('revoked')
-    const view = evaluateLicense(cached({ status: 'active' }), crl, now)
+  it('revocation beats everything', () => {
+    const view = evaluateLicense(cached({ status: 'revoked' }), now)
     expect(view.status).toBe('revoked')
     expect(view.revoked).toBe(true)
     expect(view.allowed).toBe(false)
   })
 
   it('exposes remaining days / expiry to the renderer view', () => {
-    const view = evaluateLicense(cached({ status: 'trial', remaining_days: 9 }), null, now)
+    const view = evaluateLicense(cached({ status: 'trial', remaining_days: 9 }), now)
     expect(view.status).toBe('trial')
     expect(view.allowed).toBe(true)
     expect(view.remainingDays).toBe(9)
     expect(view.trialExpiresAt).toBe('2099-01-01T00:00:00Z')
     expect(view.licenseId).toBe('lic-1')
   })
+
+  it('derives remaining days offline when the cache has no count', () => {
+    const view = evaluateLicense(cached({ status: 'trial', trial_expires_at: '2026-09-12T00:00:00Z' }), now)
+    expect(view.remainingDays).toBe(10)
+  })
 })
 
-describe('lianxia license refresh (cache + offline degrade)', () => {
-  const kp = makeKeyPair()
-
-  it('fetches CRL + trial, verifies signature, and caches the resolved view', async () => {
-    const client = new FakeClient() as unknown as LianXiaClient
-    const sig = signLicense(kp, { licenseId: 'lic-1', status: 'trial', trialExpiresAt: '2099-01-01T00:00:00Z' })
-    ;(client as any).result = { license_id: 'lic-1', status: 'trial', trial_expires_at: '2099-01-01T00:00:00Z', license_signature: sig }
+describe('lianxia license refresh', () => {
+  it('caches the core-verified trial result (verified = core verdict)', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => ({
+        status: 'trial',
+        signatureVerified: true,
+        offlineGrace: false,
+        trialExpiresAt: '2099-01-01T00:00:00Z',
+        remainingDays: 365,
+      })),
+    })
     const settings = new StubSettings()
-    const view = await refreshLicense(client, settings, { device_id: 'dev-1' }, APP_ID, kp.pubHex)
+    const view = await refreshLicense(ID, settings)
     expect(view.status).toBe('trial')
     expect(view.verified).toBe(true)
-    expect(settings.map.has(LIANXIA_SETTING_LICENSE)).toBe(true)
-    expect(settings.map.has(LIANXIA_SETTING_CRL)).toBe(true)
+    expect(settings.map.get(LIANXIA_SETTING_LICENSE)).toContain('"verified":true')
   })
 
-  it('remains offline (none/invalid) when there is no client and no cache', async () => {
+  it('fails closed when the core could not verify the trial signature', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => ({ status: 'trial', signatureVerified: false, offlineGrace: false })),
+    })
     const settings = new StubSettings()
-    const view = await refreshLicense(null, settings, { device_id: 'dev-1' }, APP_ID, kp.pubHex)
+    const view = await refreshLicense(ID, settings)
+    expect(view.verified).toBe(false)
+    expect(view.status).toBe('invalid')
+    expect(view.allowed).toBe(false)
+  })
+
+  it('does not downgrade a verified active cache to a plain trial', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => ({ status: 'trial', signatureVerified: true, offlineGrace: false })),
+    })
+    const settings = new StubSettings()
+    settings.set(
+      LIANXIA_SETTING_LICENSE,
+      JSON.stringify({
+        result: { license_id: 'lic-1', status: 'active', official_expires_at: '2099-01-01T00:00:00Z' },
+        verified: true,
+        checked_at: '2020-01-01',
+      }),
+    )
+    const view = await refreshLicense(ID, settings)
+    expect(view.status).toBe('active')
+    expect(settings.map.get(LIANXIA_SETTING_LICENSE)).toContain('"status":"active"')
+  })
+
+  it('does not downgrade an active cache on a trial-only expiry (paid key unknown to the trial check)', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      // A trial check that never learned about the redeemed key: its own trial
+      // window ended, so it reports `expired` with no official term.
+      trialCheck: vi.fn(async () => ({ status: 'expired', signatureVerified: true, offlineGrace: false })),
+    })
+    const settings = new StubSettings()
+    settings.set(
+      LIANXIA_SETTING_LICENSE,
+      JSON.stringify({
+        result: { license_id: 'lic-1', status: 'active', official_expires_at: '2099-01-01T00:00:00Z' },
+        verified: true,
+        checked_at: '2020-01-01',
+      }),
+    )
+    expect((await refreshLicense(ID, settings)).status).toBe('active')
+  })
+
+  it('keeps the verified active cache when the offline verdict is weaker', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(new Error('network down'))),
+      restore: vi.fn(async () => true),
+      evaluate: vi.fn(async () => ({ allowed: true })),
+      getView: vi.fn(() => ({ status: 'trial', signatureVerified: true, offlineGrace: true })),
+    })
+    const settings = new StubSettings()
+    settings.set(
+      LIANXIA_SETTING_LICENSE,
+      JSON.stringify({
+        result: { license_id: 'lic-1', status: 'active', official_expires_at: '2099-01-01T00:00:00Z' },
+        verified: true,
+        checked_at: '2020-01-01',
+      }),
+    )
+    expect((await refreshLicense(ID, settings)).status).toBe('active')
+  })
+
+  it('does not cache an unverified expiry verdict over a known-good cache', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(new Error('network down'))),
+      restore: vi.fn(async () => true),
+      evaluate: vi.fn(async () => ({ allowed: false, reason: 'license_expired' })),
+      getView: vi.fn(() => ({ status: 'expired', signatureVerified: false, offlineGrace: false })),
+    })
+    const settings = new StubSettings()
+    settings.set(
+      LIANXIA_SETTING_LICENSE,
+      JSON.stringify({
+        result: { license_id: 'lic-1', status: 'active', official_expires_at: '2099-01-01T00:00:00Z' },
+        verified: true,
+        checked_at: '2020-01-01',
+      }),
+    )
+    expect((await refreshLicense(ID, settings)).status).toBe('active')
+  })
+
+  it('preserves the known license id when the offline verdict carries none', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(new Error('network down'))),
+      restore: vi.fn(async () => true),
+      evaluate: vi.fn(async () => ({ allowed: true })),
+      getView: vi.fn(() => ({
+        status: 'trial',
+        signatureVerified: true,
+        offlineGrace: true,
+        trialExpiresAt: '2099-01-01T00:00:00Z',
+      })),
+    })
+    const settings = new StubSettings()
+    settings.set(
+      LIANXIA_SETTING_LICENSE,
+      JSON.stringify({
+        result: { license_id: 'lic-1', status: 'trial', trial_expires_at: '2099-01-01T00:00:00Z' },
+        verified: true,
+        checked_at: '2020-01-01',
+      }),
+    )
+    const view = await refreshLicense(ID, settings)
+    expect(view.status).toBe('trial')
+    expect(view.licenseId).toBe('lic-1')
+  })
+
+  it('remains offline (none) when unprovisioned and no cache exists', async () => {
+    const settings = new StubSettings()
+    const view = await refreshLicense(null, settings)
     expect(view.status).toBe('none')
+    expect(settings.map.has(LIANXIA_SETTING_LICENSE)).toBe(false)
+    expect(mocked.getDeviceFingerprint).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the core offline verdict when the network check fails', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(new Error('network down'))),
+      restore: vi.fn(async () => true),
+      evaluate: vi.fn(async () => ({ allowed: true })),
+      getView: vi.fn(() => ({
+        status: 'active',
+        signatureVerified: true,
+        offlineGrace: true,
+        officialExpiresAt: '2099-01-01T00:00:00Z',
+      })),
+    })
+    const settings = new StubSettings()
+    const view = await refreshLicense(ID, settings)
+    expect(view.status).toBe('active')
+    expect(view.verified).toBe(true)
+    expect(settings.map.get(LIANXIA_SETTING_LICENSE)).toContain('active')
+  })
+
+  it('does not treat an allowed-but-unverified offline verdict as usable', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(new Error('network down'))),
+      restore: vi.fn(async () => true),
+      evaluate: vi.fn(async () => ({ allowed: true })),
+      getView: vi.fn(() => ({ status: 'active', signatureVerified: false, offlineGrace: true })),
+    })
+    const settings = new StubSettings()
+    expect((await refreshLicense(ID, settings)).status).toBe('none')
+  })
+
+  it('propagates a slider escalation instead of swallowing it into the cache', async () => {
+    const slider = Object.assign(new Error('slider challenge required'), { name: 'SliderRequiredError' })
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(slider)),
+      restore: vi.fn(async () => true),
+      evaluate: vi.fn(async () => ({ allowed: true })),
+      getView: vi.fn(() => ({ status: 'active', signatureVerified: true })),
+    })
+    const settings = new StubSettings()
+    await expect(refreshLicense(ID, settings)).rejects.toBe(slider)
+    // The escalation must not be mistaken for an offline verdict.
     expect(settings.map.has(LIANXIA_SETTING_LICENSE)).toBe(false)
   })
 
-  it('keeps the prior cache when a network refresh fails', async () => {
-    const client = new FakeClient() as unknown as LianXiaClient
-    ;(client as any).result = { license_id: 'lic-1', status: 'active' }
+  it('keeps the prior cache when neither the network nor the offline verdict answers', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(new Error('network down'))),
+      restore: vi.fn(async () => false),
+      evaluate: vi.fn(async () => ({ allowed: false, reason: 'not_found' })),
+      getView: vi.fn(() => ({ status: 'none', signatureVerified: false, offlineGrace: false })),
+    })
     const settings = new StubSettings()
-    settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify({ result: { license_id: 'lic-1', status: 'active' }, verified: true, checked_at: '2020-01-01' }))
-    ;(client as any).getCrl = () => Promise.reject(new Error('network down'))
-    const view = await refreshLicense(client, settings, { device_id: 'dev-1' }, APP_ID, kp.pubHex)
+    settings.set(
+      LIANXIA_SETTING_LICENSE,
+      JSON.stringify({ result: { license_id: 'lic-1', status: 'active' }, verified: true, checked_at: '2020-01-01' }),
+    )
+    const view = await refreshLicense(ID, settings)
     expect(view.status).toBe('active')
   })
 })
 
 describe('lianxia activation', () => {
-  const kp = makeKeyPair()
-
-  it('redeems a key code, verifies offline, and caches an active license', async () => {
-    const client = new FakeClient() as unknown as LianXiaClient
-    const sig = signLicense(kp, { licenseId: 'lic-paid', status: 'active' })
-    ;(client as any).activateRes = { license_id: 'lic-paid', status: 'active', license_signature: sig, message: 'ok' }
+  it('caches the core-verified activated license', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      activate: vi.fn(async () => ({
+        status: 'active',
+        signatureVerified: true,
+        offlineGrace: false,
+        officialExpiresAt: '2099-01-01T00:00:00Z',
+      })),
+    })
     const settings = new StubSettings()
-    const view = await activateLicense(client, settings, { device_id: 'dev-1' }, APP_ID, kp.pubHex, 'KEY-123')
+    const view = await activateLicense(ID, settings, 'KEY-123')
     expect(view.status).toBe('active')
     expect(view.allowed).toBe(true)
-    expect(settings.map.get(LIANXIA_SETTING_LICENSE)).toContain('lic-paid')
+    expect(settings.map.get(LIANXIA_SETTING_LICENSE)).toContain('active')
   })
 
   it('throws when the app is not provisioned', async () => {
     const settings = new StubSettings()
-    await expect(activateLicense(null, settings, { device_id: 'dev-1' }, APP_ID, '', 'KEY-1')).rejects.toThrow(/not provisioned/)
+    await expect(activateLicense(null, settings, 'KEY-1')).rejects.toThrow(/not provisioned/)
+  })
+
+  it('propagates the core rejection so the IPC layer can surface it', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      activate: vi.fn(async () => Promise.reject(new Error('invalid key code'))),
+    })
+    await expect(activateLicense(ID, new StubSettings(), 'BAD')).rejects.toThrow('invalid key code')
   })
 })
 
@@ -233,8 +369,7 @@ describe('lianxia core-feature gate (P3-2)', () => {
 
   function cachedLicenseSettings(over: Partial<LicenseCheckResult>): StubSettings {
     const settings = new StubSettings()
-    // A cached, verified license whose status is being forced.
-    const cached = {
+    const cached: CachedLicense = {
       result: { license_id: 'lic-g', status: 'trial', trial_expires_at: '2099-01-01T00:00:00Z', ...over },
       verified: true,
       checked_at: now.toISOString(),
@@ -244,14 +379,15 @@ describe('lianxia core-feature gate (P3-2)', () => {
   }
 
   it('returns a reason (blocked) when the license is expired', () => {
-    const reason = coreFeatureBlockReason(cachedLicenseSettings({ status: 'trial', trial_expires_at: '2020-01-01T00:00:00Z' }), now)
+    const reason = coreFeatureBlockReason(
+      cachedLicenseSettings({ status: 'trial', trial_expires_at: '2020-01-01T00:00:00Z' }),
+      now,
+    )
     expect(reason).toBeTruthy()
   })
 
   it('returns a reason (blocked) when the license is revoked', () => {
-    const settings = cachedLicenseSettings({ status: 'active' })
-    settings.set(LIANXIA_SETTING_CRL, JSON.stringify({ app_id: APP_ID, entries: [{ license_id: 'lic-g', revoked_at: now.toISOString() }], generated_at: now.toISOString() }))
-    expect(coreFeatureBlockReason(settings, now)).toBeTruthy()
+    expect(coreFeatureBlockReason(cachedLicenseSettings({ status: 'revoked' }), now)).toBeTruthy()
   })
 
   it('allows (null) when the app is unprovisioned / has no cached license', () => {
