@@ -9,10 +9,8 @@ import { registerIpcHandlers } from './ipc'
 import { registerAttachmentProtocolHandler } from './attachments'
 import { getEngine } from './engines/registry'
 import { logDir as resolveLogDir } from './paths'
-import * as os from 'os'
 import { resolveConfig } from './lianxia/config'
-import { getOrCreateDevice } from './lianxia/dispath'
-import { createClient, registerAnonymousFlow, refreshLicense, attachStoredToken } from './lianxia'
+import { registerAnonymousFlow, refreshLicense } from './lianxia'
 
 let mainWindow: BrowserWindow | null = null
 let doubaoView: BrowserView | null = null
@@ -284,32 +282,17 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   createWindow()
 
-  // First-launch anonymous registration (Phase 2). Fire-and-forget: any failure
+  // First-launch anonymous session (Phase 2/3). Fire-and-forget: any failure
   // degrades silently (offline / unprovisioned) and never blocks startup.
-  const lianxiaStore = { getSetting, setSetting, getSecret: getSetting, setSecret: setSetting } as const
-  registerAnonymousFlow(
-    createClient(resolveConfig({ get: getSetting })),
-    getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()),
-    lianxiaStore,
-  )
-    .then(() => {
-      // Phase 3: refresh the license + CRL after registration so the trial
-      // entitlement is cached at first launch. Best-effort — failures keep the
-      // offline cache and never block startup.
-      const cfg = resolveConfig({ get: getSetting })
-      const client = createClient(cfg)
-      const attach = (c: NonNullable<ReturnType<typeof createClient>>) => {
-        // Re-read the persisted anonymous/OAuth token to bind to the client.
-        void attachStoredToken(c, lianxiaStore)
-      }
-      return refreshLicense(
-        client,
-        { get: getSetting, set: setSetting },
-        getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()),
-        cfg.appId,
-        cfg.publicKeyHex,
-        attach,
-      )
+  const cfg = resolveConfig({ get: getSetting })
+  const lianxiaStore = { getSetting, setSetting } as const
+  registerAnonymousFlow(cfg, lianxiaStore)
+    .then((registered) => {
+      // Refresh the license after registration so the trial entitlement is
+      // cached at first launch. Best-effort — the SDK falls back to its own
+      // offline verdict and never blocks startup.
+      if (!registered) return null
+      return refreshLicense(cfg, { get: getSetting, set: setSetting })
     })
     .catch(() => {
       /* registration/refresh already degrade internally; never throw into startup */

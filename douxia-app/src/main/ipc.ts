@@ -92,21 +92,21 @@ import { isInsideRoot } from './notes/format'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
-import { getOrCreateDevice } from './lianxia/dispath'
 import {
-  createClient,
+  getDeviceFingerprint,
+  osType,
   registerAnonymousFlow,
   refreshProfile,
   oauthAuthorizeUrl,
   oauthCallback,
   logout,
-  attachStoredToken,
   currentLicenseView,
   refreshLicense,
   activateLicense,
   coreFeatureBlockReason,
   currentUpgradeView,
   refreshUpgradeInfo,
+  getClient,
 } from './lianxia'
 
 // Full 40-char git commit SHA baked in at build time by electron.vite.config.ts
@@ -4147,23 +4147,32 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('lianxia:get-device', async () => {
     try {
-      return ok(getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname()))
+      const cfg = resolveConfig({ get: getSetting })
+      const device = await getDeviceFingerprint(cfg)
+      if (!device) return ok(null)
+      return ok({
+        device_id: device.deviceSn,
+        device_sn: device.deviceSn,
+        os_type: osType(),
+        fingerprint: device.fingerprint,
+        storage_kind: device.storageKind,
+      })
     } catch (err: any) {
-      return fail('DB_ERROR', err.message)
+      return fail('LIANXIA_ERROR', err.message)
     }
   })
 
   // ─── LianXia Phase 2: registration + OAuth ────────────────────────────────
-  // Layer-1 pure-client flows. All returns are renderer-safe (no tokens; the
-  // profile is non-secret display data). Every failure degrades gracefully.
-  const lianxiaStore = { getSetting, setSetting, getSecret: getSetting, setSecret: setSetting } as const
+  // The SDK core owns tokens (keychain / core persistence); these handlers only
+  // bridge renderer → main and cache non-secret display data. Every failure
+  // degrades gracefully (returns the not-registered/cached state).
+  const lianxiaStore = { getSetting, setSetting } as const
 
   // Manual first-launch anonymous registration (also fired automatically at startup).
   ipcMain.handle('lianxia:register-anonymous', async () => {
     try {
-      const client = createClient(resolveConfig({ get: getSetting }))
-      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
-      const registered = await registerAnonymousFlow(client, device, lianxiaStore)
+      const cfg = resolveConfig({ get: getSetting })
+      const registered = await registerAnonymousFlow(cfg, lianxiaStore)
       return ok({ registered })
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
@@ -4173,8 +4182,8 @@ export function registerIpcHandlers(): void {
   // Read-only identity status for the 账号区. Never returns a token.
   ipcMain.handle('lianxia:oauth-status', async () => {
     try {
-      const client = createClient(resolveConfig({ get: getSetting }))
-      return ok(await refreshProfile(client, lianxiaStore))
+      const cfg = resolveConfig({ get: getSetting })
+      return ok(await refreshProfile(cfg, lianxiaStore))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
@@ -4183,8 +4192,8 @@ export function registerIpcHandlers(): void {
   // Fetch the provider authorize URL; the renderer opens it in the system browser.
   ipcMain.handle('lianxia:oauth-authorize-url', async (_e, provider: 'github' | 'wechat') => {
     try {
-      const client = createClient(resolveConfig({ get: getSetting }))
-      const url = await oauthAuthorizeUrl(client, provider)
+      const cfg = resolveConfig({ get: getSetting })
+      const url = await oauthAuthorizeUrl(cfg, provider)
       return ok({ authorizeUrl: url })
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
@@ -4196,8 +4205,8 @@ export function registerIpcHandlers(): void {
     'lianxia:oauth-callback',
     async (_e, provider: 'github' | 'wechat', code: string, state?: string) => {
       try {
-        const client = createClient(resolveConfig({ get: getSetting }))
-        const profile = await oauthCallback(client, provider, code, state, lianxiaStore)
+        const cfg = resolveConfig({ get: getSetting })
+        const profile = await oauthCallback(cfg, provider, code, state, lianxiaStore)
         return ok(profile)
       } catch (err: any) {
         return fail('LIANXIA_ERROR', err.message)
@@ -4205,19 +4214,19 @@ export function registerIpcHandlers(): void {
     },
   )
 
-  // Logout: revoke (best-effort) and clear the local session token.
+  // Logout: revoke (best-effort) and clear the cached display profile.
   ipcMain.handle('lianxia:logout', async () => {
     try {
-      const client = createClient(resolveConfig({ get: getSetting }))
-      await logout(client, lianxiaStore)
+      const cfg = resolveConfig({ get: getSetting })
+      await logout(cfg, lianxiaStore)
       return ok({ loggedOut: true })
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
   })
 
-  // ─── LianXia Phase 3: license (offline verify + CRL + activation) ────────
-  // License/CRL caches are non-secret settings; the returned view carries no
+  // ─── LianXia Phase 3: license (SDK verify + offline cache + activation) ──
+  // The license cache is a non-secret setting; the returned view carries no
   // signature or token. Refresh is best-effort; status reads are offline-only.
   const licensingStore = { get: getSetting, set: setSetting } as const
 
@@ -4230,15 +4239,11 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  // Refresh license + CRL from LianXia, verify offline, and cache.
+  // Refresh the license from LianXia (best-effort; offline verdict/cache retained).
   ipcMain.handle('lianxia:license-refresh', async () => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      const client = createClient(cfg)
-      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
-      const attach = (c: NonNullable<ReturnType<typeof createClient>>) => attachStoredToken(c, lianxiaStore)
-      const view = await refreshLicense(client, licensingStore, device, cfg.appId, cfg.publicKeyHex, attach)
-      return ok(view)
+      return ok(await refreshLicense(cfg, licensingStore))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
@@ -4248,11 +4253,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('lianxia:license-activate', async (_e, keyCode: string) => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      const client = createClient(cfg)
-      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
-      const attach = (c: NonNullable<ReturnType<typeof createClient>>) => attachStoredToken(c, lianxiaStore)
-      const view = await activateLicense(client, licensingStore, device, cfg.appId, cfg.publicKeyHex, keyCode, attach)
-      return ok(view)
+      return ok(await activateLicense(cfg, licensingStore, keyCode))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
@@ -4276,13 +4277,13 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('lianxia:upgrade-check', async () => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      const device = getOrCreateDevice({ get: getSetting, set: setSetting }, os.platform(), os.hostname())
+      const device = await getDeviceFingerprint(cfg)
       const view = await refreshUpgradeInfo({
         settings: upgradeStore,
-        client: createClient(cfg),
+        client: getClient(cfg),
         currentVersion: app.getVersion(),
-        platform: os.platform(),
-        fingerprint: device.device_id,
+        platform: osType(),
+        fingerprint: device?.fingerprint,
       })
       return ok(view)
     } catch (err: any) {

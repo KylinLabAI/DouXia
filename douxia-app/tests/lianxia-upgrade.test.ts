@@ -14,8 +14,12 @@ import {
   CACHE_TTL_MS,
   REFRESH_INTERVAL_MS,
 } from '../src/main/lianxia/upgrade'
-import type { SettingsLike, CachedUpgrade, UpgradeStatusView } from '../src/main/lianxia/upgrade'
-import type { UpgradeCheckResult } from '../src/main/lianxia/client'
+import type {
+  SettingsLike,
+  CachedUpgrade,
+  UpgradeStatusView,
+  UpgradeCheckResult,
+} from '../src/main/lianxia/upgrade'
 
 /**
  * LianXia Phase 4 — pure-unit coverage for the upgrade-check module.
