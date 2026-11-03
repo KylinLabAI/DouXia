@@ -137,11 +137,17 @@
     <div class="status-bar">
       <span v-if="captureStatus">{{ $t('statusBar.autoCapture') }} {{ captureStatus.autoEnabled ? $t('statusBar.enabled') : $t('statusBar.disabled') }}</span>
     </div>
+
+    <!-- LianXia runtime surfaces (Phase E): slider verification + update notice -->
+    <SliderChallenge />
+    <UpdateNotice />
   </div>
 </template>
 
 <script setup lang="ts">
 import * as L from "../../shared/logger";
+import SliderChallenge from './components/SliderChallenge.vue'
+import UpdateNotice from './components/UpdateNotice.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'

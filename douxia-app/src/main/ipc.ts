@@ -4,6 +4,7 @@ import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "
 import { materializeAttachments } from "./attachments"
 import { ipcMain, BrowserView, BrowserWindow, app, dialog, shell } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { spawn } from 'child_process'
 import { join, dirname, resolve } from 'path'
 import * as os from 'os'
 import { createHash } from 'crypto'
@@ -104,8 +105,25 @@ import {
   refreshLicense,
   activateLicense,
   coreFeatureBlockReason,
-  checkForUpdate as lianxiaCheckForUpdate,
+  checkForUpdate,
   upgradePlatform,
+  downloadUpdate,
+  buildUpdateDestPath,
+  installUpdate,
+  type InstallDeps,
+  recordUpdate,
+  getLastUpdate,
+  recordPendingUpdatePath,
+  getPendingUpdatePath,
+  isUpdateDownloading,
+  setUpdateDownloading,
+  runWithSlider,
+  beginOAuthFlow,
+  isOAuthProvider,
+  getDisplayedChallenge,
+  getLastSliderRejection,
+  resolveSlider,
+  cancelSlider,
 } from './lianxia'
 
 // Full 40-char git commit SHA baked in at build time by electron.vite.config.ts
@@ -120,6 +138,17 @@ function ok<T>(data: T) {
 
 function fail(code: string, message: string) {
   return { success: false, error: { code, message } }
+}
+
+/** Fire-and-forget push to the renderer (slider challenge, update progress). */
+function sendToMainWindow(channel: string, payload: unknown): void {
+  const win = (global as any).__mainWindow as BrowserWindow | null
+  if (!win || win.isDestroyed()) return
+  try {
+    win.webContents.send(channel, payload)
+  } catch {
+    /* window closing — nothing to deliver to */
+  }
 }
 
 export function registerIpcHandlers(): void {
@@ -4168,10 +4197,12 @@ export function registerIpcHandlers(): void {
   const lianxiaStore = { getSetting, setSetting } as const
 
   // Manual first-launch anonymous registration (also fired automatically at startup).
+  // A slider escalation surfaces the challenge in the renderer and retries the
+  // SAME registration with the solved trajectory (Phase E).
   ipcMain.handle('lianxia:register-anonymous', async () => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      const registered = await registerAnonymousFlow(cfg, lianxiaStore)
+      const registered = await runWithSlider((solution) => registerAnonymousFlow(cfg, lianxiaStore, solution))
       return ok({ registered })
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
@@ -4183,6 +4214,27 @@ export function registerIpcHandlers(): void {
     try {
       const cfg = resolveConfig({ get: getSetting })
       return ok(await refreshProfile(cfg, lianxiaStore))
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Start the OAuth sign-in round-trip (Phase E): fetch the authorize URL,
+  // record the flow (state binding) and open the system browser. The server
+  // redirects to `douxia://oauth/callback`, which the main process completes
+  // (`open-url` / `second-instance`); the manual paste flow below stays as a
+  // fallback for installs where the OS-level protocol registration failed.
+  ipcMain.handle('lianxia:login', async (_e, provider: 'github' | 'wechat') => {
+    try {
+      if (!isOAuthProvider(provider)) return fail('VALIDATION_ERROR', '不支持的登录方式')
+      const cfg = resolveConfig({ get: getSetting })
+      const { url } = await beginOAuthFlow(provider, (p) => oauthAuthorizeUrl(cfg, p))
+      await shell.openExternal(url)
+      return ok({
+        started: true,
+        provider,
+        message: '已在浏览器中打开授权页面，完成授权后将自动返回豆下。',
+      })
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
@@ -4239,10 +4291,12 @@ export function registerIpcHandlers(): void {
   })
 
   // Refresh the license from LianXia (best-effort; offline verdict/cache retained).
+  // A slider escalation surfaces the challenge in the renderer and continues
+  // the SAME trial check with the solved trajectory (Phase E).
   ipcMain.handle('lianxia:license-refresh', async () => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      return ok(await refreshLicense(cfg, licensingStore))
+      return ok(await runWithSlider((solution) => refreshLicense(cfg, licensingStore, solution)))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
@@ -4258,16 +4312,103 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  // ─── LianXia upgrade check (SDK orchestration, plan Phase D decision D1) ──
-  // The SDK owns the whole check: weekly file cache → LianXia main path →
-  // GitHub redirect/fallback; `electron-updater` is retired (it had no runtime
-  // imports). The platform argument uses the release-asset vocabulary
-  // (`<platform>-<arch>`) so the SDK can match a download asset by name.
-  // Returns the normalized result, or null when the integration is inert.
-  ipcMain.handle('lianxia:upgrade-check', async () => {
+  // ─── LianXia update lifecycle (Phase D D1 + Phase E) ──────────────────────
+  // The SDK owns check (weekly cache → LianXia → GitHub redirect/fallback) and
+  // the https-only checksum-gated download; this module owns install + restart.
+  // `lastUpdate` / `pendingUpdatePath` live in the MAIN process — the renderer
+  // never passes a path or version, it only asks to check/download/install.
+  ipcMain.handle('lianxia:update-check', async () => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      return ok(await lianxiaCheckForUpdate(cfg, app.getVersion(), upgradePlatform()))
+      const result = await checkForUpdate(cfg, app.getVersion(), upgradePlatform())
+      recordUpdate(result)
+      return ok({ ok: true, result })
+    } catch (err: any) {
+      recordUpdate(null)
+      return ok({ ok: false, error: err.message })
+    }
+  })
+
+  // Stream the update package of the last check into <userData>/updates/.
+  // Progress is pushed per chunk AND via the client's onUpdateAvailable-style
+  // progress listeners; the verified path is kept main-side for the install.
+  ipcMain.handle('lianxia:update-download', async () => {
+    if (isUpdateDownloading()) return fail('BUSY', '更新包正在下载中，请稍候。')
+    setUpdateDownloading(true)
+    try {
+      const last = getLastUpdate()
+      if (!last || !last.downloadUrl) return fail('NOT_FOUND', '没有可下载的更新，请先检查更新。')
+      const cfg = resolveConfig({ get: getSetting })
+      const updatesDir = join(app.getPath('userData'), 'updates')
+      mkdirSync(updatesDir, { recursive: true })
+      const destPath = buildUpdateDestPath(last, updatesDir)
+      const outcome = await downloadUpdate(cfg, last, destPath, (p) => {
+        sendToMainWindow('lianxia:update-progress', p)
+      })
+      if (!outcome.ok) return fail('LIANXIA_ERROR', outcome.error)
+      recordPendingUpdatePath(outcome.path)
+      sendToMainWindow('lianxia:update-ready', { path: outcome.path, version: last.version })
+      return ok({ ok: true, path: outcome.path, version: last.version })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    } finally {
+      setUpdateDownloading(false)
+    }
+  })
+
+  // Install the verified package (platform-specific hand-off) and restart.
+  ipcMain.handle('lianxia:update-install', async () => {
+    try {
+      const deps: InstallDeps = {
+        platform: process.platform,
+        spawn,
+        showItemInFolder: (p) => shell.showItemInFolder(p),
+        showMessageBox: (opts) => dialog.showMessageBox(opts as any),
+        quit: () => app.quit(),
+        relaunch: (opts) => app.relaunch(opts),
+        appImagePath: process.env.APPIMAGE ?? '',
+      }
+      const outcome = await installUpdate(getPendingUpdatePath(), deps)
+      if (!outcome.ok) return fail('LIANXIA_ERROR', outcome.error)
+      return ok({ ok: true })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // ─── LianXia slider challenge (Phase E) ───────────────────────────────────
+  // The flow runs in the main process; these handlers surface the challenge
+  // currently waiting for an answer and forward the user's response. The
+  // solution payload is validated against the displayed challenge (token +
+  // authoring width + bounds) before it reaches the SDK.
+  ipcMain.handle('lianxia:slider-pending', async () => {
+    try {
+      const challenge = getDisplayedChallenge()
+      if (!challenge) return ok({ pending: false })
+      const rejection = getLastSliderRejection()
+      return ok({
+        pending: true,
+        challenge,
+        rejected: !!rejection,
+        rejection,
+      })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('lianxia:slider-solve', async (_e, solution: unknown) => {
+    try {
+      const accepted = resolveSlider(solution)
+      return ok({ accepted })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('lianxia:slider-cancel', async () => {
+    try {
+      return ok({ cancelled: cancelSlider() })
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }

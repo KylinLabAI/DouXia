@@ -109,13 +109,16 @@ async function loadAccountStatus() {
 async function startOAuth(provider: 'github' | 'wechat') {
   oauthBusy.value = true
   try {
-    const res = await window.api.lianxia.oauthAuthorizeUrl(provider)
-    if (res.success && res.data?.authorizeUrl) {
+    // Phase E: the main process records the flow (state binding) and opens
+    // the system browser; the server redirects to `douxia://oauth/callback`,
+    // which completes the sign-in automatically. The manual paste dialog
+    // below stays as the fallback for installs without protocol registration.
+    const res = await window.api.lianxia.login(provider)
+    if (res.success) {
       oauthProvider.value = provider
       oauthCode.value = ''
       oauthPending.value = true
-      // Routed to the system browser by the main process window-open handler.
-      window.open(res.data.authorizeUrl, '_blank', 'noopener')
+      ElMessage.success(res.data?.message || '已在浏览器中打开授权页面')
     } else {
       ElMessage.error(res.message || '获取授权链接失败')
     }
@@ -248,6 +251,14 @@ function formatDate(iso: string): string {
 onMounted(async () => {
   loadAccountStatus()
   loadLicenseStatus()
+  // Deep-link OAuth completion + startup license refresh push this event;
+  // reload both views so the card reflects the new state without a manual
+  // refresh. Returns an unsubscribe (vue components are never unmounted here,
+  // but the contract stays symmetric with the preload API).
+  window.api.lianxia.onStatusChanged(() => {
+    loadAccountStatus()
+    loadLicenseStatus()
+  })
 })
 </script>
 

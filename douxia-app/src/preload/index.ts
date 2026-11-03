@@ -214,6 +214,9 @@ contextBridge.exposeInMainWorld('api', {
     getConfig: () => ipcRenderer.invoke('lianxia:get-config'),
     getDevice: () => ipcRenderer.invoke('lianxia:get-device'),
     registerAnonymous: () => ipcRenderer.invoke('lianxia:register-anonymous'),
+    // OAuth: `login` runs the full browser round-trip (deep link); the
+    // authorize-url + callback pair stays as the manual paste fallback.
+    login: (provider: 'github' | 'wechat') => ipcRenderer.invoke('lianxia:login', provider),
     oauthStatus: () => ipcRenderer.invoke('lianxia:oauth-status'),
     oauthAuthorizeUrl: (provider: 'github' | 'wechat') =>
       ipcRenderer.invoke('lianxia:oauth-authorize-url', provider),
@@ -223,6 +226,39 @@ contextBridge.exposeInMainWorld('api', {
     licenseStatus: () => ipcRenderer.invoke('lianxia:license-status'),
     licenseRefresh: () => ipcRenderer.invoke('lianxia:license-refresh'),
     licenseActivate: (keyCode: string) => ipcRenderer.invoke('lianxia:license-activate', keyCode),
-    upgradeCheck: () => ipcRenderer.invoke('lianxia:upgrade-check')
+    // Update lifecycle (main-side state; the renderer never passes paths).
+    updateCheck: () => ipcRenderer.invoke('lianxia:update-check'),
+    updateDownload: () => ipcRenderer.invoke('lianxia:update-download'),
+    updateInstall: () => ipcRenderer.invoke('lianxia:update-install'),
+    // Slider challenge (the flow lives in the main process).
+    sliderPending: () => ipcRenderer.invoke('lianxia:slider-pending'),
+    sliderSolve: (solution: unknown) => ipcRenderer.invoke('lianxia:slider-solve', solution),
+    sliderCancel: () => ipcRenderer.invoke('lianxia:slider-cancel'),
+    // Pushed events from the main process.
+    onSliderChallenge: (cb: (payload: { challenge: unknown; rejected: boolean }) => void) => {
+      const l = (_e: unknown, payload: { challenge: unknown; rejected: boolean }) => cb(payload)
+      ipcRenderer.on('lianxia:slider-challenge', l)
+      return () => ipcRenderer.removeListener('lianxia:slider-challenge', l)
+    },
+    onStatusChanged: (cb: (payload: { reason: string }) => void) => {
+      const l = (_e: unknown, payload: { reason: string }) => cb(payload)
+      ipcRenderer.on('lianxia:status-changed', l)
+      return () => ipcRenderer.removeListener('lianxia:status-changed', l)
+    },
+    onUpdateAvailable: (cb: (update: unknown) => void) => {
+      const l = (_e: unknown, update: unknown) => cb(update)
+      ipcRenderer.on('lianxia:update-available', l)
+      return () => ipcRenderer.removeListener('lianxia:update-available', l)
+    },
+    onUpdateProgress: (cb: (progress: unknown) => void) => {
+      const l = (_e: unknown, progress: unknown) => cb(progress)
+      ipcRenderer.on('lianxia:update-progress', l)
+      return () => ipcRenderer.removeListener('lianxia:update-progress', l)
+    },
+    onUpdateReady: (cb: (payload: { path: string; version?: string }) => void) => {
+      const l = (_e: unknown, payload: { path: string; version?: string }) => cb(payload)
+      ipcRenderer.on('lianxia:update-ready', l)
+      return () => ipcRenderer.removeListener('lianxia:update-ready', l)
+    }
   },
 })

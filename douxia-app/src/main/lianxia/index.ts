@@ -66,3 +66,58 @@ export {
   type DownloadProgress,
   type DownloadUpdateOutcome,
 } from './upgrade'
+export {
+  sliderChallengeOf,
+  isSliderVerificationRejected,
+  isSliderSolutionFor,
+  getPendingSliderChallenge,
+  getLastSliderRejection,
+  resetPendingSliderChallenge,
+  withSliderChallenge,
+  type SliderRequest,
+  type SliderRejection,
+  type SliderRejectionKind,
+} from './slider'
+export {
+  configureSliderBridge,
+  requestSlider,
+  runWithSlider,
+  resolveSlider,
+  cancelSlider,
+  getDisplayedChallenge,
+  type SliderBridgeDeps,
+} from './slider-bridge'
+export {
+  OAUTH_CALLBACK_PROTOCOL,
+  isOAuthProvider,
+  isOAuthCallbackUrl,
+  oauthCallbackProviderOf,
+  isOAuthFlowPending,
+  beginOAuthFlow,
+  completeOAuthCallback,
+  resetOAuthFlow,
+  type BeginOAuthFlowOutcome,
+  type CompleteOAuthCallbackOutcome,
+} from './oauth-callback'
+export {
+  buildUpdateDestPath,
+  installUpdate,
+  type InstallDeps,
+  type InstallOutcome,
+} from './update-installer'
+export {
+  startUpdateCheckLoop,
+  UPDATE_CHECK_FIRST_DELAY_MS,
+  UPDATE_CHECK_INTERVAL_MS,
+  type UpdateAvailablePayload,
+  type UpdateCheckLoopDeps,
+  type UpdateCheckTimers,
+} from './update-check-scheduler'
+export {
+  getLastUpdate,
+  recordUpdate,
+  getPendingUpdatePath,
+  recordPendingUpdatePath,
+  isUpdateDownloading,
+  setUpdateDownloading,
+} from './update-lifecycle'
