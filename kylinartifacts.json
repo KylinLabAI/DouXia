@@ -8,6 +8,15 @@
       "languages": [
         "ts"
       ]
+    },
+    {
+      "product": "lianxia",
+      "version": "v0.1.0",
+      "link": "douxia-app/vendor/lianxia",
+      "languages": [
+        "ts"
+      ],
+      "platform": "ts-any"
     }
   ]
 }
