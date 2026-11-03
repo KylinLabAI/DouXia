@@ -223,7 +223,6 @@ contextBridge.exposeInMainWorld('api', {
     licenseStatus: () => ipcRenderer.invoke('lianxia:license-status'),
     licenseRefresh: () => ipcRenderer.invoke('lianxia:license-refresh'),
     licenseActivate: (keyCode: string) => ipcRenderer.invoke('lianxia:license-activate', keyCode),
-    upgradeStatus: () => ipcRenderer.invoke('lianxia:upgrade-status'),
     upgradeCheck: () => ipcRenderer.invoke('lianxia:upgrade-check')
   },
 })

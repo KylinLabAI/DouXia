@@ -104,9 +104,8 @@ import {
   refreshLicense,
   activateLicense,
   coreFeatureBlockReason,
-  currentUpgradeView,
-  refreshUpgradeInfo,
-  getClient,
+  checkForUpdate as lianxiaCheckForUpdate,
+  upgradePlatform,
 } from './lianxia'
 
 // Full 40-char git commit SHA baked in at build time by electron.vite.config.ts
@@ -4259,33 +4258,16 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  // ─── LianXia Phase 4: upgrade check (cache + periodic direct-source refresh) ──
-  // Coexists with electron-updater: this only READS availability from a switchable
-  // source (LianXia / GitHub) and caches it; it never changes packaging/startup.
-  const upgradeStore = { get: getSetting, set: setSetting } as const
-
-  // Offline upgrade read (no network) for the renderer / startup.
-  ipcMain.handle('lianxia:upgrade-status', async () => {
-    try {
-      return ok(currentUpgradeView(upgradeStore))
-    } catch (err: any) {
-      return fail('LIANXIA_ERROR', err.message)
-    }
-  })
-
-  // Refresh upgrade info from the configured source (best-effort; offline cache retained).
+  // ─── LianXia upgrade check (SDK orchestration, plan Phase D decision D1) ──
+  // The SDK owns the whole check: weekly file cache → LianXia main path →
+  // GitHub redirect/fallback; `electron-updater` is retired (it had no runtime
+  // imports). The platform argument uses the release-asset vocabulary
+  // (`<platform>-<arch>`) so the SDK can match a download asset by name.
+  // Returns the normalized result, or null when the integration is inert.
   ipcMain.handle('lianxia:upgrade-check', async () => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      const device = await getDeviceFingerprint(cfg)
-      const view = await refreshUpgradeInfo({
-        settings: upgradeStore,
-        client: getClient(cfg),
-        currentVersion: app.getVersion(),
-        platform: osType(),
-        fingerprint: device?.fingerprint,
-      })
-      return ok(view)
+      return ok(await lianxiaCheckForUpdate(cfg, app.getVersion(), upgradePlatform()))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }

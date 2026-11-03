@@ -35,7 +35,6 @@
     "@types/dompurify": "^3.0.5",
     "better-sqlite3": "^12.10.0",
     "dompurify": "^3.4.8",
-    "electron-updater": "^6.3.0",
     "koffi": "^2.16.3",
     "marked": "^15.0.0",
     "pino": "^9.0.0",
