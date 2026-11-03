@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+/**
+ * Cross-platform launcher for `scripts/pull-lianxia.py`.
+ *
+ * Why this exists: macOS ships `python3` but not `python`; Windows ships
+ * `python` but not `python3`. npm runs lifecycle scripts through `sh` / `cmd`,
+ * where neither name is guaranteed — a raw `python3 scripts/pull-lianxia.py`
+ * preinstall fails wherever that spelling is absent. Node is always present
+ * (npm requires it), so the interpreter probe lives here and ONE command works
+ * everywhere.
+ *
+ * This launcher owns NO logic: argv is forwarded verbatim to pull-lianxia.py,
+ * whose exit code is propagated untouched (CI still fails on a non-zero exit).
+ */
+
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SCRIPT = path.join(HERE, 'pull-lianxia.py');
+const IS_WINDOWS = process.platform === 'win32';
+
+// OS convention first, then the fallback. DOUXIA_PYTHON pins an interpreter.
+const CANDIDATES = [
+  process.env.DOUXIA_PYTHON,
+  IS_WINDOWS ? 'python' : 'python3',
+  IS_WINDOWS ? 'python3' : 'python',
+].filter(Boolean);
+
+const args = [SCRIPT, ...process.argv.slice(2)];
+
+// Probe first, then run: a candidate that exists but is unusable (e.g. the
+// Windows Store `python` alias stub, which exits non-zero without running the
+// script) must not abort the whole launcher — only a real interpreter may run
+// the script, and only its exit code is propagated.
+function interpreterWorks(candidate) {
+  const probe = spawnSync(candidate, ['-c', 'print(1)'], { stdio: 'ignore' });
+  return !probe.error && probe.status === 0;
+}
+
+const working = CANDIDATES.find(interpreterWorks);
+if (!working) {
+  console.error(`Error: no usable Python interpreter found (tried: ${CANDIDATES.join(', ')}).`);
+  console.error('Install Python 3, or set DOUXIA_PYTHON to an interpreter path.');
+  process.exit(1);
+}
+
+const result = spawnSync(working, args, { stdio: 'inherit' });
+if (result.error) {
+  console.error(`Error: failed to run ${working}: ${result.error.message}`);
+  process.exit(1);
+}
+process.exit(result.status === null ? 1 : result.status);

@@ -50,6 +50,11 @@ docs/production
 # It is machine-local store state, never committed.
 douxia-app/vendor/kylinmask
 
+# @lianxia/sdk store link (PRODUCT=lianxia, platform=ts-any) materialized from the
+# machine store by scripts/pull-lianxia.py on `preinstall` — a symlink into the
+# store, never committed.
+douxia-app/vendor/lianxia
+
 # Python (tools/build.py is a local dev tool — its __pycache__ must not be committed)
 __pycache__/
 *.py[cod]

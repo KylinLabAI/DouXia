@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "locked_at": "2026-10-10T00:38:40Z",
+  "locked_at": "2026-11-03T05:58:26Z",
   "dependencies": [
     {
       "product": "kylinmask",
@@ -18,6 +18,26 @@
           "sha256": "eeacf06e06f74df752853e600f4fd107ba2b2fb1acdba54e415a122eada61c2b",
           "slots": [
             "darwin-x64",
+            "ts-any"
+          ]
+        }
+      }
+    },
+    {
+      "product": "lianxia",
+      "version": "v0.1.0",
+      "platform": "ts-any",
+      "link": "douxia-app/vendor/lianxia",
+      "link_mode": "softlink",
+      "store_entry": "store/lianxia/v0.1.0",
+      "languages": [
+        "ts"
+      ],
+      "direct": true,
+      "platforms": {
+        "ts-any": {
+          "sha256": "b176d1a54dc37a213920b985e325ae64d63e1028955bfff7d323356bdb063448",
+          "slots": [
             "ts-any"
           ]
         }
