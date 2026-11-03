@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+/**
+ * gen-lianxia-defaults.mjs — bake the LianXia app identity into the build.
+ *
+ * AppAdmin registers "douxia" on the LianXia platform (Console → Apps, plus
+ * Licensing → Signing Keys) and gets the NON-SECRET identity triple:
+ *   baseUrl        e.g. https://cs.kylinlab.tech/api/v1
+ *   appId          platform app id (uuid)
+ *   publicKeyHex   per-app Ed25519 public key(s) — a rotation window trusts
+ *                  MORE than one key, so comma-separated values (or a JSON
+ *                  array string) become the trust-set array.
+ *
+ * The values are safe in plaintext (§3.2 config layering — Thing 1 vs Thing 2):
+ * they are baked into douxia-app/resources/lianxia.defaults.json, which
+ * electron-builder ships inside the packaged app's Resources root; the
+ * config loader merges them below the lianxia.json runtime override and the
+ * keychain secrets.
+ *
+ * Env contract (all optional — see "modes" below):
+ *   LIANXIA_BASE_URL        prod API base
+ *   LIANXIA_APP_ID          prod app id
+ *   LIANXIA_PUBLIC_KEY_HEX  prod per-app public key (comma-sep or JSON array)
+ *
+ * Modes:
+ *   1. Any of the three env vars set    → write the file from env (enabled: true).
+ *                                         An enabled bake whose host is loopback
+ *                                         (localhost / 127.0.0.1 / ::1) is REFUSED:
+ *                                         packaged builds ignore the dev override,
+ *                                         so the localhost identity would ship and
+ *                                         no end-user install could ever reach the
+ *                                         service. Local development switches
+ *                                         endpoints through the dev override file,
+ *                                         not a baked default.
+ *   2. No env vars, file exists         → keep it (a manually edited / previously
+ *                                         baked file wins — idempotent builds).
+ *   3. No env vars, no file             → write an empty placeholder (disabled).
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = join(ROOT, 'douxia-app', 'resources', 'lianxia.defaults.json');
+
+const baseUrl = process.env.LIANXIA_BASE_URL?.trim() ?? '';
+const appId = process.env.LIANXIA_APP_ID?.trim() ?? '';
+const rawKey = process.env.LIANXIA_PUBLIC_KEY_HEX?.trim() ?? '';
+
+// Accept "key1,key2" or a JSON array string → trust-set array.
+function parseKeys(raw) {
+  if (!raw) return '';
+  if (raw.startsWith('[')) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.every((k) => typeof k === 'string')) {
+        return arr.map((k) => k.trim()).filter(Boolean);
+      }
+    } catch {
+      /* fall through to comma parsing */
+    }
+  }
+  const keys = raw.split(',').map((k) => k.trim()).filter(Boolean);
+  return keys.length === 1 ? keys[0] : keys;
+}
+
+function writeDefaults(obj) {
+  writeFileSync(OUT, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  console.log(`[lianxia-defaults] wrote ${OUT}`);
+}
+
+// Loopback addresses a packaged build could never reach (the service must not
+// run on the end user's machine, and packaged builds ignore the dev override).
+// The whole 127.0.0.0/8 block is loopback, not just 127.0.0.1, and 0.0.0.0 is
+// the "all interfaces" wildcard. URL.hostname serializes IPv6 literals WITH
+// brackets — "[::1]" is the spelling that can match.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+
+function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.has(host) || /^127\./u.test(host);
+}
+
+/**
+ * Validate an ENABLED identity's baseUrl. Returns null when acceptable, else a
+ * human-readable reason. An enabled bake ships inside the packaged app, which
+ * ignores the dev override, so it must be an absolute http(s) URL on a
+ * non-loopback host — anything else would ship a service every end-user
+ * install can never reach (or a local service that silently "works" only on
+ * the build machine).
+ */
+function enabledIdentityProblem(baseUrl) {
+  let parsed;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    return `baseUrl is not an absolute URL ("${baseUrl}")`;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return `baseUrl uses the unsupported protocol "${parsed.protocol}"`;
+  }
+  if (!parsed.hostname) return `baseUrl has no hostname ("${baseUrl}")`;
+  const host = parsed.hostname.toLowerCase();
+  if (isLoopbackHost(host)) return `baseUrl uses the loopback host "${host}" (${baseUrl})`;
+  return null;
+}
+
+if (baseUrl || appId || rawKey) {
+  // Partial env input would bake a "enabled but unconfigured" identity —
+  // require the full triple and fail loudly otherwise.
+  if (!baseUrl || !appId) {
+    console.error(
+      '[lianxia-defaults] partial LIANXIA_* env: baseUrl and appId must BOTH be set ' +
+        '(publicKeyHex optional only when baking is intentionally deferred).'
+    );
+    process.exit(1);
+  }
+  // A release bake must never point at the build machine itself: packaged
+  // builds ignore the dev override (src/main/lianxia/config.ts), so this
+  // identity would ship as "License service: Unavailable" on every end-user
+  // launch. Point local development at the data-dir override file instead.
+  const problem = enabledIdentityProblem(baseUrl);
+  if (problem) {
+    console.error(
+      `[lianxia-defaults] refusing to bake ENABLED defaults: ${problem} — a packaged ` +
+        'build could never reach it (packaged builds ignore the dev override). Bake the ' +
+        'production identity instead; local development switches endpoints through ' +
+        '<userData>/lianxia.json or LIANXIA_DEV_OVERRIDE_PATH without touching the baked defaults.'
+    );
+    process.exit(2);
+  }
+  writeDefaults({ enabled: true, baseUrl, appId, publicKeyHex: parseKeys(rawKey) });
+} else if (existsSync(OUT)) {
+  // Idempotent: a baked file (from env in an earlier step, or hand-edited for a
+  // local prod-identity build) is never silently reset by a later no-env build.
+  let existing;
+  try {
+    existing = JSON.parse(readFileSync(OUT, 'utf8'));
+  } catch (e) {
+    console.error(
+      `[lianxia-defaults] ${OUT} is not valid JSON — fix or delete it before building. ` +
+        `(${e instanceof Error ? e.message : String(e)})`
+    );
+    process.exit(1);
+  }
+  // Re-validate the identity being kept: a hand-edited localhost file must not
+  // survive a release build any more than an env bake would.
+  if (existing?.enabled === true) {
+    const problem = enabledIdentityProblem(
+      typeof existing.baseUrl === 'string' ? existing.baseUrl : ''
+    );
+    if (problem) {
+      console.error(
+        `[lianxia-defaults] refusing to keep ENABLED defaults in ${OUT}: ${problem} — ` +
+          'a packaged build could never reach it. Re-bake with a production identity.'
+      );
+      process.exit(2);
+    }
+    if (!existing.appId) {
+      console.error(
+        `[lianxia-defaults] refusing to keep ENABLED defaults in ${OUT} without an appId — ` +
+          're-bake the identity or delete the file.'
+      );
+      process.exit(1);
+    }
+  }
+  console.log(
+    `[lianxia-defaults] keeping existing ${OUT}` +
+      (existing?.appId ? ` (appId=${existing.appId})` : ' (placeholder)'),
+  );
+} else {
+  writeDefaults({ enabled: false, baseUrl: '', appId: '', publicKeyHex: '' });
+  console.log('[lianxia-defaults] placeholder written — set LIANXIA_* env to bake a real identity');
+}

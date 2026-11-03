@@ -250,11 +250,28 @@ def _consume_kylin_sdk():
     # No env contract to propagate: KYLINMASK_DIR is retired (see the docstring).
 
 
+def _bake_lianxia_defaults():
+    """Bake the LianXia app identity (baseUrl / appId / publicKeyHex — non-secret).
+
+    Env contract: LIANXIA_BASE_URL / LIANXIA_APP_ID / LIANXIA_PUBLIC_KEY_HEX.
+    With no env the script keeps the committed defaults (idempotent builds); a
+    partial or loopback identity fails the build instead of shipping a
+    service no packaged install could reach."""
+    if DRY_RUN:
+        log("  [dry-run] would bake LianXia defaults from LIANXIA_* env")
+        return
+    script = REPO_ROOT / "scripts" / "gen-lianxia-defaults.mjs"
+    if not script.is_file():
+        fail("scripts/gen-lianxia-defaults.mjs missing — LianXia identity baking is broken")
+    run(["node", str(script)], cwd=REPO_ROOT)
+
+
 def _build_electron(platform_slug, root, version):
     if NO_SDK:
         log("  skip KylinMask SDK consumption (--no-sdk)")
     else:
         _consume_kylin_sdk()
+    _bake_lianxia_defaults()
     app = REPO_ROOT / APP_DIR
     if NO_INSTALL:
         log("  skip npm ci (--no-install) — reusing existing node_modules")

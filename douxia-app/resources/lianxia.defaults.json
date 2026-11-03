@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "baseUrl": "https://cs.kylinlab.tech/api/v1",
+  "appId": "98c0ea61-1950-41be-a677-95cd02b3e590",
+  "publicKeyHex": "704f7c0c85e02f64a67b93acc5440647a2c049d0d53628c9ff4fbe77314aaf75"
+}
