@@ -87,7 +87,17 @@ export default defineConfig({
     },
     build: {
       rollupOptions: {
-        external: ['better-sqlite3']
+        // @lianxia/sdk is materialized into node_modules by
+        // scripts/materialize-lianxia.mjs but deliberately NOT declared in
+        // package.json (declaring it makes npm install koffi inside the
+        // read-only store link → EACCES). externalizeDepsPlugin() only
+        // externalizes declared deps, so the SDK would be bundled inline — and
+        // Rollup's commonjs plugin chokes on the SDK's dynamic
+        // require("node:child_process"), killing DeviceIdentity.getOrCreate()
+        // and every LianXia flow. Externalize it explicitly so it resolves
+        // from node_modules at runtime (same consumption mode as FaXia, where
+        // it works in production).
+        external: ['better-sqlite3', '@lianxia/sdk']
       }
     }
   },
