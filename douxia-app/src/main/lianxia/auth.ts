@@ -399,8 +399,18 @@ export async function upgradeAnonymousAccount(
 
   const raw = (input ?? {}) as Partial<AccountUpgradeInput>
   const ctx = identity ? getSessionContext(identity) : null
-  if (!ctx) {
+  if (!ctx || !identity) {
     warn('lianxia', '[lianxia] account upgrade skipped: app not provisioned (no app_id)')
+    return { ok: false, message: '恋匣服务未启用，无法升级账号。' }
+  }
+  // `getSessionContext` only constructs the SDK managers; the current session
+  // is loaded by `ensureAnonymousSession`. Without it the SDK rejects
+  // `upgradeAnonymous` with "No session to upgrade". Keep this outside the try
+  // below so a SliderRequiredError propagates to runWithSlider like the
+  // upgrade's own slider escalation.
+  const view = await ensureAnonymousSession(identity, sliderSolution)
+  if (!view || !view.userId) {
+    warn('lianxia', '[lianxia] account upgrade skipped: anonymous session unavailable')
     return { ok: false, message: '恋匣服务未启用，无法升级账号。' }
   }
   // The payload comes from the renderer, so a non-string field must not reach
