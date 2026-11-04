@@ -90,3 +90,42 @@ describe('materializeSdk (behavioural)', () => {
     expect(materializeSdk({ linkDir: join(nodeModules, 'nope'), nodeModules })).toBe(false)
   })
 })
+
+describe('main build keeps @lianxia/sdk external (TODO-019)', () => {
+  /**
+   * The SDK is not an npm dependency (materialize design), so
+   * externalizeDepsPlugin() will not externalize it — if the main build config
+   * did not name it, the SDK would be bundled inline and Rollup's commonjs
+   * plugin would abort on the SDK's dynamic require("node:child_process"),
+   * killing device identity and every LianXia flow with it. The config must
+   * list it explicitly, mirroring FaXia where the SDK is a declared dep and
+   * therefore already external.
+   */
+  const CONFIG = readFileSync(join(REPO, 'douxia-app', 'electron.vite.config.ts'), 'utf8')
+
+  it('externalizes the SDK (and the native better-sqlite3) in the main build', () => {
+    // main build's rollupOptions.external must name the SDK explicitly
+    expect(CONFIG).toMatch(/external:\s*\[[^\]]*'better-sqlite3',[^\]]*'@lianxia\/sdk'/)
+    // a remaining sanity: the preload build must not accidentally enumerate it
+    // (main-only externalization; the preload entry only calls IPC)
+    const preloadBlock = CONFIG.split('preload:')[1]?.split('renderer:')[0] ?? ''
+    expect(preloadBlock).not.toContain('@lianxia/sdk')
+  })
+
+  it('the built main bundle resolves the SDK from node_modules instead of inlining it', () => {
+    // Compile-only smoke check (out/ is generated; CI may test before building).
+    const bundle = join(REPO, 'douxia-app', 'out', 'main', 'index.js')
+    if (!existsSync(bundle)) {
+      console.warn('[lianxia-sdk-link] out/main/index.js not built — bundle smoke check skipped')
+      return
+    }
+    const js = readFileSync(bundle, 'utf8')
+    // the SDK's dynamic require must not be baked in — bundling previously
+    // crashed DeviceIdentity.getOrCreate() with "Could not dynamically require"
+    expect(js).not.toContain('Could not dynamically require')
+    expect(js).not.toContain('require("node:child_process")')
+    // an external require proves the SDK is resolved at runtime from
+    // node_modules (the materialized real directory with its lib/<slug> core)
+    expect(js).toContain('require("@lianxia/sdk")')
+  })
+})
