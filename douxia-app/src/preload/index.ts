@@ -214,6 +214,8 @@ contextBridge.exposeInMainWorld('api', {
     getConfig: () => ipcRenderer.invoke('lianxia:get-config'),
     getDevice: () => ipcRenderer.invoke('lianxia:get-device'),
     registerAnonymous: () => ipcRenderer.invoke('lianxia:register-anonymous'),
+    // Upgrade the anonymous (trial) identity to a full account, in place.
+    upgradeAccount: (input: unknown) => ipcRenderer.invoke('lianxia:upgrade-account', input),
     // OAuth: `login` runs the full browser round-trip (deep link); the
     // authorize-url + callback pair stays as the manual paste fallback.
     login: (provider: 'github' | 'wechat') => ipcRenderer.invoke('lianxia:login', provider),

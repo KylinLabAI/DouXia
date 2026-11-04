@@ -36,6 +36,48 @@
           </div>
         </el-form-item>
 
+        <template v-if="canUpgrade">
+          <el-form-item v-if="!upgradeOpen" label="升级账号">
+            <div class="oauth-actions">
+              <el-button :disabled="oauthBusy || upgradeBusy" @click="openUpgrade">升级为正式账号</el-button>
+              <span class="tip">绑定邮箱或手机号并设置密码；试用记录与设备绑定不受影响。</span>
+            </div>
+          </el-form-item>
+          <template v-else>
+            <el-form-item label="邮箱">
+              <el-input v-model="upgradeEmail" placeholder="选填；例如 you@example.com" style="max-width: 360px" />
+            </el-form-item>
+            <el-form-item label="手机号">
+              <el-input v-model="upgradePhone" placeholder="选填；11 位手机号（13800000000）" style="max-width: 360px" />
+            </el-form-item>
+            <el-form-item label="密码">
+              <el-input
+                v-model="upgradePassword"
+                type="password"
+                show-password
+                placeholder="至少 8 位，包含字母和数字"
+                style="max-width: 360px"
+              />
+            </el-form-item>
+            <el-form-item label="昵称">
+              <el-input v-model="upgradeDisplayName" placeholder="选填；账号展示名称" style="max-width: 360px" />
+            </el-form-item>
+            <el-form-item>
+              <div class="oauth-actions">
+                <el-button type="primary" :loading="upgradeBusy" @click="handleUpgrade">确认升级</el-button>
+                <el-button :disabled="upgradeBusy" @click="closeUpgrade">取消</el-button>
+                <span class="tip">邮箱与手机号至少填一项；升级后即可跨设备找回账号。</span>
+              </div>
+            </el-form-item>
+            <el-form-item v-if="upgradeResult && !upgradeResult.ok && !upgradeResult.merged">
+              <div class="upgrade-error">{{ upgradeResult.message }}</div>
+            </el-form-item>
+          </template>
+          <el-form-item v-if="upgradeResult && !upgradeOpen && upgradeResult.ok !== true">
+            <div class="upgrade-error">{{ upgradeResult.message }}</div>
+          </el-form-item>
+        </template>
+
         <el-form-item>
           <el-button v-if="accountStatus && accountStatus.registered" :disabled="oauthBusy" @click="handleLogout">
             退出登录
@@ -168,6 +210,75 @@ async function handleLogout() {
   }
 }
 
+// ─── Anonymous → full-account upgrade (TODO-020) ────────────────────
+// The main process validates locally first and never shows raw server text;
+// the form stays open on a fixable error so the user keeps what they typed.
+// `merged` means the contact already had an account and the anonymous row was
+// merged into it — the session was cleared, so the user signs in with that
+// account (the anonymous cache is retained by design).
+const upgradeOpen = ref(false)
+const upgradeBusy = ref(false)
+const upgradeEmail = ref('')
+const upgradePhone = ref('')
+const upgradePassword = ref('')
+const upgradeDisplayName = ref('')
+const upgradeResult = ref<{ ok: boolean; merged?: boolean; field?: string; message: string } | null>(null)
+
+const canUpgrade = computed(() => accountStatus.value?.type === 'anonymous')
+
+function openUpgrade() {
+  upgradeResult.value = null
+  upgradeOpen.value = true
+}
+
+function closeUpgrade() {
+  upgradeOpen.value = false
+  upgradePassword.value = ''
+  upgradeResult.value = null
+}
+
+function upgradePayload(): Record<string, string> {
+  const payload: Record<string, string> = {}
+  const email = upgradeEmail.value.trim()
+  const phone = upgradePhone.value.trim()
+  const displayName = upgradeDisplayName.value.trim()
+  if (email) payload.email = email
+  if (phone) payload.phone = phone
+  if (displayName) payload.displayName = displayName
+  payload.password = upgradePassword.value
+  return payload
+}
+
+async function handleUpgrade() {
+  upgradeBusy.value = true
+  try {
+    const res = await window.api.lianxia.upgradeAccount(upgradePayload())
+    if (res.success) {
+      const outcome = res.data as { ok: boolean; merged?: boolean; field?: string; message: string }
+      upgradeResult.value = outcome
+      if (outcome.ok) {
+        // Signed in as a full account: drop the secret and collapse the form.
+        upgradePassword.value = ''
+        upgradeOpen.value = false
+        ElMessage.success(outcome.message || '升级成功')
+      } else if (outcome.merged) {
+        // The server merged the anonymous row into an existing account and
+        // cleared the local session: collapse and explain the sign-in path.
+        upgradePassword.value = ''
+        upgradeOpen.value = false
+        ElMessage.warning(outcome.message)
+      }
+    } else {
+      ElMessage.error(res.message || '升级失败')
+    }
+  } catch (err: any) {
+    ElMessage.error(err?.message || '升级失败')
+  } finally {
+    upgradeBusy.value = false
+  }
+  await loadAccountStatus()
+}
+
 // ─── LianXia license (Phase 3) ─────────────────────────────────────
 // License/CRL are verified offline in the main process; the renderer only
 // receives the sanitized status view (never a signature / token).
@@ -297,6 +408,11 @@ onMounted(async () => {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.upgrade-error {
+  font-size: 12px;
+  color: #f56c6c;
 }
 
 .tip {
