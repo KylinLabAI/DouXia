@@ -102,6 +102,7 @@ import {
   oauthCallback,
   logout,
   upgradeAnonymousAccount,
+  signInWithPassword,
   fetchOAuthProviders,
   resetOAuthProviderCache,
   isProviderNotConfiguredError,
@@ -4312,6 +4313,21 @@ export function registerIpcHandlers(): void {
     try {
       const cfg = resolveConfig({ get: getSetting })
       return ok(await runWithSlider((solution) => upgradeAnonymousAccount(cfg, input, solution)))
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Sign in with an existing account (TODO-023). `session.login` exchanges the
+  // credentials for a JWT: it has no slider variant and consumes no anonymous
+  // session, so this handler deliberately does NOT go through runWithSlider.
+  ipcMain.handle('lianxia:password-login', async (_e, input: unknown) => {
+    try {
+      const cfg = resolveConfig({ get: getSetting })
+      if (!cfg.enabled || !cfg.appId || !cfg.baseUrl) {
+        return ok({ ok: false, message: '恋匣服务未启用，无法登录账号。' })
+      }
+      return ok(await signInWithPassword(cfg, input))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
