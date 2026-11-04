@@ -33,6 +33,8 @@ export {
   oauthAuthorizeUrl,
   oauthCallback,
   logout,
+  upgradeAnonymousAccount,
+  validateAccountUpgrade,
   emptyStatus,
   LIANXIA_SETTING_ANON_USER,
   LIANXIA_SETTING_USER_PROFILE,
@@ -40,6 +42,8 @@ export {
   type AnonymousUser,
   type UserProfile,
   type AuthStore,
+  type AccountUpgradeInput,
+  type AccountUpgradeOutcome,
 } from './auth'
 export {
   resolveLicenseStatus,

@@ -6,12 +6,15 @@ import {
   logout,
   oauthCallback,
   oauthAuthorizeUrl,
+  upgradeAnonymousAccount,
+  validateAccountUpgrade,
   emptyStatus,
   LIANXIA_SETTING_ANON_USER,
   LIANXIA_SETTING_USER_PROFILE,
 } from '../src/main/lianxia/auth'
 import type { AuthStore } from '../src/main/lianxia/auth'
 import type { LianXiaIdentity } from '../src/main/lianxia/session'
+import { LxError } from '@lianxia/sdk'
 
 /**
  * LianXia Phase 2 — pure-unit coverage for the SDK-backed auth facade
@@ -57,6 +60,18 @@ function fakeCtx(overrides: Record<string, unknown> = {}) {
       handleCallback: vi.fn(async () => ({ state: 'authenticated', userId: 'u-oauth' })),
       getCurrentUser: vi.fn(async () => ({ id: 'u-oauth', display_name: '张三', email: 'a@b.c' })),
       logout: vi.fn(async () => undefined),
+      upgradeAnonymous: vi.fn(async () => ({
+        user_id: 'u-full',
+        message: 'ok',
+        merged: false,
+        session: { state: 'authenticated', isAnonymous: false, userId: 'u-full' },
+      })),
+      upgradeAnonymousWithSlider: vi.fn(async () => ({
+        user_id: 'u-full',
+        message: 'ok',
+        merged: false,
+        session: { state: 'authenticated', isAnonymous: false, userId: 'u-full' },
+      })),
       ...overrides,
     },
   }
@@ -240,5 +255,149 @@ describe('lianxia logout', () => {
     store.setSetting(LIANXIA_SETTING_USER_PROFILE, JSON.stringify({ user_id: 'u-oauth' }))
     await expect(logout(ID, store)).resolves.toBeUndefined()
     expect(store.getSetting(LIANXIA_SETTING_USER_PROFILE)).toBe('')
+  })
+})
+
+describe('lianxia account upgrade — local validation (TODO-020)', () => {
+  it('rejects an empty contact (at least one of email/phone)', () => {
+    expect(validateAccountUpgrade({ password: 'abcd1234' })).toEqual({
+      field: 'contact',
+      message: '请填写邮箱或手机号。',
+    })
+  })
+
+  it('rejects malformed emails and non-Chinese-mobile phone numbers', () => {
+    expect(validateAccountUpgrade({ email: 'no-at-sign', password: 'abcd1234' })?.field).toBe('contact')
+    expect(validateAccountUpgrade({ email: 'a@b', password: 'abcd1234' })?.field).toBe('contact')
+    expect(validateAccountUpgrade({ email: 'a b@c.d', password: 'abcd1234' })?.field).toBe('contact')
+    expect(validateAccountUpgrade({ phone: '12345', password: 'abcd1234' })?.field).toBe('contact')
+    expect(validateAccountUpgrade({ phone: '12345678901', password: 'abcd1234' })?.field).toBe('contact')
+  })
+
+  it('rejects weak passwords (short / letters only / digits only)', () => {
+    for (const password of ['a1', 'abcdefgh', '12345678']) {
+      expect(validateAccountUpgrade({ email: 'a@b.cd', password })?.field).toBe('password')
+    }
+  })
+
+  it('accepts email or phone (or both) with a strong password; trims input', () => {
+    expect(validateAccountUpgrade({ email: ' a@b.cd ', password: 'abcd1234' })).toBeNull()
+    expect(validateAccountUpgrade({ phone: '13800000000', password: 'abcd1234' })).toBeNull()
+    expect(validateAccountUpgrade({ email: 'a@b.cd', phone: '13800000000', password: 'abcd1234' })).toBeNull()
+  })
+
+  it('treats non-string IPC payloads as validation failures, never crashes', () => {
+    expect(validateAccountUpgrade(null)?.field).toBe('contact')
+    expect(validateAccountUpgrade({ email: 123, password: 456 })?.field).toBe('contact')
+    expect(validateAccountUpgrade({ email: 'a@b.cd', password: 12345678 })?.field).toBe('password')
+  })
+})
+
+describe('lianxia account upgrade — facade (TODO-020)', () => {
+  const GOOD = { email: 'user@example.com', password: 'abcd1234' }
+
+  it('degrades to an outcome (no throw) when the app is unprovisioned', async () => {
+    const res = await upgradeAnonymousAccount(null, GOOD)
+    expect(res.ok).toBe(false)
+    expect(res.message).toContain('未启用')
+  })
+
+  it('returns validation outcomes without any SDK call', async () => {
+    const res = await upgradeAnonymousAccount(ID, { password: 'abcd1234' })
+    expect(res.ok).toBe(false)
+    expect(res.field).toBe('contact')
+    expect(mocked.getSessionContext).not.toHaveBeenCalled()
+  })
+
+  it('sends only the supplied contact fields (trimmed) and reports the in-place success', async () => {
+    const ctx = fakeCtx()
+    mocked.getSessionContext.mockReturnValue(ctx)
+    const res = await upgradeAnonymousAccount(ID, { email: ' user@example.com ', password: 'abcd1234' })
+    expect(res.ok).toBe(true)
+    expect(ctx.session.upgradeAnonymous).toHaveBeenCalledWith({
+      email: 'user@example.com',
+      password: 'abcd1234',
+    })
+    expect(ctx.session.upgradeAnonymousWithSlider).not.toHaveBeenCalled()
+  })
+
+  it('reports the merged branch as ok:false + merged:true (sign in with that account)', async () => {
+    const ctx = fakeCtx({
+      upgradeAnonymous: vi.fn(async () => ({
+        user_id: 'u-existing',
+        message: 'merged',
+        merged: true,
+        session: { state: 'logged_out' },
+      })),
+    })
+    mocked.getSessionContext.mockReturnValue(ctx)
+    const res = await upgradeAnonymousAccount(ID, GOOD)
+    expect(res.ok).toBe(false)
+    expect(res.merged).toBe(true)
+    expect(res.message).toContain('登录')
+  })
+
+  it('continues the same attempt through the slider path when a solution is given', async () => {
+    const ctx = fakeCtx()
+    mocked.getSessionContext.mockReturnValue(ctx)
+    const solution = { track: [{ t: 0, x: 0, y: 0 }] }
+    const res = await upgradeAnonymousAccount(ID, GOOD, solution as never)
+    expect(res.ok).toBe(true)
+    expect(ctx.session.upgradeAnonymousWithSlider).toHaveBeenCalledTimes(1)
+    expect(ctx.session.upgradeAnonymous).not.toHaveBeenCalled()
+  })
+
+  it('RETHROWS a slider escalation so runWithSlider keeps driving the attempt', async () => {
+    const slider = Object.assign(new Error('slider challenge required'), { name: 'SliderRequiredError' })
+    mocked.getSessionContext.mockReturnValue(fakeCtx({ upgradeAnonymous: vi.fn(async () => Promise.reject(slider)) }))
+    await expect(upgradeAnonymousAccount(ID, GOOD)).rejects.toBe(slider)
+  })
+
+  it('maps SDK rejections to end-user wording (never the raw server text)', async () => {
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({
+        upgradeAnonymous: vi.fn(async () =>
+          Promise.reject(new LxError('server', 'invalid email format provided')),
+        ),
+      }),
+    )
+    const res = await upgradeAnonymousAccount(ID, GOOD)
+    expect(res.ok).toBe(false)
+    expect(res.field).toBe('contact')
+    expect(res.message).toBe('请输入有效的邮箱地址。')
+  })
+
+  it('maps an offline transport failure to the reachable-service wording', async () => {
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({
+        upgradeAnonymous: vi.fn(async () =>
+          Promise.reject(new LxError('server', 'Network error: connection refused')),
+        ),
+      }),
+    )
+    const res = await upgradeAnonymousAccount(ID, GOOD)
+    expect(res.ok).toBe(false)
+    expect(res.message).toContain('无法连接恋匣服务')
+  })
+
+  it('treats a contact collision error from the server as already-signed-in wording', async () => {
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({
+        upgradeAnonymous: vi.fn(async () =>
+          Promise.reject(new LxError('server', 'account is already a full account')),
+        ),
+      }),
+    )
+    const res = await upgradeAnonymousAccount(ID, GOOD)
+    expect(res.message).toBe('当前已是正式账号，无需升级。')
+  })
+
+  it('degrades any non-LxError throw to the generic wording', async () => {
+    mocked.getSessionContext.mockReturnValue(
+      fakeCtx({ upgradeAnonymous: vi.fn(async () => Promise.reject(new Error('kaboom'))) }),
+    )
+    const res = await upgradeAnonymousAccount(ID, GOOD)
+    expect(res.ok).toBe(false)
+    expect(res.message).toBe('账户升级失败，请稍后重试。')
   })
 })

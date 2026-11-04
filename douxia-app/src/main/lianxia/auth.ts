@@ -15,6 +15,7 @@
  * the SDK core.
  */
 import type { OAuthProvider, SessionView, SliderSolution } from '@lianxia/sdk'
+import { LxError, SliderRequiredError } from '@lianxia/sdk'
 import { info, warn } from '../../shared/logger'
 import { ensureAnonymousSession, getCurrentSessionView, getSessionContext } from './session'
 import type { LianXiaIdentity } from './session'
@@ -252,4 +253,201 @@ export async function logout(identity: LianXiaIdentity | null, store: AuthStore)
   }
   store.setSetting(LIANXIA_SETTING_USER_PROFILE, '')
   info('lianxia', '[lianxia] local session cleared (anonymous identity retained)')
+}
+
+// ─── Anonymous → full-account upgrade (TODO-020) ─────────────────────
+//
+// The upgrade is **in place**: the server completes the anonymous row, so the
+// device binding, the trial chain and the license stay attached to the same
+// identity, and the SDK re-signs in with the supplied credentials. Two
+// outcomes are not errors and must stay distinguishable:
+//   - in place → `merged: false`, the session turns authenticated & non-anonymous;
+//   - the contact already belongs to an account → the server MERGES the
+//     anonymous identity into it and clears the local session (`merged: true`)
+//     — the user must then sign in with that account.
+//
+// Field rules mirror the server (`common::utils`): at least one of an email
+// or a Chinese mobile number — both may be supplied — and a password of at
+// least 8 characters with letters and digits. Messages are end-user wording:
+// the server's own text is never shown raw.
+
+/** Which part of the upgrade form the user can fix for a validation failure. */
+export type AccountUpgradeField = 'contact' | 'password'
+
+/** Upgrade form input (arrives from IPC in any shape — validated below). */
+export interface AccountUpgradeInput {
+  email?: string
+  phone?: string
+  password: string
+  displayName?: string
+}
+
+/** Form-renderable outcome — `ok` / `merged` / `field` + end-user wording. */
+export interface AccountUpgradeOutcome {
+  ok: boolean
+  /** The contact already had an account; the anonymous one was merged into it. */
+  merged?: boolean
+  /** Set when the user can correct the input and retry without losing it. */
+  field?: AccountUpgradeField
+  message: string
+}
+
+/** Same shape the server accepts (`common::utils::validate_email`). */
+export function isValidEmail(email: string): boolean {
+  const at = email.indexOf('@')
+  if (at <= 0 || at !== email.lastIndexOf('@')) return false
+  const local = email.slice(0, at)
+  const domain = email.slice(at + 1)
+  return (
+    local.length <= 64 &&
+    email.length <= 255 &&
+    domain.length > 2 &&
+    domain.includes('.') &&
+    !/\s/.test(email)
+  )
+}
+
+/** Same shape the server accepts: a Chinese mobile number. */
+export function isValidPhone(phone: string): boolean {
+  return /^1[3-9]\d{9}$/.test(phone)
+}
+
+/**
+ * Validate the form before any network call. Returns `null` when the input is
+ * acceptable; otherwise the field to highlight plus end-user wording.
+ * `input` is deliberately `unknown`: the IPC boundary hands renderer data
+ * straight here, so the shape is checked in the same place as the rules.
+ */
+export function validateAccountUpgrade(
+  input: unknown,
+): { field: AccountUpgradeField; message: string } | null {
+  const v = (input ?? {}) as Partial<AccountUpgradeInput>
+  const email = typeof v.email === 'string' ? v.email.trim() : ''
+  const phone = typeof v.phone === 'string' ? v.phone.trim() : ''
+  const password = typeof v.password === 'string' ? v.password : ''
+
+  if (!email && !phone) return { field: 'contact', message: '请填写邮箱或手机号。' }
+  if (email && (email.length > 255 || !isValidEmail(email))) {
+    return { field: 'contact', message: '请输入有效的邮箱地址。' }
+  }
+  if (phone && !isValidPhone(phone)) return { field: 'contact', message: '请输入有效的 11 位手机号。' }
+  if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return { field: 'password', message: '密码至少 8 位，需包含字母和数字。' }
+  }
+  return null
+}
+
+/**
+ * Map an SDK failure onto end-user wording. The server's text is server-owned
+ * (and partly technical): only the recognised causes are surfaced in a
+ * translated form, everything else gets one generic message.
+ */
+function isOfflineFailure(e: unknown): boolean {
+  if (!(e instanceof LxError)) return false
+  if (e.code === 'network') return true
+  // The live wire shape for transport failures is `code: 'server'` plus a
+  // "Network error: …" message (the FFI mapper cannot emit `network`).
+  return e.code === 'server' && /network|timeout|connection|refused|dns|unreachable/i.test(e.message)
+}
+
+function outcomeFromError(e: unknown): AccountUpgradeOutcome {
+  if (!(e instanceof LxError)) return { ok: false, message: '账户升级失败，请稍后重试。' }
+  const message = e.message
+  if (/already a full account|only anonymous accounts can be upgraded/i.test(message)) {
+    return { ok: false, message: '当前已是正式账号，无需升级。' }
+  }
+  if (/invalid email format/i.test(message)) {
+    return { ok: false, field: 'contact', message: '请输入有效的邮箱地址。' }
+  }
+  if (/invalid phone format/i.test(message)) {
+    return { ok: false, field: 'contact', message: '请输入有效的 11 位手机号。' }
+  }
+  if (/password must be at least/i.test(message)) {
+    return { ok: false, field: 'password', message: '密码至少 8 位，需包含字母和数字。' }
+  }
+  if (/email or phone is required/i.test(message)) {
+    return { ok: false, field: 'contact', message: '请填写邮箱或手机号。' }
+  }
+  if (/no session to upgrade/i.test(message)) {
+    return { ok: false, message: '当前会话已失效，请重启豆匣后重试。' }
+  }
+  if (isOfflineFailure(e)) {
+    return { ok: false, message: '无法连接恋匣服务，请检查网络后重试。' }
+  }
+  if (e.code === 'unauthorized') {
+    return { ok: false, message: '登录状态已过期，请重启豆匣后重试。' }
+  }
+  return { ok: false, message: '账户升级失败，请稍后重试。' }
+}
+
+/**
+ * Upgrade this install's anonymous identity to a full account.
+ *
+ * Local validation runs before any network call. A slider escalation is
+ * RETHROWN — not outcome-ified — so the caller (`runWithSlider`) keeps
+ * driving the SAME attempt and retries it with the solved challenge, exactly
+ * like `registerAnonymousFlow`. Every other failure becomes an outcome the
+ * form can render, so the user keeps what they typed.
+ */
+export async function upgradeAnonymousAccount(
+  identity: LianXiaIdentity | null,
+  input: unknown,
+  sliderSolution?: SliderSolution,
+): Promise<AccountUpgradeOutcome> {
+  const invalid = validateAccountUpgrade(input)
+  if (invalid) return { ok: false, ...invalid }
+
+  const raw = (input ?? {}) as Partial<AccountUpgradeInput>
+  const ctx = identity ? getSessionContext(identity) : null
+  if (!ctx) {
+    warn('lianxia', '[lianxia] account upgrade skipped: app not provisioned (no app_id)')
+    return { ok: false, message: '恋匣服务未启用，无法升级账号。' }
+  }
+  // The payload comes from the renderer, so a non-string field must not reach
+  // an SDK call (or `.trim()`) — re-check the types here as well.
+  const email = typeof raw.email === 'string' ? raw.email.trim() : ''
+  const phone = typeof raw.phone === 'string' ? raw.phone.trim() : ''
+  const displayName = typeof raw.displayName === 'string' ? raw.displayName.trim() : ''
+  const password = typeof raw.password === 'string' ? raw.password : ''
+  try {
+    info('lianxia', '[lianxia] account upgrade started', { has_email: !!email, has_phone: !!phone })
+    const result = await (sliderSolution
+      ? ctx.session.upgradeAnonymousWithSlider(
+          {
+            ...(email ? { email } : {}),
+            ...(phone ? { phone } : {}),
+            password,
+            ...(displayName ? { displayName } : {}),
+          },
+          sliderSolution,
+        )
+      : ctx.session.upgradeAnonymous({
+          ...(email ? { email } : {}),
+          ...(phone ? { phone } : {}),
+          password,
+          ...(displayName ? { displayName } : {}),
+        }))
+    if (result.merged) {
+      info('lianxia', '[lianxia] anonymous account merged into an existing account', {
+        user_id: result.user_id,
+      })
+      return {
+        ok: false,
+        merged: true,
+        message: '该邮箱或手机号已绑定正式账号，匿名试用已并入其中；请使用原有账号登录。',
+      }
+    }
+    info('lianxia', '[lianxia] account upgraded in place', { user_id: result.user_id })
+    return { ok: true, message: '升级成功；试用记录与设备绑定不受影响。' }
+  } catch (err: unknown) {
+    // The slider escalation is not a failure of the flow: the caller keeps
+    // driving the same attempt (Phase E), so this specific error propagates.
+    if (err instanceof SliderRequiredError || (err instanceof Error && err.name === 'SliderRequiredError')) {
+      throw err
+    }
+    warn('lianxia', '[lianxia] account upgrade failed', {
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return outcomeFromError(err)
+  }
 }

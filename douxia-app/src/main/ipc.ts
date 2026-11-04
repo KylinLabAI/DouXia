@@ -101,6 +101,7 @@ import {
   oauthAuthorizeUrl,
   oauthCallback,
   logout,
+  upgradeAnonymousAccount,
   currentLicenseView,
   refreshLicense,
   activateLicense,
@@ -4271,6 +4272,21 @@ export function registerIpcHandlers(): void {
       const cfg = resolveConfig({ get: getSetting })
       await logout(cfg, lianxiaStore)
       return ok({ loggedOut: true })
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Upgrade the anonymous (trial) identity to a full account, in place: the
+  // server completes the anonymous row so the device binding, trial chain and
+  // license stay attached; a contact collision is reported as `merged` (the
+  // user then signs in with that account). Local validation runs first; a
+  // slider escalation surfaces the challenge and retries the SAME attempt
+  // with the solved trajectory (Phase E).
+  ipcMain.handle('lianxia:upgrade-account', async (_e, input: unknown) => {
+    try {
+      const cfg = resolveConfig({ get: getSetting })
+      return ok(await runWithSlider((solution) => upgradeAnonymousAccount(cfg, input, solution)))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
     }
