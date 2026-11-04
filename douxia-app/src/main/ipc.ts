@@ -102,6 +102,9 @@ import {
   oauthCallback,
   logout,
   upgradeAnonymousAccount,
+  fetchOAuthProviders,
+  resetOAuthProviderCache,
+  isProviderNotConfiguredError,
   currentLicenseView,
   refreshLicense,
   activateLicense,
@@ -4220,6 +4223,21 @@ export function registerIpcHandlers(): void {
     }
   })
 
+  // OAuth provider capability (TODO-021): which sign-in methods the server
+  // actually has credentials for. Cached briefly by the facade (failures too);
+  // a manual Retry (`refresh: true`) drops the cache so the answer reflects
+  // the service right now. Never fails: transport issues come back as
+  // `unreachable`, everything else as `unknown`.
+  ipcMain.handle('lianxia:oauth-providers', async (_e, opts?: { refresh?: boolean }) => {
+    try {
+      const cfg = resolveConfig({ get: getSetting })
+      if (opts && opts.refresh === true) resetOAuthProviderCache()
+      return ok(await fetchOAuthProviders(cfg))
+    } catch (err: any) {
+      return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
   // Start the OAuth sign-in round-trip (Phase E): fetch the authorize URL,
   // record the flow (state binding) and open the system browser. The server
   // redirects to `douxia://oauth/callback`, which the main process completes
@@ -4237,6 +4255,13 @@ export function registerIpcHandlers(): void {
         message: '已在浏览器中打开授权页面，完成授权后将自动返回豆下。',
       })
     } catch (err: any) {
+      // TODO-021: a server without provider credentials answers 503
+      // oauth-not-configured — report it as a capability fact (fixed Chinese
+      // wording rendered by the Account card) instead of a raw failure
+      // detail. The provider then counts as unavailable in the card.
+      if (isProviderNotConfiguredError(err)) {
+        return ok({ started: false, providerUnavailable: true })
+      }
       return fail('LIANXIA_ERROR', err.message)
     }
   })

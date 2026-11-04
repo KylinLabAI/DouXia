@@ -218,7 +218,10 @@ contextBridge.exposeInMainWorld('api', {
     upgradeAccount: (input: unknown) => ipcRenderer.invoke('lianxia:upgrade-account', input),
     // OAuth: `login` runs the full browser round-trip (deep link); the
     // authorize-url + callback pair stays as the manual paste fallback.
+    // `oauthProviders` is the capability probe (TODO-021); `refresh` drops
+    // the short cache so the manual Retry sees the service as it is now.
     login: (provider: 'github' | 'wechat') => ipcRenderer.invoke('lianxia:login', provider),
+    oauthProviders: (refresh = false) => ipcRenderer.invoke('lianxia:oauth-providers', { refresh }),
     oauthStatus: () => ipcRenderer.invoke('lianxia:oauth-status'),
     oauthAuthorizeUrl: (provider: 'github' | 'wechat') =>
       ipcRenderer.invoke('lianxia:oauth-authorize-url', provider),

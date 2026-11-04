@@ -46,6 +46,15 @@ export {
   type AccountUpgradeOutcome,
 } from './auth'
 export {
+  OAUTH_PROVIDERS_TTL_MS,
+  fetchOAuthProviders,
+  resetOAuthProviderCache,
+  isProviderNotConfiguredError,
+  type OAuthProviderAvailability,
+  type OAuthProviderName,
+  type OAuthProviderProbe,
+} from './providers'
+export {
   resolveLicenseStatus,
   evaluateLicense,
   currentLicenseView,
