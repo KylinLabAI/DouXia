@@ -23,9 +23,23 @@
 
         <el-form-item v-if="!accountStatus || accountStatus.type !== 'oauth'" :label="'第三方登录'">
           <div class="oauth-actions">
-            <el-button type="primary" :loading="oauthBusy" @click="startOAuth('github')">GitHub 登录</el-button>
-            <el-button type="success" :loading="oauthBusy" @click="startOAuth('wechat')">微信登录</el-button>
+            <el-button
+              type="primary"
+              :loading="oauthBusy"
+              :disabled="oauthProviderDisabled('github')"
+              @click="startOAuth('github')"
+            >GitHub 登录</el-button>
+            <el-button
+              type="success"
+              :loading="oauthBusy"
+              :disabled="oauthProviderDisabled('wechat')"
+              @click="startOAuth('wechat')"
+            >微信登录</el-button>
             <span class="tip">在系统浏览器中完成授权后，将授权回调中的 code 粘贴到下方完成登录。</span>
+          </div>
+          <div v-if="oauthCapabilityHint" class="oauth-capability-row">
+            <span class="tip">{{ oauthCapabilityHint }}</span>
+            <el-button size="small" :loading="providersBusy" @click="retryProviderCapability">重试</el-button>
           </div>
         </el-form-item>
 
@@ -148,6 +162,58 @@ async function loadAccountStatus() {
   if (result.success) accountStatus.value = result.data
 }
 
+// ─── OAuth provider capability (TODO-021) ───────────────────────────
+// The server reports which sign-in methods it actually has credentials
+// for ({github, wechat}). Only a definitive verdict disables an entry:
+// `available` with `false`, a transport-level failure (`unreachable` —
+// the service is down right now), or a login attempt that already failed
+// with "not configured". `unknown` (and a not-yet-loaded probe) keeps
+// today's behaviour — the attempt is the only way to find out.
+type OAuthProviderProbeView =
+  | { kind: 'available'; providers: { github: boolean; wechat: boolean } }
+  | { kind: 'unreachable' }
+  | { kind: 'unknown' }
+
+const providerProbe = ref<OAuthProviderProbeView | null>(null)
+const failedProviders = ref<Array<'github' | 'wechat'>>([])
+const providersBusy = ref(false)
+
+async function loadProviderCapability(refresh = false) {
+  const res = await window.api.lianxia.oauthProviders(refresh)
+  if (res.success) providerProbe.value = (res.data || null) as OAuthProviderProbeView | null
+}
+
+function markProviderFailed(provider: 'github' | 'wechat') {
+  if (!failedProviders.value.includes(provider)) {
+    failedProviders.value = [...failedProviders.value, provider]
+  }
+}
+
+function retryProviderCapability() {
+  providersBusy.value = true
+  loadProviderCapability(true).finally(() => {
+    providersBusy.value = false
+  })
+}
+
+function oauthProviderDisabled(provider: 'github' | 'wechat'): boolean {
+  if (failedProviders.value.includes(provider)) return true
+  if (providerProbe.value?.kind === 'unreachable') return true
+  const caps = providerProbe.value?.kind === 'available' ? providerProbe.value.providers : null
+  return !!caps && !caps[provider]
+}
+
+// One reason line for the whole row (a disabled button swallows pointer
+// events, so the explanation runs as text under the buttons), or null
+// while every entry stays enabled.
+const oauthCapabilityHint = computed(() => {
+  if (providerProbe.value?.kind === 'unreachable') {
+    return '登录服务暂时不可达，请稍后点击「重试」重新探测。'
+  }
+  const anyDisabled = oauthProviderDisabled('github') || oauthProviderDisabled('wechat')
+  return anyDisabled ? '部分登录方式暂未开放；服务端放行后将自动启用，无需更新应用。' : null
+})
+
 async function startOAuth(provider: 'github' | 'wechat') {
   oauthBusy.value = true
   try {
@@ -157,6 +223,15 @@ async function startOAuth(provider: 'github' | 'wechat') {
     // below stays as the fallback for installs without protocol registration.
     const res = await window.api.lianxia.login(provider)
     if (res.success) {
+      // TODO-021: the main process classifies a 503 oauth-not-configured
+      // answer as a capability fact (fixed wording lives here, not the raw
+      // server text) — the provider counts as unavailable and greys out;
+      // the attempt never opened a browser.
+      if (res.data?.providerUnavailable) {
+        markProviderFailed(provider)
+        ElMessage.warning('该登录方式暂未在服务端开放，请改用其他登录方式。')
+        return
+      }
       oauthProvider.value = provider
       oauthCode.value = ''
       oauthPending.value = true
@@ -361,6 +436,7 @@ function formatDate(iso: string): string {
 
 onMounted(async () => {
   loadAccountStatus()
+  loadProviderCapability()
   loadLicenseStatus()
   // Deep-link OAuth completion + startup license refresh push this event;
   // reload both views so the card reflects the new state without a manual
@@ -408,6 +484,13 @@ onMounted(async () => {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.oauth-capability-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
 }
 
 .upgrade-error {
