@@ -14,7 +14,8 @@ import {
 } from '../src/main/lianxia/auth'
 import type { AuthStore } from '../src/main/lianxia/auth'
 import type { LianXiaIdentity } from '../src/main/lianxia/session'
-import { LxError } from '@lianxia/sdk'
+import { withSliderChallenge } from '../src/main/lianxia/slider'
+import { LxError, SliderRequiredError } from '@lianxia/sdk'
 
 /**
  * LianXia Phase 2 — pure-unit coverage for the SDK-backed auth facade
@@ -296,6 +297,12 @@ describe('lianxia account upgrade — local validation (TODO-020)', () => {
 describe('lianxia account upgrade — facade (TODO-020)', () => {
   const GOOD = { email: 'user@example.com', password: 'abcd1234' }
 
+  beforeEach(() => {
+    // The upgrade flow must load the SDK session itself (TODO-022); the outer
+    // default (null) models a never-loaded manager.
+    mocked.ensureAnonymousSession.mockResolvedValue({ state: 'anonymous', userId: 'u-anon' })
+  })
+
   it('degrades to an outcome (no throw) when the app is unprovisioned', async () => {
     const res = await upgradeAnonymousAccount(null, GOOD)
     expect(res.ok).toBe(false)
@@ -399,5 +406,94 @@ describe('lianxia account upgrade — facade (TODO-020)', () => {
     const res = await upgradeAnonymousAccount(ID, GOOD)
     expect(res.ok).toBe(false)
     expect(res.message).toBe('账户升级失败，请稍后重试。')
+  })
+
+  // TODO-022: getSessionContext only constructs the SDK managers; the session
+  // is loaded by ensureAnonymousSession. Without that call the SDK rejects the
+  // upgrade with "No session to upgrade", which is exactly what this fake does.
+  it('loads the anonymous session BEFORE upgradeAnonymous (TODO-022 regression)', async () => {
+    let sessionLoaded = false
+    mocked.ensureAnonymousSession.mockImplementation(async () => {
+      sessionLoaded = true
+      return { state: 'anonymous', userId: 'u-anon' }
+    })
+    const ctx = fakeCtx({
+      upgradeAnonymous: vi.fn(async () => {
+        if (!sessionLoaded) throw new LxError('server', 'Verification error: No session to upgrade.')
+        return {
+          user_id: 'u-full',
+          message: 'ok',
+          merged: false,
+          session: { state: 'authenticated', isAnonymous: false, userId: 'u-full' },
+        }
+      }),
+    })
+    mocked.getSessionContext.mockReturnValue(ctx)
+
+    const res = await upgradeAnonymousAccount(ID, GOOD)
+
+    expect(res.ok).toBe(true)
+    expect(mocked.ensureAnonymousSession).toHaveBeenCalledWith(ID, undefined)
+    expect(ctx.session.upgradeAnonymous).toHaveBeenCalledTimes(1)
+  })
+
+  it('forwards the solved slider to the session load and keeps the slider upgrade variant', async () => {
+    const ctx = fakeCtx()
+    mocked.getSessionContext.mockReturnValue(ctx)
+    const solution = { track: [{ t: 0, x: 0, y: 0 }] }
+
+    const res = await upgradeAnonymousAccount(ID, GOOD, solution as never)
+
+    expect(mocked.ensureAnonymousSession).toHaveBeenCalledWith(ID, solution)
+    expect(ctx.session.upgradeAnonymousWithSlider).toHaveBeenCalledTimes(1)
+    expect(ctx.session.upgradeAnonymous).not.toHaveBeenCalled()
+    expect(res.ok).toBe(true)
+  })
+
+  it('RETHROWS a real slider escalation raised while loading the anonymous session', async () => {
+    const slider = new SliderRequiredError({ token: 'tk-1' } as never)
+    mocked.ensureAnonymousSession.mockRejectedValue(slider)
+    const ctx = fakeCtx()
+    mocked.getSessionContext.mockReturnValue(ctx)
+
+    await expect(upgradeAnonymousAccount(ID, GOOD)).rejects.toBe(slider)
+    expect(ctx.session.upgradeAnonymous).not.toHaveBeenCalled()
+  })
+
+  it('runWithSlider retries the SAME attempt when the session load escalates to a slider', async () => {
+    const challenge = { token: 'tk-1', image_width: 300 } as never
+    const solution = { token: 'tk-1', track: [{ t: 0, x: 0, y: 0 }] } as never
+    const ctx = fakeCtx()
+    mocked.getSessionContext.mockReturnValue(ctx)
+    let attempt = 0
+    mocked.ensureAnonymousSession.mockImplementation(async () => {
+      attempt += 1
+      if (attempt === 1) throw new SliderRequiredError(challenge)
+      return { state: 'anonymous', userId: 'u-anon' }
+    })
+    const request = vi.fn(async () => solution)
+
+    const res = await withSliderChallenge((s) => upgradeAnonymousAccount(ID, GOOD, s), request as never)
+
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(mocked.ensureAnonymousSession).toHaveBeenCalledTimes(2)
+    expect(mocked.ensureAnonymousSession).toHaveBeenNthCalledWith(2, ID, solution)
+    expect(ctx.session.upgradeAnonymousWithSlider).toHaveBeenCalledTimes(1)
+    expect(ctx.session.upgradeAnonymous).not.toHaveBeenCalled()
+    expect(res.ok).toBe(true)
+  })
+
+  it('returns the unprovisioned outcome without an SDK upgrade call when no session loads', async () => {
+    const ctx = fakeCtx()
+    mocked.getSessionContext.mockReturnValue(ctx)
+
+    for (const view of [null, { state: 'logged_out' }]) {
+      mocked.ensureAnonymousSession.mockResolvedValue(view)
+      const res = await upgradeAnonymousAccount(ID, GOOD)
+      expect(res).toEqual({ ok: false, message: '恋匣服务未启用，无法升级账号。' })
+    }
+
+    expect(ctx.session.upgradeAnonymous).not.toHaveBeenCalled()
+    expect(ctx.session.upgradeAnonymousWithSlider).not.toHaveBeenCalled()
   })
 })
