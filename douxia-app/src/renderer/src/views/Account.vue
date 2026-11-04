@@ -51,39 +51,72 @@
         </el-form-item>
 
         <template v-if="canUpgrade">
-          <el-form-item v-if="!upgradeOpen" label="升级账号">
+          <el-form-item label="升级账号">
             <div class="oauth-actions">
-              <el-button :disabled="oauthBusy || upgradeBusy" @click="openUpgrade">升级为正式账号</el-button>
-              <span class="tip">绑定邮箱或手机号并设置密码；试用记录与设备绑定不受影响。</span>
+              <el-radio-group v-model="upgradeMode" @change="onUpgradeModeChange">
+                <el-radio-button value="create">创建新账号升级</el-radio-button>
+                <el-radio-button value="login">登录已有账号</el-radio-button>
+              </el-radio-group>
+              <el-button v-if="!upgradeOpen" :disabled="oauthBusy || upgradeBusy" @click="openUpgrade">
+                {{ upgradeMode === 'login' ? '登录已有账号' : '升级为正式账号' }}
+              </el-button>
+              <span class="tip">{{ upgradeMode === 'login' ? '使用已有恋匣账号登录；试用记录与设备绑定不受影响。' : '绑定邮箱或手机号并设置密码；试用记录与设备绑定不受影响。' }}</span>
             </div>
           </el-form-item>
-          <template v-else>
-            <el-form-item label="邮箱">
-              <el-input v-model="upgradeEmail" placeholder="选填；例如 you@example.com" style="max-width: 360px" />
-            </el-form-item>
-            <el-form-item label="手机号">
-              <el-input v-model="upgradePhone" placeholder="选填；11 位手机号（13800000000）" style="max-width: 360px" />
-            </el-form-item>
-            <el-form-item label="密码">
-              <el-input
-                v-model="upgradePassword"
-                type="password"
-                show-password
-                placeholder="至少 8 位，包含字母和数字"
-                style="max-width: 360px"
-              />
-            </el-form-item>
-            <el-form-item label="昵称">
-              <el-input v-model="upgradeDisplayName" placeholder="选填；账号展示名称" style="max-width: 360px" />
-            </el-form-item>
-            <el-form-item>
-              <div class="oauth-actions">
-                <el-button type="primary" :loading="upgradeBusy" @click="handleUpgrade">确认升级</el-button>
-                <el-button :disabled="upgradeBusy" @click="closeUpgrade">取消</el-button>
-                <span class="tip">邮箱与手机号至少填一项；升级后即可跨设备找回账号。</span>
-              </div>
-            </el-form-item>
-            <el-form-item v-if="upgradeResult && !upgradeResult.ok && !upgradeResult.merged">
+          <template v-if="upgradeOpen">
+            <template v-if="upgradeMode === 'create'">
+              <el-form-item label="邮箱">
+                <el-input v-model="upgradeEmail" placeholder="选填；例如 you@example.com" style="max-width: 360px" />
+              </el-form-item>
+              <el-form-item label="手机号">
+                <el-input v-model="upgradePhone" placeholder="选填；11 位手机号（13800000000）" style="max-width: 360px" />
+              </el-form-item>
+              <el-form-item label="密码">
+                <el-input
+                  v-model="upgradePassword"
+                  type="password"
+                  show-password
+                  placeholder="至少 8 位，包含字母和数字"
+                  style="max-width: 360px"
+                />
+              </el-form-item>
+              <el-form-item label="昵称">
+                <el-input v-model="upgradeDisplayName" placeholder="选填；账号展示名称" style="max-width: 360px" />
+              </el-form-item>
+              <el-form-item>
+                <div class="oauth-actions">
+                  <el-button type="primary" :loading="upgradeBusy" @click="handleUpgrade">确认升级</el-button>
+                  <el-button :disabled="upgradeBusy" @click="closeUpgrade">取消</el-button>
+                  <span class="tip">邮箱与手机号至少填一项；升级后即可跨设备找回账号。</span>
+                </div>
+              </el-form-item>
+            </template>
+            <template v-else>
+              <el-form-item label="邮箱或手机号">
+                <el-input
+                  ref="loginContactRef"
+                  v-model="loginContact"
+                  placeholder="邮箱或 11 位手机号"
+                  style="max-width: 360px"
+                />
+              </el-form-item>
+              <el-form-item label="密码">
+                <el-input
+                  ref="loginPasswordRef"
+                  v-model="loginPassword"
+                  type="password"
+                  show-password
+                  style="max-width: 360px"
+                />
+              </el-form-item>
+              <el-form-item>
+                <div class="oauth-actions">
+                  <el-button type="primary" :loading="upgradeBusy" @click="handleSignIn">登录已有账号</el-button>
+                  <el-button :disabled="upgradeBusy" @click="closeUpgrade">取消</el-button>
+                </div>
+              </el-form-item>
+            </template>
+            <el-form-item v-if="upgradeResult && !upgradeResult.ok">
               <div class="upgrade-error">{{ upgradeResult.message }}</div>
             </el-form-item>
           </template>
@@ -299,6 +332,15 @@ const upgradePassword = ref('')
 const upgradeDisplayName = ref('')
 const upgradeResult = ref<{ ok: boolean; merged?: boolean; field?: string; message: string } | null>(null)
 
+// TODO-023: the same upgrade block now offers a second way out of the
+// anonymous trial — sign in with an existing account. Only these two values
+// are allowed; switching drops the secret and the previous outcome.
+const upgradeMode = ref<'create' | 'login'>('create')
+const loginContact = ref('')
+const loginPassword = ref('')
+const loginContactRef = ref<{ focus: () => void } | null>(null)
+const loginPasswordRef = ref<{ focus: () => void } | null>(null)
+
 const canUpgrade = computed(() => accountStatus.value?.type === 'anonymous')
 
 function openUpgrade() {
@@ -324,6 +366,42 @@ function upgradePayload(): Record<string, string> {
   return payload
 }
 
+function onUpgradeModeChange() {
+  upgradePassword.value = ''
+  upgradeResult.value = null
+}
+
+async function handleSignIn() {
+  upgradeBusy.value = true
+  try {
+    const res = await window.api.lianxia.signInWithPassword({
+      contact: loginContact.value.trim(),
+      password: loginPassword.value,
+    })
+    if (res.success) {
+      const outcome = res.data as { ok: boolean; field?: 'contact' | 'password'; message: string }
+      upgradeResult.value = outcome
+      if (outcome.ok) {
+        loginContact.value = ''
+        loginPassword.value = ''
+        upgradePassword.value = ''
+        await loadAccountStatus()
+        ElMessage.success('登录成功。')
+      } else if (outcome.field === 'contact') {
+        loginContactRef.value?.focus()
+      } else if (outcome.field === 'password') {
+        loginPasswordRef.value?.focus()
+      }
+    } else {
+      upgradeResult.value = { ok: false, message: res.message || '登录失败，请稍后重试。' }
+    }
+  } catch (err: any) {
+    upgradeResult.value = { ok: false, message: err?.message || '登录失败，请稍后重试。' }
+  } finally {
+    upgradeBusy.value = false
+  }
+}
+
 async function handleUpgrade() {
   upgradeBusy.value = true
   try {
@@ -338,9 +416,12 @@ async function handleUpgrade() {
         ElMessage.success(outcome.message || '升级成功')
       } else if (outcome.merged) {
         // The server merged the anonymous row into an existing account and
-        // cleared the local session: collapse and explain the sign-in path.
+        // cleared the local session (TODO-023): hand the user straight to the
+        // sign-in mode instead of collapsing the form into a dead end.
         upgradePassword.value = ''
-        upgradeOpen.value = false
+        loginContact.value = upgradeEmail.value.trim() || upgradePhone.value.trim()
+        loginPassword.value = ''
+        upgradeMode.value = 'login'
         ElMessage.warning(outcome.message)
       }
     } else {

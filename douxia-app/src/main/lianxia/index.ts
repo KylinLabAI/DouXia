@@ -46,6 +46,13 @@ export {
   type AccountUpgradeOutcome,
 } from './auth'
 export {
+  validateAccountLogin,
+  signInWithPassword,
+  type AccountLoginInput,
+  type AccountLoginField,
+  type AccountLoginOutcome,
+} from './account-login'
+export {
   OAUTH_PROVIDERS_TTL_MS,
   fetchOAuthProviders,
   resetOAuthProviderCache,

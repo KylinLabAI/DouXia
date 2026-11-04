@@ -216,6 +216,10 @@ contextBridge.exposeInMainWorld('api', {
     registerAnonymous: () => ipcRenderer.invoke('lianxia:register-anonymous'),
     // Upgrade the anonymous (trial) identity to a full account, in place.
     upgradeAccount: (input: unknown) => ipcRenderer.invoke('lianxia:upgrade-account', input),
+    // Sign in with an existing account (TODO-023). Named to avoid colliding
+    // with the OAuth `login(provider)` bridge below.
+    signInWithPassword: (input: { contact: string; password: string }) =>
+      ipcRenderer.invoke('lianxia:password-login', input),
     // OAuth: `login` runs the full browser round-trip (deep link); the
     // authorize-url + callback pair stays as the manual paste fallback.
     // `oauthProviders` is the capability probe (TODO-021); `refresh` drops
