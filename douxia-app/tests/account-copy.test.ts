@@ -3,20 +3,21 @@ import {
   buildAccountCardCopy,
   type AccountCardAccount,
   type AccountCardCopyInput,
+  type AccountCardGates,
   type AccountCardLicense,
   type AccountCardProviderProbe,
 } from '../src/renderer/src/views/account-copy'
 
 /**
- * TODO-024 — the Account status card is derived by one pure module, so the
- * wording, the fixed row order and the "no internal terms" rule are pinned
- * here instead of in a rendered-component smoke test.
+ * TODO-024 / TODO-026 — the Account status card and its action gates are
+ * derived by one pure module, so the wording, the fixed row order, the
+ * identity/license gate matrix and the "no internal identifiers" rule are
+ * pinned here instead of in a rendered-component smoke test.
  */
 
 const OAUTH: AccountCardAccount = {
   registered: true,
   type: 'oauth',
-  userId: '2c223198-55bd-465e-a499-3c2ddd30a77b',
   nickname: 'kylinlab',
   email: '12789828@qq.com',
 }
@@ -24,7 +25,6 @@ const OAUTH: AccountCardAccount = {
 const ANON: AccountCardAccount = {
   registered: true,
   type: 'anonymous',
-  userId: 'anon-1',
   nickname: null,
   email: null,
 }
@@ -38,6 +38,8 @@ const ACTIVE: AccountCardLicense = {
   officialExpiresAt: null,
   offlineGrace: false,
 }
+
+const TRIAL: AccountCardLicense = { ...ACTIVE, status: 'trial', remainingDays: 7 }
 
 const AVAILABLE: AccountCardProviderProbe = {
   kind: 'available',
@@ -86,7 +88,6 @@ describe('account card — fixed rows and order', () => {
   it('hides the name/email rows for an anonymous trial account', () => {
     const copy = build({ accountStatus: ANON, providerProbe: { kind: 'unknown' } })
     expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号', '登录状态'])
-    expect(copy.accountId).toBeNull()
   })
 
   it('shows name/email only when the corresponding value is non-blank', () => {
@@ -96,11 +97,6 @@ describe('account card — fixed rows and order', () => {
     expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号', '登录状态', '邮箱'])
   })
 
-  it('exposes the account id only for a signed-in account with a user id', () => {
-    expect(build().accountId).toBe(OAUTH.userId)
-    expect(build({ accountStatus: { ...OAUTH, userId: '  ' } }).accountId).toBeNull()
-    expect(build({ accountStatus: ANON }).accountId).toBeNull()
-  })
 })
 
 describe('account card — 授权服务 row', () => {
@@ -242,15 +238,75 @@ describe('account card — capability hint', () => {
   })
 })
 
-describe('account card — no internal terms leak into the grid', () => {
-  it('never shows a bare UUID, token, platform name or verification jargon', () => {
+describe('account card — action gates', () => {
+  const ACTIVATION_HINT = '离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。'
+  const CASES: Array<{
+    name: string
+    accountStatus: AccountCardAccount
+    licenseStatus: AccountCardLicense | null
+    gates: AccountCardGates
+    label: string
+    hint: string
+  }> = [
+    {
+      name: 'ANON + trial',
+      accountStatus: ANON,
+      licenseStatus: TRIAL,
+      gates: { signInEntries: true, upgrade: true, signOut: false, activation: true, licenseManagement: true },
+      label: '激活码',
+      hint: ACTIVATION_HINT,
+    },
+    {
+      name: 'ANON + active',
+      accountStatus: ANON,
+      licenseStatus: ACTIVE,
+      gates: { signInEntries: true, upgrade: true, signOut: false, activation: false, licenseManagement: true },
+      label: '许可维护',
+      hint: '正式许可已生效，无需再次兑换。',
+    },
+    {
+      name: 'OAUTH + active',
+      accountStatus: OAUTH,
+      licenseStatus: ACTIVE,
+      gates: { signInEntries: false, upgrade: false, signOut: true, activation: false, licenseManagement: true },
+      label: '许可维护',
+      hint: '正式许可已生效，无需再次兑换。',
+    },
+    {
+      name: 'OAUTH + trial',
+      accountStatus: OAUTH,
+      licenseStatus: TRIAL,
+      gates: { signInEntries: false, upgrade: false, signOut: true, activation: true, licenseManagement: true },
+      label: '激活码',
+      hint: ACTIVATION_HINT,
+    },
+    {
+      name: 'license null',
+      accountStatus: ANON,
+      licenseStatus: null,
+      gates: { signInEntries: true, upgrade: true, signOut: false, activation: false, licenseManagement: false },
+      label: '激活码',
+      hint: ACTIVATION_HINT,
+    },
+  ]
+
+  it('covers every identity / license combination with the same gate rules', () => {
+    for (const c of CASES) {
+      const copy = build({ accountStatus: c.accountStatus, licenseStatus: c.licenseStatus })
+      expect(copy.gates, c.name).toEqual(c.gates)
+      expect(copy.licensePanel, c.name).toEqual({ label: c.label, hint: c.hint })
+    }
+  })
+})
+
+describe('account card — no internal identifiers leak from the copy', () => {
+  it('never exposes a UUID, token, platform name or verification jargon', () => {
     const copy = build()
-    const grid = copy.rows.map((r) => `${r.label}=${r.value}`).join('|')
-    expect(grid).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i)
-    expect(grid).not.toMatch(/token/i)
-    expect(grid).not.toContain('恋匣')
-    expect(grid).not.toContain('验签')
-    // The id lives outside the grid, in its own labelled line.
-    expect(copy.accountId).toBe(OAUTH.userId)
+    const serialized = JSON.stringify(copy)
+    expect(serialized).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i)
+    expect(serialized).not.toMatch(/token/i)
+    expect(serialized).not.toContain('恋匣')
+    expect(serialized).not.toContain('验签')
+    expect(copy).not.toHaveProperty('accountId')
   })
 })

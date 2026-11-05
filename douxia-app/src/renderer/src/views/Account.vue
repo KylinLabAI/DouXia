@@ -14,15 +14,12 @@
         </template>
       </div>
       <div v-else class="tip">加载中…</div>
-      <div v-if="accountCard?.accountId" class="account-id" data-testid="account-id">
-        账号 ID：{{ accountCard.accountId }}
-      </div>
     </el-card>
 
     <el-card shadow="never" class="account-section">
       <template #header>账号操作</template>
       <el-form label-width="120px">
-        <el-form-item v-if="!accountStatus || accountStatus.type !== 'oauth'" :label="'第三方登录'">
+        <el-form-item v-if="accountCard?.gates.signInEntries" :label="'第三方登录'">
           <div class="oauth-actions">
             <el-button
               type="primary"
@@ -51,17 +48,20 @@
           </div>
         </el-form-item>
 
-        <template v-if="canUpgrade">
-          <el-form-item label="升级账号">
+        <template v-if="accountCard?.gates.upgrade">
+          <el-form-item v-if="!upgradeOpen" label="升级账号" data-testid="account-upgrade-row">
             <div class="oauth-actions">
-              <el-radio-group v-model="upgradeMode" @change="onUpgradeModeChange">
-                <el-radio-button value="create">创建新账号升级</el-radio-button>
-                <el-radio-button value="login">登录已有账号</el-radio-button>
-              </el-radio-group>
-              <el-button v-if="!upgradeOpen" :disabled="oauthBusy || upgradeBusy" @click="openUpgrade">
-                {{ upgradeMode === 'login' ? '登录已有账号' : '升级为正式账号' }}
-              </el-button>
-              <span class="tip">{{ upgradeMode === 'login' ? '使用已有恋匣账号登录；试用记录与设备绑定不受影响。' : '绑定邮箱或手机号并设置密码；试用记录与设备绑定不受影响。' }}</span>
+              <el-button
+                data-testid="account-upgrade-create"
+                :disabled="oauthBusy || upgradeBusy"
+                @click="openUpgrade('create')"
+              >创建新账号升级</el-button>
+              <el-button
+                data-testid="account-upgrade-login"
+                :disabled="oauthBusy || upgradeBusy"
+                @click="openUpgrade('login')"
+              >登录已有账号</el-button>
+              <span class="tip">升级或登录后，本机已保存的对话与许可保持不变。</span>
             </div>
           </el-form-item>
           <template v-if="upgradeOpen">
@@ -112,7 +112,7 @@
               </el-form-item>
               <el-form-item>
                 <div class="oauth-actions">
-                  <el-button type="primary" :loading="upgradeBusy" @click="handleSignIn">登录已有账号</el-button>
+                  <el-button type="primary" :loading="upgradeBusy" @click="handleSignIn">确认登录</el-button>
                   <el-button :disabled="upgradeBusy" @click="closeUpgrade">取消</el-button>
                 </div>
               </el-form-item>
@@ -126,8 +126,8 @@
           </el-form-item>
         </template>
 
-        <el-form-item>
-          <el-button v-if="accountStatus && accountStatus.registered" :disabled="oauthBusy" @click="handleLogout">
+        <el-form-item v-if="accountCard?.gates.signOut" data-testid="account-signout-row">
+          <el-button :disabled="oauthBusy" @click="handleLogout">
             退出登录
           </el-button>
           <span class="tip">退出后本机仍保留试用记录，下次登录可继续使用。</span>
@@ -135,21 +135,34 @@
       </el-form>
     </el-card>
 
-    <el-card shadow="never" class="account-section">
+    <el-card
+      v-if="accountCard?.gates.licenseManagement"
+      shadow="never"
+      class="account-section"
+      data-testid="license-management"
+    >
       <template #header>许可管理</template>
       <el-form label-width="120px">
-        <el-form-item label="激活码">
+        <el-form-item :label="accountCard?.licensePanel.label">
           <div class="oauth-callback-row">
             <el-input
+              v-if="accountCard?.gates.activation"
               v-model="licenseKeyCode"
+              data-testid="license-activate-input"
               placeholder="输入恋匣正式许可激活码"
               style="max-width: 360px"
               @keyup.enter="handleActivate"
             />
-            <el-button type="primary" :loading="licenseBusy" @click="handleActivate">兑换</el-button>
-            <el-button :loading="licenseBusy" @click="handleRefreshLicense">刷新</el-button>
+            <el-button
+              v-if="accountCard?.gates.activation"
+              data-testid="license-redeem"
+              type="primary"
+              :loading="licenseBusy"
+              @click="handleActivate"
+            >兑换</el-button>
+            <el-button data-testid="license-refresh" :loading="licenseBusy" @click="handleRefreshLicense">刷新</el-button>
           </div>
-          <div class="tip">离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。</div>
+          <div class="tip">{{ accountCard?.licensePanel.hint }}</div>
         </el-form-item>
       </el-form>
       <div v-if="licenseStatus && !licenseStatus.allowed" class="license-restricted" data-testid="license-restricted">
@@ -160,7 +173,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { buildAccountCardCopy } from './account-copy'
 
@@ -323,10 +336,11 @@ const loginPassword = ref('')
 const loginContactRef = ref<{ focus: () => void } | null>(null)
 const loginPasswordRef = ref<{ focus: () => void } | null>(null)
 
-const canUpgrade = computed(() => accountStatus.value?.type === 'anonymous')
-
-function openUpgrade() {
+function openUpgrade(mode: 'create' | 'login') {
+  upgradeMode.value = mode
   upgradeResult.value = null
+  upgradePassword.value = ''
+  loginPassword.value = ''
   upgradeOpen.value = true
 }
 
@@ -346,11 +360,6 @@ function upgradePayload(): Record<string, string> {
   if (displayName) payload.displayName = displayName
   payload.password = upgradePassword.value
   return payload
-}
-
-function onUpgradeModeChange() {
-  upgradePassword.value = ''
-  upgradeResult.value = null
 }
 
 async function handleSignIn() {
@@ -439,6 +448,15 @@ async function loadLicenseStatus() {
   const result = await window.api.lianxia.licenseStatus()
   if (result.success) licenseStatus.value = result.data
 }
+
+// Once a full license is in force the redemption input disappears, so drop any
+// half-typed code with it instead of keeping a stale secret in renderer memory.
+watch(
+  () => licenseStatus.value?.status,
+  (status) => {
+    if (status === 'active') licenseKeyCode.value = ''
+  },
+)
 
 // The whole status card is derived by a pure module so the wording and the
 // row rules stay testable without mounting the component.
@@ -544,13 +562,6 @@ onMounted(async () => {
   align-items: center;
   font-size: 13px;
   color: #303133;
-}
-
-.account-id {
-  margin-top: 12px;
-  font-size: 12px;
-  color: #909399;
-  font-family: monospace;
 }
 
 .oauth-actions {
