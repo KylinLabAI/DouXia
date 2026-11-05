@@ -3,24 +3,25 @@
     <h3>{{ $t('nav.account') }}</h3>
 
     <el-card shadow="never" class="account-section">
-      <template #header>账号与授权</template>
-      <el-form label-width="120px">
-        <el-form-item label="当前身份">
-          <template v-if="accountStatus">
-            <div class="account-row">
-              <el-tag :type="accountStatus.type === 'oauth' ? 'success' : 'info'" size="small">
-                {{ accountStatus.type === 'oauth' ? '正式账号' : accountStatus.type === 'anonymous' ? '匿名试用' : '未注册' }}
-              </el-tag>
-              <template v-if="accountStatus.nickname">
-                <span class="account-name">{{ accountStatus.nickname }}</span>
-              </template>
-              <span v-if="accountStatus.userId" class="tip">ID: {{ accountStatus.userId }}</span>
-              <span v-if="!accountStatus.registered" class="tip">尚未认领恋匣账号（离线可用，许可受限）</span>
-            </div>
-          </template>
-          <div v-else class="tip">加载中…</div>
-        </el-form-item>
+      <template #header>账号状态</template>
+      <div v-if="accountCard" class="status-grid" data-testid="account-status-grid">
+        <template v-for="row in accountCard.rows" :key="row.key">
+          <div class="status-label" :data-testid="`account-status-label-${row.key}`">{{ row.label }}</div>
+          <div class="status-value" :data-testid="`account-status-value-${row.key}`">
+            <el-tag v-if="row.badge" :type="row.tone" size="small">{{ row.value }}</el-tag>
+            <span v-else>{{ row.value }}</span>
+          </div>
+        </template>
+      </div>
+      <div v-else class="tip">加载中…</div>
+      <div v-if="accountCard?.accountId" class="account-id" data-testid="account-id">
+        账号 ID：{{ accountCard.accountId }}
+      </div>
+    </el-card>
 
+    <el-card shadow="never" class="account-section">
+      <template #header>账号操作</template>
+      <el-form label-width="120px">
         <el-form-item v-if="!accountStatus || accountStatus.type !== 'oauth'" :label="'第三方登录'">
           <div class="oauth-actions">
             <el-button
@@ -129,30 +130,14 @@
           <el-button v-if="accountStatus && accountStatus.registered" :disabled="oauthBusy" @click="handleLogout">
             退出登录
           </el-button>
-          <span class="tip">退出仅清除当前会话令牌，保留匿名身份以便后续升级合并。</span>
+          <span class="tip">退出后本机仍保留试用记录，下次登录可继续使用。</span>
         </el-form-item>
       </el-form>
     </el-card>
 
     <el-card shadow="never" class="account-section">
-      <template #header>许可证</template>
+      <template #header>许可管理</template>
       <el-form label-width="120px">
-        <el-form-item label="当前许可">
-          <template v-if="licenseStatus">
-            <div class="account-row">
-              <el-tag :type="licenseTagType" size="small">{{ licenseStatus.reason }}</el-tag>
-              <template v-if="licenseStatus.status === 'trial' && licenseStatus.remainingDays != null">
-                <span class="tip">剩余 {{ licenseStatus.remainingDays }} 天</span>
-              </template>
-              <template v-if="licenseStatus.trialExpiresAt">
-                <span class="tip">有效期至 {{ formatDate(licenseStatus.trialExpiresAt) }}</span>
-              </template>
-              <span v-if="!licenseStatus.allowed" class="tip">核心功能（采集 / 批量整理 / 导出）已受限，兑换正式许可后解锁。</span>
-            </div>
-          </template>
-          <div v-else class="tip">加载中…</div>
-        </el-form-item>
-
         <el-form-item label="激活码">
           <div class="oauth-callback-row">
             <el-input
@@ -164,9 +149,12 @@
             <el-button type="primary" :loading="licenseBusy" @click="handleActivate">兑换</el-button>
             <el-button :loading="licenseBusy" @click="handleRefreshLicense">刷新</el-button>
           </div>
-          <div class="tip">断网时仍可离线验签；过期 / 被吊销的许可会第一时间限制核心功能。</div>
+          <div class="tip">离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。</div>
         </el-form-item>
       </el-form>
+      <div v-if="licenseStatus && !licenseStatus.allowed" class="license-restricted" data-testid="license-restricted">
+        当前许可不可用，采集、批量整理与导出已受限；兑换正式许可后恢复。
+      </div>
     </el-card>
   </div>
 </template>
@@ -174,16 +162,18 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { buildAccountCardCopy } from './account-copy'
 
 // ─── LianXia account & authorization (Phase 2) ─────────────────────
-// Display identity for the 账号与授权 section. Never contains a token;
-// the main process only returns renderer-safe profile/status fields.
+// Display identity for the 账号状态 card. Never contains a token; the main
+// process only returns renderer-safe profile/status fields.
 const accountStatus = ref<{
   registered: boolean
   type: 'anonymous' | 'oauth' | null
   userId: string | null
   nickname: string | null
   avatarUrl: string | null
+  email: string | null
 } | null>(null)
 const oauthBusy = ref(false)
 const oauthPending = ref(false)
@@ -236,16 +226,8 @@ function oauthProviderDisabled(provider: 'github' | 'wechat'): boolean {
   return !!caps && !caps[provider]
 }
 
-// One reason line for the whole row (a disabled button swallows pointer
-// events, so the explanation runs as text under the buttons), or null
-// while every entry stays enabled.
-const oauthCapabilityHint = computed(() => {
-  if (providerProbe.value?.kind === 'unreachable') {
-    return '登录服务暂时不可达，请稍后点击「重试」重新探测。'
-  }
-  const anyDisabled = oauthProviderDisabled('github') || oauthProviderDisabled('wechat')
-  return anyDisabled ? '部分登录方式暂未开放；服务端放行后将自动启用，无需更新应用。' : null
-})
+/** One reason line for the sign-in row (derived with the rest of the card). */
+const oauthCapabilityHint = computed(() => accountCard.value?.hint ?? null)
 
 async function startOAuth(provider: 'github' | 'wechat') {
   oauthBusy.value = true
@@ -445,25 +427,30 @@ const licenseStatus = ref<{
   verified: boolean
   revoked: boolean
   trialExpiresAt: string | null
+  officialExpiresAt: string | null
+  offlineGrace: boolean
   remainingDays: number | null
   licenseId: string | null
 } | null>(null)
 const licenseBusy = ref(false)
 const licenseKeyCode = ref('')
 
-const licenseTagType = computed(() => {
-  if (!licenseStatus.value) return 'info'
-  const s = licenseStatus.value.status
-  if (s === 'active') return 'success'
-  if (s === 'trial') return 'primary'
-  if (s === 'none' || s === 'invalid') return 'info'
-  return 'danger' // expired / revoked
-})
-
 async function loadLicenseStatus() {
   const result = await window.api.lianxia.licenseStatus()
   if (result.success) licenseStatus.value = result.data
 }
+
+// The whole status card is derived by a pure module so the wording and the
+// row rules stay testable without mounting the component.
+const accountCard = computed(() => {
+  if (!accountStatus.value) return null
+  return buildAccountCardCopy({
+    accountStatus: accountStatus.value,
+    licenseStatus: licenseStatus.value,
+    providerProbe: providerProbe.value,
+    failedProviders: failedProviders.value,
+  })
+})
 
 async function handleRefreshLicense() {
   licenseBusy.value = true
@@ -509,22 +496,19 @@ async function handleActivate() {
   }
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-}
-
 onMounted(async () => {
   loadAccountStatus()
   loadProviderCapability()
   loadLicenseStatus()
   // Deep-link OAuth completion + startup license refresh push this event;
-  // reload both views so the card reflects the new state without a manual
-  // refresh. Returns an unsubscribe (vue components are never unmounted here,
-  // but the contract stays symmetric with the preload API).
+  // reload the status views without a manual refresh. The provider probe is
+  // re-read too, but `providers.ts` still serves its own short-lived cache
+  // (OAUTH_PROVIDERS_TTL_MS), so a fresh network verdict may lag by that TTL.
+  // Returns an unsubscribe (vue components are never unmounted here, but the
+  // contract stays symmetric with the preload API).
   window.api.lianxia.onStatusChanged(() => {
     loadAccountStatus()
+    loadProviderCapability()
     loadLicenseStatus()
   })
 })
@@ -542,16 +526,31 @@ onMounted(async () => {
   margin-top: 0;
 }
 
-.account-row {
-  display: flex;
+.status-grid {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  row-gap: 12px;
+  column-gap: 12px;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
-.account-name {
+.status-label {
+  font-size: 13px;
+  color: #606266;
+}
+
+.status-value {
+  display: flex;
+  align-items: center;
   font-size: 13px;
   color: #303133;
+}
+
+.account-id {
+  margin-top: 12px;
+  font-size: 12px;
+  color: #909399;
+  font-family: monospace;
 }
 
 .oauth-actions {
@@ -575,6 +574,11 @@ onMounted(async () => {
 }
 
 .upgrade-error {
+  font-size: 12px;
+  color: #f56c6c;
+}
+
+.license-restricted {
   font-size: 12px;
   color: #f56c6c;
 }
