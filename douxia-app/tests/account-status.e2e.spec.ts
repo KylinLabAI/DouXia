@@ -1,5 +1,7 @@
 /**
- * TODO-024 E2E: the Account tab is a readable status summary.
+ * TODO-024 / TODO-026 E2E: the Account tab is a readable status summary whose
+ * action entries follow the sign-in and license state (never `registered`,
+ * never "did the user type a code").
  *
  * Runs the real built app. Two things are injected so the test is
  * deterministic and never touches the developer's own app data:
@@ -39,6 +41,11 @@ const SEED_ANON = JSON.stringify({ user_id: ACCOUNT_ID })
 const SEED_LICENSE = JSON.stringify({
   // Noon UTC so the local-day rendering is 2027-03-01 in every realistic zone.
   result: { status: 'active', official_expires_at: '2027-03-01T12:00:00.000Z', offline_grace: false },
+  verified: true,
+  checked_at: '2026-11-05T00:00:00.000Z',
+})
+const SEED_TRIAL = JSON.stringify({
+  result: { status: 'trial', trial_expires_at: '2026-12-31T12:00:00.000Z', offline_grace: false },
   verified: true,
   checked_at: '2026-11-05T00:00:00.000Z',
 })
@@ -135,6 +142,36 @@ async function expectSignedInRows(target: Page): Promise<void> {
   await expect(value(target, 'authorization-service')).toHaveText('状态未知')
 }
 
+/** The account id must not survive anywhere, not just outside the grid. */
+async function expectNoAccountId(target: Page): Promise<void> {
+  await expect(target.locator('[data-testid="account-id"]')).toHaveCount(0)
+  expect(await target.locator('body').innerText()).not.toContain(ACCOUNT_ID)
+}
+
+/** The action entries the identity / license state allows. */
+async function expectActionGates(target: Page, signedIn: boolean): Promise<void> {
+  if (signedIn) {
+    await expect(target.locator('[data-testid="account-upgrade-row"]')).toHaveCount(0)
+    await expect(target.getByText('第三方登录', { exact: true })).toHaveCount(0)
+    await expect(target.locator('[data-testid="account-signout-row"]')).toHaveCount(1)
+  } else {
+    await expect(target.locator('[data-testid="account-signout-row"]')).toHaveCount(0)
+    const upgradeRow = target.locator('[data-testid="account-upgrade-row"]')
+    await expect(upgradeRow).toHaveCount(1)
+    await expect(upgradeRow.getByRole('button')).toHaveText(['创建新账号升级', '登录已有账号'])
+  }
+  // A device-bound full license stays in maintenance mode regardless of identity:
+  // no activation input, no redeem button, but refresh remains available.
+  await expect(target.locator('[data-testid="license-management"]')).toHaveCount(1)
+  await expect(target.locator('[data-testid="license-management"]')).toContainText('许可维护')
+  await expect(target.locator('[data-testid="license-management"]')).toContainText(
+    '正式许可已生效，无需再次兑换。',
+  )
+  await expect(target.locator('[data-testid="license-activate-input"]')).toHaveCount(0)
+  await expect(target.locator('[data-testid="license-redeem"]')).toHaveCount(0)
+  await expect(target.locator('[data-testid="license-refresh"]')).toHaveCount(1)
+}
+
 test.beforeAll(async () => {
   rootDir = mkdtempSync(join(tmpdir(), 'douxia-account-status-e2e-'))
   userDataDir = join(rootDir, 'userdata')
@@ -164,7 +201,7 @@ test.afterAll(async () => {
   if (rootDir) rmSync(rootDir, { recursive: true, force: true })
 })
 
-test('the status grid shows seven labelled facts, no bare UUID in the grid', async () => {
+test('the status grid shows seven labelled facts and no account identifier', async () => {
   test.setTimeout(120000)
   await expectSignedInRows(page)
 
@@ -173,8 +210,9 @@ test('the status grid shows seven labelled facts, no bare UUID in the grid', asy
   expect(grid).not.toContain('恋匣')
   expect(grid).not.toContain('验签')
 
-  // The account id lives outside the grid, in its own small line.
-  expect(await page.locator('[data-testid="account-id"]').innerText()).toContain(ACCOUNT_ID)
+  // No account-id line and no bare UUID anywhere in the tab.
+  await expectNoAccountId(page)
+  await expectActionGates(page, true)
 })
 
 test('logout hides the identity rows; signing in again restores them', async () => {
@@ -192,7 +230,10 @@ test('logout hides the identity rows; signing in again restores them', async () 
   ])
   await expect(value(page, 'account')).toHaveText('试用账号')
   await expect(value(page, 'sign-in')).toHaveText('未登录')
-  await expect(page.locator('[data-testid="account-id"]')).toHaveCount(0)
+  await expectNoAccountId(page)
+  // Signed out ⇒ the two upgrade entries, no sign-out row; the device-bound
+  // license stays in maintenance mode (signing out must not re-open activation).
+  await expectActionGates(page, false)
 
   // A successful sign-in persists the same non-secret profile cache; replay
   // exactly that write (no network/credentials in a GUI test) and reload.
@@ -203,6 +244,8 @@ test('logout hides the identity rows; signing in again restores them', async () 
   await page.waitForFunction(() => !!(window as any).api?.settings)
   await openAccount(page)
   await expectSignedInRows(page)
+  await expectNoAccountId(page)
+  await expectActionGates(page, true)
 })
 
 test('a restart with the same userData keeps all seven rows', async () => {
@@ -215,5 +258,77 @@ test('a restart with the same userData keeps all seven rows', async () => {
   // The settings survive in the scratch SQLite DB — no re-seeding here.
   await openAccount(page)
   await expectSignedInRows(page)
-  expect(await page.locator('[data-testid="account-id"]').innerText()).toContain(ACCOUNT_ID)
+  await expectNoAccountId(page)
+  await expectActionGates(page, true)
+})
+
+test('a trial license re-opens the activation entry without losing the card', async () => {
+  test.setTimeout(120000)
+
+  await page.evaluate(async (license) => {
+    await (window as any).api.settings.set('lianxia_license', license)
+  }, SEED_TRIAL)
+  await page.reload()
+  await page.waitForFunction(() => !!(window as any).api?.settings)
+  await openAccount(page)
+
+  await expect(page.locator('[data-testid="license-management"]')).toHaveCount(1)
+  await expect(page.locator('[data-testid="license-management"]')).toContainText('激活码')
+  await expect(page.locator('[data-testid="license-management"]')).toContainText(
+    '离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。',
+  )
+  await expect(page.locator('[data-testid="license-activate-input"]')).toHaveCount(1)
+  await expect(page.locator('[data-testid="license-redeem"]')).toHaveCount(1)
+  await expect(page.locator('[data-testid="license-refresh"]')).toHaveCount(1)
+
+  // Restore the formal seed so the shared fixture is left as it was.
+  await page.evaluate(async (license) => {
+    await (window as any).api.settings.set('lianxia_license', license)
+  }, SEED_LICENSE)
+  await page.reload()
+  await page.waitForFunction(() => !!(window as any).api?.settings)
+  await openAccount(page)
+  await expectActionGates(page, true)
+})
+
+test('the two upgrade entries stay mutually exclusive with the form', async () => {
+  test.setTimeout(120000)
+
+  // Start signed in (the shared fixture), then sign out to expose the entries.
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await expect(page.locator('[data-testid="account-signout-row"]')).toHaveCount(0)
+
+  const row = page.locator('[data-testid="account-upgrade-row"]')
+  await expect(row).toHaveCount(1)
+  await page.locator('[data-testid="account-upgrade-create"]').click()
+
+  await expect(row).toHaveCount(0)
+  await expect(page.locator('[data-testid="account-upgrade-create"]')).toHaveCount(0)
+  await expect(page.locator('[data-testid="account-upgrade-login"]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '确认升级' })).toHaveCount(1)
+  // No third synonymous entry button survives inside the opened form.
+  await expect(page.getByRole('button', { name: '登录已有账号', exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(row).toHaveCount(1)
+  await expect(page.locator('[data-testid="account-upgrade-create"]')).toHaveCount(1)
+  await expect(page.locator('[data-testid="account-upgrade-login"]')).toHaveCount(1)
+
+  // The login entry opens the login-shaped form, whose submit is 确认登录.
+  await page.locator('[data-testid="account-upgrade-login"]').click()
+  await expect(page.locator('[data-testid="account-upgrade-row"]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '确认登录' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '确认升级' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '登录已有账号', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.locator('[data-testid="account-upgrade-row"]')).toHaveCount(1)
+
+  // Restore the signed-in fixture for any later run.
+  await page.evaluate(async (profile) => {
+    await (window as any).api.settings.set('lianxia_user_profile', profile)
+  }, SEED_PROFILE)
+  await page.reload()
+  await page.waitForFunction(() => !!(window as any).api?.settings)
+  await openAccount(page)
+  await expectSignedInRows(page)
 })

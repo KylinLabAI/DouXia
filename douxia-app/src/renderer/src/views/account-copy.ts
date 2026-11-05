@@ -8,10 +8,14 @@
  * wording can be pinned by unit tests.
  *
  * Rules that matter:
- *  - Never show an internal term (UUID in the grid, "token", "验签", the platform
- *    name) — the user reads plain facts only.
+ *  - Never show any internal identifier (UUID, "token", platform-internal name,
+ *    "验签" jargon) — the status card carries user facts only, and none of the
+ *    action gates may be inferred from them.
  *  - The license row mirrors `LicenseStatusView.status`; it never re-judges
  *    expiry, so the card and the feature gate can never disagree.
+ *  - Action gates key off `AccountStatus.type` (the sign-in authority) and
+ *    `LicenseStatusView.status` (the license authority) — never `registered`
+ *    or "has the user typed a code" — so the card and the form converge.
  *  - `offlineGrace` is surfaced as 「（离线结果）」 because a cached verdict is
  *    weaker evidence than a fresh online check.
  *
@@ -46,7 +50,6 @@ export type AccountCardKey =
 export interface AccountCardAccount {
   registered: boolean
   type: 'anonymous' | 'oauth' | null
-  userId: string | null
   nickname: string | null
   email: string | null
 }
@@ -74,10 +77,32 @@ export interface AccountCardCopyInput {
   failedProviders: Array<'github' | 'wechat'>
 }
 
+/** Which action entries the current identity / license state may show. */
+export interface AccountCardGates {
+  /** Third-party sign-in entries — only while signed out. */
+  signInEntries: boolean
+  /** The anonymous → full-account upgrade entry row. */
+  upgrade: boolean
+  /** The sign-out row (button and hint together). */
+  signOut: boolean
+  /** The activation-code input and redeem button. */
+  activation: boolean
+  /** The whole license-management card (refresh stays available whenever it renders). */
+  licenseManagement: boolean
+}
+
+/** Label and hint for the license-management panel. */
+export interface AccountCardLicensePanel {
+  label: string
+  hint: string
+}
+
 export interface AccountCardCopy {
   rows: AccountCardRow[]
-  /** Account UUID shown outside the grid, only for a signed-in account. */
-  accountId: string | null
+  /** Action visibility derived from the identity and license state. */
+  gates: AccountCardGates
+  /** License panel wording for the current license state. */
+  licensePanel: AccountCardLicensePanel
   /** One line explaining why sign-in entries are unavailable (or null). */
   hint: string | null
 }
@@ -211,9 +236,12 @@ function hintFor(input: AccountCardCopyInput, account: AccountCardAccount): stri
  *
  * Row order is fixed: 授权服务 → 许可 → 设备 → 账号 → 登录状态 → 名称 → 邮箱.
  * 名称/邮箱 exist only for a signed-in (`oauth`) account with a non-blank value.
+ * `gates` / `licensePanel` are derived here too, so the component only reads
+ * booleans and strings and every state combination is unit-testable.
  */
 export function buildAccountCardCopy(input: AccountCardCopyInput): AccountCardCopy {
   const { accountStatus: account } = input
+  const license = input.licenseStatus
   const signedIn = account.type === 'oauth'
   const nickname = signedIn ? nonBlank(account.nickname) : null
   const email = signedIn ? nonBlank(account.email) : null
@@ -232,9 +260,25 @@ export function buildAccountCardCopy(input: AccountCardCopyInput): AccountCardCo
     rows.push({ key: 'email', label: '邮箱', value: email, tone: 'info', badge: false })
   }
 
+  // Sign-in state is `type === 'oauth'` (never `registered`: `logout` keeps the
+  // anonymous identity by design). The license gate follows `status`; a license
+  // is device-bound, so signing out must NOT re-open activation.
+  const licenseActive = license?.status === 'active'
   return {
     rows,
-    accountId: signedIn ? nonBlank(account.userId) : null,
+    gates: {
+      signInEntries: account.type !== 'oauth',
+      upgrade: account.type === 'anonymous',
+      signOut: account.type === 'oauth',
+      activation: license !== null && license.status !== 'active',
+      licenseManagement: license !== null,
+    },
+    licensePanel: {
+      label: licenseActive ? '许可维护' : '激活码',
+      hint: licenseActive
+        ? '正式许可已生效，无需再次兑换。'
+        : '离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。',
+    },
     hint: hintFor(input, account),
   }
 }
