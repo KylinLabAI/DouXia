@@ -1,0 +1,256 @@
+import { describe, it, expect } from 'vitest'
+import {
+  buildAccountCardCopy,
+  type AccountCardAccount,
+  type AccountCardCopyInput,
+  type AccountCardLicense,
+  type AccountCardProviderProbe,
+} from '../src/renderer/src/views/account-copy'
+
+/**
+ * TODO-024 — the Account status card is derived by one pure module, so the
+ * wording, the fixed row order and the "no internal terms" rule are pinned
+ * here instead of in a rendered-component smoke test.
+ */
+
+const OAUTH: AccountCardAccount = {
+  registered: true,
+  type: 'oauth',
+  userId: '2c223198-55bd-465e-a499-3c2ddd30a77b',
+  nickname: 'kylinlab',
+  email: '12789828@qq.com',
+}
+
+const ANON: AccountCardAccount = {
+  registered: true,
+  type: 'anonymous',
+  userId: 'anon-1',
+  nickname: null,
+  email: null,
+}
+
+const ACTIVE: AccountCardLicense = {
+  status: 'active',
+  allowed: true,
+  verified: true,
+  remainingDays: null,
+  trialExpiresAt: null,
+  officialExpiresAt: null,
+  offlineGrace: false,
+}
+
+const AVAILABLE: AccountCardProviderProbe = {
+  kind: 'available',
+  providers: { github: false, wechat: false },
+}
+
+function build(over: Partial<AccountCardCopyInput> = {}): ReturnType<typeof buildAccountCardCopy> {
+  return buildAccountCardCopy({
+    accountStatus: OAUTH,
+    licenseStatus: ACTIVE,
+    providerProbe: AVAILABLE,
+    failedProviders: [],
+    ...over,
+  })
+}
+
+function valueOf(copy: ReturnType<typeof buildAccountCardCopy>, key: string): string {
+  const row = copy.rows.find((r) => r.key === key)
+  if (!row) throw new Error(`missing row ${key}`)
+  return row.value
+}
+
+describe('account card — fixed rows and order', () => {
+  it('renders the seven signed-in rows in the fixed order', () => {
+    const copy = build()
+    expect(copy.rows.map((r) => r.label)).toEqual([
+      '授权服务',
+      '许可',
+      '设备',
+      '账号',
+      '登录状态',
+      '名称',
+      '邮箱',
+    ])
+    expect(copy.rows.map((r) => r.key)).toEqual([
+      'authorization-service',
+      'license',
+      'device',
+      'account',
+      'sign-in',
+      'name',
+      'email',
+    ])
+  })
+
+  it('hides the name/email rows for an anonymous trial account', () => {
+    const copy = build({ accountStatus: ANON, providerProbe: { kind: 'unknown' } })
+    expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号', '登录状态'])
+    expect(copy.accountId).toBeNull()
+  })
+
+  it('shows name/email only when the corresponding value is non-blank', () => {
+    const copy = build({
+      accountStatus: { ...OAUTH, nickname: '   ', email: 'a@b.cd' },
+    })
+    expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号', '登录状态', '邮箱'])
+  })
+
+  it('exposes the account id only for a signed-in account with a user id', () => {
+    expect(build().accountId).toBe(OAUTH.userId)
+    expect(build({ accountStatus: { ...OAUTH, userId: '  ' } }).accountId).toBeNull()
+    expect(build({ accountStatus: ANON }).accountId).toBeNull()
+  })
+})
+
+describe('account card — 授权服务 row', () => {
+  it('shows a loading state while the probe is not back yet', () => {
+    const row = build({ providerProbe: null }).rows[0]
+    expect(row.value).toBe('检测中…')
+    expect(row.tone).toBe('info')
+    expect(row.badge).toBe(true)
+  })
+
+  it('maps the three probe states onto reachability wording', () => {
+    expect(build().rows[0]).toMatchObject({ value: '可连接', tone: 'success' })
+    expect(build({ providerProbe: { kind: 'unreachable' } }).rows[0]).toMatchObject({
+      value: '暂不可达',
+      tone: 'danger',
+    })
+    expect(build({ providerProbe: { kind: 'unknown' } }).rows[0]).toMatchObject({
+      value: '状态未知',
+      tone: 'info',
+    })
+  })
+})
+
+describe('account card — 许可 row', () => {
+  it('shows a perpetual formal license when there is no official expiry', () => {
+    expect(build().rows[1]).toMatchObject({ value: '正式许可 · 永久', tone: 'success' })
+  })
+
+  it('shows the official expiry date when the cache carries one', () => {
+    const copy = build({ licenseStatus: { ...ACTIVE, officialExpiresAt: '2027-03-01T00:00:00Z' } })
+    expect(valueOf(copy, 'license')).toBe('正式许可 · 有效期至 2027-03-01')
+  })
+
+  it('shows the remaining trial days, falling back to the trial expiry', () => {
+    const withDays = build({
+      licenseStatus: { ...ACTIVE, status: 'trial', allowed: true, remainingDays: 7 },
+    })
+    expect(valueOf(withDays, 'license')).toBe('试用中 · 剩余 7 天')
+    expect(withDays.rows[1].tone).toBe('warning')
+
+    const withExpiry = build({
+      licenseStatus: {
+        ...ACTIVE,
+        status: 'trial',
+        allowed: true,
+        remainingDays: null,
+        trialExpiresAt: '2026-12-31T00:00:00Z',
+      },
+    })
+    expect(valueOf(withExpiry, 'license')).toBe('试用中 · 有效期至 2026-12-31')
+
+    const bare = build({
+      licenseStatus: { ...ACTIVE, status: 'trial', allowed: true, remainingDays: null, trialExpiresAt: null },
+    })
+    expect(valueOf(bare, 'license')).toBe('试用中')
+  })
+
+  it('maps the unusable statuses onto plain danger wording', () => {
+    for (const [status, wording] of [
+      ['expired', '已过期'],
+      ['revoked', '已吊销'],
+      ['invalid', '许可校验失败'],
+    ] as const) {
+      const copy = build({ licenseStatus: { ...ACTIVE, status, allowed: false, verified: false } })
+      expect(copy.rows[1]).toMatchObject({ value: wording, tone: 'danger' })
+    }
+    expect(build({ licenseStatus: { ...ACTIVE, status: 'none', allowed: false } }).rows[1]).toMatchObject({
+      value: '未获取许可',
+      tone: 'info',
+    })
+    expect(build({ licenseStatus: null }).rows[1]).toMatchObject({ value: '未获取许可', tone: 'info' })
+  })
+
+  it('marks a grace verdict and never lets it look like a fresh success', () => {
+    const copy = build({ licenseStatus: { ...ACTIVE, offlineGrace: true } })
+    expect(valueOf(copy, 'license')).toBe('正式许可 · 永久（离线结果）')
+    expect(copy.rows[1].tone).toBe('warning')
+
+    const trial = build({ licenseStatus: { ...ACTIVE, status: 'trial', offlineGrace: true, remainingDays: 3 } })
+    expect(valueOf(trial, 'license')).toBe('试用中 · 剩余 3 天（离线结果）')
+  })
+
+  it('does not re-judge expiry: the row follows LicenseStatusView.status verbatim', () => {
+    // The cache says `active` with a past-looking date; the row must not
+    // second-guess the main-process verdict (TODO-025 owns expiry judgement).
+    const copy = build({ licenseStatus: { ...ACTIVE, officialExpiresAt: '2026-11-05T05:19:38Z' } })
+    expect(copy.rows[1].tone).toBe('success')
+    expect(copy.rows[1].value).toContain('正式许可')
+  })
+})
+
+describe('account card — device / account / sign-in rows', () => {
+  it('derives the device row from registration or a verified license', () => {
+    expect(valueOf(build(), 'device')).toBe('已登记')
+    const copy = build({
+      accountStatus: { ...ANON, registered: false },
+      licenseStatus: { ...ACTIVE, verified: false },
+    })
+    expect(valueOf(copy, 'device')).toBe('未连接')
+    expect(copy.rows[2].badge).toBe(false)
+  })
+
+  it('labels the account type in plain language', () => {
+    expect(valueOf(build(), 'account')).toBe('正式账号')
+    expect(valueOf(build({ accountStatus: ANON }), 'account')).toBe('试用账号')
+    expect(valueOf(build({ accountStatus: { ...ANON, type: null } }), 'account')).toBe('试用账号')
+  })
+
+  it('shows a signed-in identity, falling back to the email, then to 已登录', () => {
+    expect(valueOf(build(), 'sign-in')).toBe('已登录（kylinlab）')
+    expect(valueOf(build({ accountStatus: { ...OAUTH, nickname: null } }), 'sign-in')).toBe(
+      '已登录（12789828@qq.com）',
+    )
+    expect(
+      valueOf(build({ accountStatus: { ...OAUTH, nickname: null, email: null } }), 'sign-in'),
+    ).toBe('已登录')
+    expect(valueOf(build({ accountStatus: ANON }), 'sign-in')).toBe('未登录')
+  })
+})
+
+describe('account card — capability hint', () => {
+  it('points at the retry control when the service is unreachable', () => {
+    expect(build({ providerProbe: { kind: 'unreachable' } }).hint).toBe(
+      '暂时无法连接登录服务，请点击「重试」。',
+    )
+  })
+
+  it('explains a disabled method only while the user is signed out', () => {
+    expect(build({ accountStatus: ANON }).hint).toBe('管理员尚未启用该登录方式。')
+    expect(build({ accountStatus: ANON, providerProbe: { kind: 'available', providers: { github: true, wechat: true } } }).hint).toBeNull()
+    expect(build({ accountStatus: ANON, failedProviders: ['github'] }).hint).toBe('管理员尚未启用该登录方式。')
+    // A signed-in user does not see sign-in entries, so no hint either.
+    expect(build({ failedProviders: ['github'] }).hint).toBeNull()
+  })
+
+  it('has no hint while the probe is still loading or unknown', () => {
+    expect(build({ accountStatus: ANON, providerProbe: null }).hint).toBeNull()
+    expect(build({ accountStatus: ANON, providerProbe: { kind: 'unknown' } }).hint).toBeNull()
+  })
+})
+
+describe('account card — no internal terms leak into the grid', () => {
+  it('never shows a bare UUID, token, platform name or verification jargon', () => {
+    const copy = build()
+    const grid = copy.rows.map((r) => `${r.label}=${r.value}`).join('|')
+    expect(grid).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i)
+    expect(grid).not.toMatch(/token/i)
+    expect(grid).not.toContain('恋匣')
+    expect(grid).not.toContain('验签')
+    // The id lives outside the grid, in its own labelled line.
+    expect(copy.accountId).toBe(OAUTH.userId)
+  })
+})

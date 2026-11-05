@@ -152,6 +152,23 @@ describe('lianxia account status', () => {
     expect(status.registered).toBe(true)
   })
 
+  it('surfaces the cached profile email (TODO-024)', () => {
+    const store = new StubStore()
+    store.setSetting(
+      LIANXIA_SETTING_USER_PROFILE,
+      JSON.stringify({ user_id: 'u-oauth', nickname: '张三', email: '12789828@qq.com' }),
+    )
+    const status = readAccountStatus(store)
+    expect(status.type).toBe('oauth')
+    expect(status.email).toBe('12789828@qq.com')
+  })
+
+  it('returns a null email when the cached profile has none (TODO-024)', () => {
+    const store = new StubStore()
+    store.setSetting(LIANXIA_SETTING_USER_PROFILE, JSON.stringify({ user_id: 'u-oauth', nickname: '张三' }))
+    expect(readAccountStatus(store).email).toBeNull()
+  })
+
   it('does not present a logged_out snapshot as a registered account', () => {
     mocked.getCurrentSessionView.mockReturnValue({ state: 'logged_out' })
     expect(readAccountStatus(new StubStore())).toEqual(emptyStatus())
@@ -216,8 +233,10 @@ describe('lianxia profile refresh', () => {
     const status = await refreshProfile(ID, store)
     expect(status.nickname).toBe('张三')
     expect(status.type).toBe('oauth')
+    expect(status.email).toBe('a@b.c')
     const cached = JSON.parse(store.getSetting(LIANXIA_SETTING_USER_PROFILE)!)
     expect(cached.nickname).toBe('张三')
+    expect(cached.email).toBe('a@b.c')
   })
 
   it('returns the cached status when the refresh call fails', async () => {

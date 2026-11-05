@@ -68,6 +68,10 @@ export interface LicenseStatusView {
   verified: boolean
   revoked: boolean
   trialExpiresAt: string | null
+  /** Official (paid) term end as reported by the core; null = perpetual/none. */
+  officialExpiresAt: string | null
+  /** True when the core judged this state inside its offline grace window. */
+  offlineGrace: boolean
   remainingDays: number | null
   licenseId: string | null
 }
@@ -147,6 +151,8 @@ export function evaluateLicense(
     verified: cached?.verified ?? false,
     revoked: status === 'revoked',
     trialExpiresAt: cached?.result.trial_expires_at ?? null,
+    officialExpiresAt: cached?.result.official_expires_at ?? null,
+    offlineGrace: cached?.result.offline_grace === true,
     remainingDays,
     licenseId: cached?.result.license_id ?? null,
   }

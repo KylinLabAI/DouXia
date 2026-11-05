@@ -18,6 +18,7 @@ export default defineConfig({
     'settings-skill-sync.e2e.spec.ts',
     'settings-tabs.e2e.spec.ts',
     'about-version.e2e.spec.ts',
+    'account-status.e2e.spec.ts',
   ],
   // Runtime artifacts (traces/videos/failures) never belong in the repo tree —
   // AGENTS.md runtime & temp files rule.

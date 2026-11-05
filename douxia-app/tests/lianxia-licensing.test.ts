@@ -117,6 +117,23 @@ describe('lianxia status evaluation', () => {
     expect(view.licenseId).toBe('lic-1')
   })
 
+  it('exposes the official expiry and offline-grace flag to the renderer view (TODO-024)', () => {
+    const view = evaluateLicense(
+      cached({
+        status: 'active',
+        official_expires_at: '2027-03-01T00:00:00Z',
+        offline_grace: true,
+      }),
+      now,
+    )
+    expect(view.officialExpiresAt).toBe('2027-03-01T00:00:00Z')
+    expect(view.offlineGrace).toBe(true)
+
+    const plain = evaluateLicense(cached({ status: 'active' }), now)
+    expect(plain.officialExpiresAt).toBeNull()
+    expect(plain.offlineGrace).toBe(false)
+  })
+
   it('derives remaining days offline when the cache has no count', () => {
     const view = evaluateLicense(cached({ status: 'trial', trial_expires_at: '2026-09-12T00:00:00Z' }), now)
     expect(view.remainingDays).toBe(10)

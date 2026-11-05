@@ -45,6 +45,8 @@ export interface AccountStatus {
   userId: string | null
   nickname: string | null
   avatarUrl: string | null
+  /** Cached profile email (display only; never a token). */
+  email: string | null
 }
 
 /** Settings accessor (BOUND to the app DB in main; a stub in tests). */
@@ -64,7 +66,14 @@ function parseJson<T>(raw: string | null): T | null {
 
 /** The default not-registered status (before any identity is minted). */
 export function emptyStatus(): AccountStatus {
-  return { registered: false, type: null, userId: null, nickname: null, avatarUrl: null }
+  return {
+    registered: false,
+    type: null,
+    userId: null,
+    nickname: null,
+    avatarUrl: null,
+    email: null,
+  }
 }
 
 /** Read the persisted anonymous identity. */
@@ -128,6 +137,7 @@ export function readAccountStatus(store: AuthStore): AccountStatus {
     userId,
     nickname: profile?.nickname ?? null,
     avatarUrl: profile?.avatar_url ?? null,
+    email: profile?.email ?? null,
   }
 }
 
@@ -226,6 +236,7 @@ export async function refreshProfile(
       userId: profile.user_id,
       nickname: profile.nickname ?? null,
       avatarUrl: profile.avatar_url ?? null,
+      email: profile.email ?? null,
     }
   } catch (err: unknown) {
     warn('lianxia', '[lianxia] profile refresh failed (using cached)', {
