@@ -103,6 +103,35 @@ function termEnded(expiry: string | undefined, now: Date): boolean {
 }
 
 /**
+ * The official term end that may actually expire an `active` license.
+ *
+ * TODO-025 invariant: a term that ended **no later than the moment this cache
+ * was written** is not a term. The core's activation response can carry an
+ * `official_expires_at` only milliseconds after `checked_at` (the recorded
+ * incident: 115 ms). The core itself keeps that license `active` and does not
+ * even persist the expiry (`LicenseManager.evaluate()` ⇒ `allowed`), so re-judging
+ * it against the wall clock turned every later read into `expired`, locked the
+ * gate, and let the anonymous trial check overwrite the paid cache.
+ *
+ * The two fields come from the same write, so they are compared at one-second
+ * resolution: sub-second jitter between them is write noise, and a term that
+ * ends in the same second it was issued is an "expires at issuance" artifact,
+ * not a real term. A term ending in a later second stays enforceable
+ * (`termEnded` then still expires it, fail-closed). Legacy caches without a
+ * parseable `checked_at` keep the previous behaviour, and an unparseable expiry
+ * is still returned so `termEnded` rejects it.
+ */
+function effectiveOfficialExpiry(cached: CachedLicense): string | undefined {
+  const expiry = cached.result.official_expires_at
+  if (!expiry) return undefined
+  const checkedMs = Date.parse(cached.checked_at)
+  const expiryMs = Date.parse(expiry)
+  if (Number.isNaN(checkedMs) || Number.isNaN(expiryMs)) return expiry
+  const seconds = (ms: number): number => Math.floor(ms / 1000)
+  return seconds(expiryMs) <= seconds(checkedMs) ? undefined : expiry
+}
+
+/**
  * Resolve the final status from the cached (already core-verified) snapshot,
  * offline. Revocation wins first (security does not bend offline), then an
  * unverified signature is fail-closed (`invalid`), then expiry is applied to
@@ -118,7 +147,7 @@ export function resolveLicenseStatus(
   if (!cached.verified) return 'invalid'
   switch (cached.result.status) {
     case 'active':
-      return termEnded(cached.result.official_expires_at, now) ? 'expired' : 'active'
+      return termEnded(effectiveOfficialExpiry(cached), now) ? 'expired' : 'active'
     case 'trial':
       return termEnded(cached.result.trial_expires_at, now) ? 'expired' : 'trial'
     case 'expired':

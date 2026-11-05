@@ -33,6 +33,18 @@ const ID: LianXiaIdentity = {
 }
 const DEVICE = { deviceSn: 'sn-1', fingerprint: 'lx1-macos-sn-1', storageKind: 'keychain' as const }
 
+/** The recorded incident cache (TODO-025): the official term ended 115 ms after it was written. */
+const INCIDENT: CachedLicense = {
+  result: {
+    license_id: 'bee4572c-800b-4b3c-9480-771af6a17fa2',
+    status: 'active',
+    official_expires_at: '2026-11-05T05:19:38.646308747Z',
+    offline_grace: false,
+  },
+  verified: true,
+  checked_at: '2026-11-05T05:19:38.531Z',
+}
+
 class StubSettings {
   map = new Map<string, string>()
   get(key: string): string | null {
@@ -72,13 +84,41 @@ describe('lianxia status evaluation', () => {
     expect(resolveLicenseStatus(cached({ status: 'revoked' }), now)).toBe('revoked')
   })
 
-  it('expires an active license whose official term has ended (fail-closed)', () => {
-    const expired = cached({ status: 'active', official_expires_at: '2026-08-01T00:00:00Z' })
-    expect(resolveLicenseStatus(expired, now)).toBe('expired')
+  it('keeps an activated license active when its official term ended at issuance (TODO-025)', () => {
+    // `official_expires_at` is only 115 ms after `checked_at` — the recorded
+    // incident. The core keeps this license `active` (allowed: true) and does
+    // not persist the expiry, so a later wall-clock read must not expire it.
+    const aDayLater = new Date('2026-11-06T05:19:38.531Z')
+    expect(resolveLicenseStatus(INCIDENT, aDayLater)).toBe('active')
+
+    const view = evaluateLicense(INCIDENT, aDayLater)
+    expect(view.status).toBe('active')
+    expect(view.allowed).toBe(true)
+    expect(view.reason).toBe('已激活')
+  })
+
+  it('still expires an active license whose real term ends after it was cached (fail-closed)', () => {
+    const checkedAt = '2026-09-02T00:00:00Z'
+    const c = cached({ status: 'active', official_expires_at: '2026-10-02T00:00:00Z' })
+    c.checked_at = checkedAt // a real 30-day term
+    expect(resolveLicenseStatus(c, new Date('2026-09-03T00:00:00Z'))).toBe('active')
+    expect(resolveLicenseStatus(c, new Date('2026-10-03T00:00:00Z'))).toBe('expired')
+
+    const settings = new StubSettings()
+    settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(c))
+    expect(coreFeatureBlockReason(settings, new Date('2026-10-03T00:00:00Z'))).toBeTruthy()
+
     const unparseable = cached({ status: 'active', official_expires_at: 'not-a-date' })
     expect(resolveLicenseStatus(unparseable, now)).toBe('expired')
     const current = cached({ status: 'active', official_expires_at: '2099-01-01T00:00:00Z' })
     expect(resolveLicenseStatus(current, now)).toBe('active')
+  })
+
+  it('keeps the pre-fix behaviour for a legacy cache without a parseable checked_at', () => {
+    const legacy = cached({ status: 'active', official_expires_at: '2026-08-01T00:00:00Z' })
+    legacy.checked_at = 'not-a-date'
+    expect(resolveLicenseStatus(legacy, now)).toBe('expired')
+    expect(evaluateLicense(legacy, now).allowed).toBe(false)
   })
 
   it('flags an expired trial offline', () => {
@@ -331,6 +371,31 @@ describe('lianxia license refresh', () => {
     expect(settings.map.has(LIANXIA_SETTING_LICENSE)).toBe(false)
   })
 
+  it('does not overwrite the activated incident cache with a fresh trial/none (TODO-025)', async () => {
+    // Startup refresh is what converted the activated incident license into a
+    // trial (or into nothing) and lost it on the next launch. A known-good
+    // `active` cache must survive both answers.
+    const freshAnswers = [
+      {
+        status: 'trial',
+        signatureVerified: true,
+        offlineGrace: false,
+        trialExpiresAt: '2026-11-12T00:00:00Z',
+        remainingDays: 7,
+      },
+      { status: 'none', signatureVerified: false, offlineGrace: false },
+    ]
+    for (const fresh of freshAnswers) {
+      mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+      mocked.createLicenseManager.mockReturnValue({ trialCheck: vi.fn(async () => fresh) })
+      const settings = new StubSettings()
+      settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(INCIDENT))
+      const view = await refreshLicense(ID, settings)
+      expect(view.status).toBe('active')
+      expect(JSON.parse(settings.map.get(LIANXIA_SETTING_LICENSE)!).result.status).toBe('active')
+    }
+  })
+
   it('keeps the prior cache when neither the network nor the offline verdict answers', async () => {
     mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
     mocked.createLicenseManager.mockReturnValue({
@@ -394,6 +459,12 @@ describe('lianxia core-feature gate (P3-2)', () => {
     settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(cached))
     return settings
   }
+
+  it('keeps the gate open for the incident activated cache (TODO-025)', () => {
+    const settings = new StubSettings()
+    settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(INCIDENT))
+    expect(coreFeatureBlockReason(settings, new Date('2026-11-06T00:00:00Z'))).toBeNull()
+  })
 
   it('returns a reason (blocked) when the license is expired', () => {
     const reason = coreFeatureBlockReason(
