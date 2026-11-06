@@ -34,6 +34,19 @@ steps:
           *) echo "official tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: build-macos skipped (use the release-* track)."; exit 0;;
         esac
       - rm -rf build/dist
+      # The local backend repoints HOME per workflow, so the seeded caches under the
+      # real user home are invisible to the step. Clone them into the step HOME
+      # (APFS clonefile; cheap) so electron/node-gyp resolve offline.
+      - |
+        E=/Users/kylin/Library/Caches/electron
+        if [ "$$HOME/Library/Caches/electron" != "$$E" ]; then
+          mkdir -p "$$HOME/Library/Caches/electron" && cp -c -R "$$E/." "$$HOME/Library/Caches/electron/" 2>/dev/null || cp -R "$$E/." "$$HOME/Library/Caches/electron/"
+        fi
+        G=/Users/kylin/Library/Caches/node-gyp
+        if [ "$$HOME/Library/Caches/node-gyp" != "$$G" ]; then
+          mkdir -p "$$HOME/Library/Caches/node-gyp" && cp -R "$$G/." "$$HOME/Library/Caches/node-gyp/"
+        fi
+        echo "electron cache: $$(ls "$$HOME/Library/Caches/electron")"
       - python3 -c "import importlib.util,os,re,sys;s=importlib.util.spec_from_file_location('b','scripts/build.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=re.sub(r'^v','',str(m.resolve_version(None)));t=re.sub(r'-rc[0-9]+$','',os.environ['TAG'].lstrip('v'));t=re.sub(r'^v','',t);print('version gate tag='+t+' manifest='+v);sys.exit(0 if v==t else 2)"
       - python3 "$SCRIPT" test --lang all --version "$TAG" --strict
       # darwin-arm64 (host-native on x86_64 kylin-mac, or cross for arm64)
