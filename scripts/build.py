@@ -186,6 +186,49 @@ def release_type(version):
     return "non-official" if re.search(r"-rc\d+$", version) else "official"
 
 
+def _git_capture(args):
+    return subprocess.run(["git"] + args, cwd=str(REPO_ROOT),
+                          capture_output=True, text=True)
+
+
+def _tag_notes(version):
+    """The ANNOTATED tag message of `version`, or None after a LOUD warning.
+
+    The store keeps ONE release per product+version, so its body cannot be per-asset: the
+    release note travels in as `--notes` and must come from the single authoring path — the
+    annotated tag message the release-note stage wrote.
+    """
+    kind = _git_capture(["cat-file", "-t", version])
+    if kind.returncode != 0:
+        log("  WARNING: tag '%s' cannot be read — the store release body will fall back to "
+            "its placeholder" % version)
+        return None
+    if kind.stdout.strip() != "tag":
+        log("  WARNING: '%s' is a LIGHTWEIGHT tag — refusing to use the commit message as the "
+            "release note; re-cut the release as a NEW annotated-tag version" % version)
+        return None
+    out = _git_capture(["tag", "-l", "--format=%(contents)", version])
+    notes = out.stdout.strip() if out.returncode == 0 else ""
+    if not notes:
+        log("  WARNING: the annotated tag '%s' carries an EMPTY message — the store release "
+            "body will fall back to its placeholder" % version)
+        return None
+    return notes
+
+
+def resolve_notes(version, notes_file):
+    """Release note attached to every asset (--notes-file > annotated tag message)."""
+    if notes_file:
+        path = Path(notes_file).expanduser()
+        if not path.is_file():
+            fail("--notes-file '%s' does not exist (nothing has been uploaded)" % notes_file)
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
+        if not text:
+            fail("--notes-file '%s' is empty (nothing has been uploaded)" % notes_file)
+        return text
+    return _tag_notes(version)
+
+
 def build_dir(platform_slug, config):
     return BUILD_ROOT / platform_slug / config
 
@@ -463,6 +506,10 @@ def cmd_publish(args):
         cmd_package(args)
     rtype = release_type(version)
     log("publish %s %s -> KylinArtifacts (release-type=%s)" % (PRODUCT, version, rtype))
+    notes = resolve_notes(version, getattr(args, "notes_file", "") or "")
+    if notes:
+        log("  release note: %d bytes (attached as --notes to every asset)"
+            % len(notes.encode("utf-8")))
     kyart = kyart_path()
     for asset in sorted(DIST_ROOT.glob("*")):
         if not asset.is_file() or asset.suffix == ".sha256":
@@ -474,6 +521,8 @@ def cmd_publish(args):
                "--product", m.group("product"), "--version", version,
                "--platform", m.group("platform"), "--file", str(asset),
                "--release-type", rtype]
+        if notes:
+            cmd += ["--notes", notes]
         log("  " + " ".join(cmd))
         run(cmd)
     return 0
@@ -491,6 +540,7 @@ def add_common(parser):
     parser.add_argument("--no-install", action="store_true", help="skip `npm ci`; reuse existing node_modules")
     parser.add_argument("--no-sdk", action="store_true", help="skip KylinMask SDK consumption (kyart install)")
     parser.add_argument("--no-package", action="store_true", help="compile only; skip electron-rebuild/electron-builder")
+    parser.add_argument("--notes-file", default="", help="release note override (default: annotated tag message)")
 
 
 def main():

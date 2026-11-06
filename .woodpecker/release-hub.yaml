@@ -3,8 +3,11 @@
 # douxia — OFFICIAL RELEASE track: Linux HUB.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
 # HUB ONLY — never compiles. Gathers builders' build/dist/ from the LAN Samba
-# bridge + publishes to KylinArtifacts (internal QA channel ONLY; no github/gitee
-# release channel is declared by this repo).
+# bridge, publishes to KylinArtifacts, then creates the GitHub release on
+# `DouXia-App` for external consumers (declared github-release channel). The
+# Gitee mirror (gitee-release channel) is applied afterwards with the
+# app-release-gitee-mirror skill: DouXia installers exceed Gitee's 100 MB
+# attachment limit, so the mirror must split them with 7z STORE / segmented DMG.
 labels: { platform: linux/amd64 }
 depends_on: [ release-macos, release-windows ]
 when:
@@ -19,6 +22,7 @@ steps:
       KYLINARTIFACTS_VERSION: master
       KYLINARTIFACTS_DIR: /tmp/kylinartifacts
       KYLIN_ARTIFACTS_REPO: https://gitee.com/KylinLab/KylinArtifacts.git
+      GITHUB_APP_REPO: KylinLabAI/DouXia-App
       GH_CI_PUBLIC_TOKEN:
         from_secret: GH_CI_PUBLIC_TOKEN
       GITEE_RELEASE_TOKEN:
@@ -78,3 +82,63 @@ steps:
       - git fetch --tags --quiet 2>/dev/null || true
       - python3 "$SCRIPT" publish --version "$TAG" --strict
       - ls -l build/dist/
+      # ── GitHub release on DouXia-App (REST, never `gh`) ─────────────────────
+      - |
+        if echo "$TAG" | grep -q -- '-rc'; then
+          echo "TAG $TAG is a pre-release — GitHub release skipped (KylinArtifacts only)."
+          exit 0
+        fi
+        # The hub holds python3/git/rsync/curl/tar ONLY — no `gh` — so the release is driven over
+        # the REST API. The token reaches curl through a STDIN config (`--config -`), never as an
+        # argument, so it can never appear in ps or in a log; a JSON body is passed as a FILE.
+        API="https://api.github.com/repos/$GITHUB_APP_REPO"
+        # Split owner/name with `cut`, NOT parameter expansion: the pre-parse substitution pass
+        # reads every brace-delimited sequence and a non-plain-variable payload is FATAL there.
+        GH_OWNER=$(printf '%s' "$GITHUB_APP_REPO" | cut -d/ -f1)
+        GH_NAME=$(printf '%s' "$GITHUB_APP_REPO" | cut -d/ -f2)
+        # The annotated tag message IS the release note; a manual run checks out the branch HEAD,
+        # which may not carry the tag object.
+        git fetch --tags --quiet 2>/dev/null || true
+        NOTES_JSON="$(mktemp)"
+        REPO_JSON=""
+        trap 'rm -f "$NOTES_JSON" "$REPO_JSON"' EXIT
+        printf '%s' "$(git tag -l --format='%(contents)' "$TAG")" \
+          | python3 -c "import json,sys; print(json.dumps({'tag_name': sys.argv[1], 'name': sys.argv[1], 'body': sys.stdin.read(), 'prerelease': False}))" "$TAG" > "$NOTES_JSON"
+        if ! printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' "$API" "$GH_CI_PUBLIC_TOKEN" | curl -sf --config - >/dev/null; then
+          echo "  creating $GITHUB_APP_REPO ..."
+          REPO_JSON="$(mktemp)"
+          printf '{"name":"%s","private":false,"auto_init":true}' "$GH_NAME" > "$REPO_JSON"
+          printf 'url = "https://api.github.com/orgs/%s/repos"\nheader = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$GH_OWNER" "$GH_CI_PUBLIC_TOKEN" \
+            | curl -sf --config - --data-binary @"$REPO_JSON" >/dev/null \
+            || printf 'url = "https://api.github.com/user/repos"\nheader = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$GH_CI_PUBLIC_TOKEN" \
+                 | curl -sf --config - --data-binary @"$REPO_JSON" >/dev/null
+          rm -f "$REPO_JSON"
+        fi
+        REL_ID=$(printf 'url = "%s/releases/tags/%s"\nheader = "Authorization: Bearer %s"\n' "$API" "$TAG" "$GH_CI_PUBLIC_TOKEN" \
+          | curl -s --config - \
+          | python3 -c "import json,sys; s=sys.stdin.read().lstrip(); d=json.loads(s) if s[:1]=='{' else {}; print(d.get('id') or '')")
+        if [ -z "$REL_ID" ]; then
+          REL_ID=$(printf 'url = "%s/releases"\nheader = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$API" "$GH_CI_PUBLIC_TOKEN" \
+            | curl -sf --config - --data-binary @"$NOTES_JSON" \
+            | python3 -c "import json,sys; s=sys.stdin.read().lstrip(); d=json.loads(s) if s[:1]=='{' else {}; print(d.get('id') or '')")
+        fi
+        if [ -z "$REL_ID" ]; then
+          echo "ERROR: no GitHub release id for $TAG on $GITHUB_APP_REPO"
+          exit 1
+        fi
+        DIST_DIR="$PWD/build/dist"
+        for f in "$DIST_DIR"/*; do
+          [ -f "$f" ] || continue
+          NAME="$(basename "$f")"
+          OLD_ID=$(printf 'url = "%s/releases/%s/assets?per_page=100"\nheader = "Authorization: Bearer %s"\n' "$API" "$REL_ID" "$GH_CI_PUBLIC_TOKEN" \
+            | curl -s --config - \
+            | python3 -c "import json,sys; s=sys.stdin.read().lstrip(); a=json.loads(s) if s[:1]=='[' else []; n=sys.argv[1]; print(next((str(x.get('id')) for x in a if isinstance(x,dict) and x.get('name')==n), ''))" "$NAME")
+          if [ -n "$OLD_ID" ]; then
+            printf 'url = "%s/releases/assets/%s"\nheader = "Authorization: Bearer %s"\n' "$API" "$OLD_ID" "$GH_CI_PUBLIC_TOKEN" \
+              | curl -sf --config - -X DELETE >/dev/null
+          fi
+          printf 'url = "https://uploads.github.com/repos/%s/releases/%s/assets?name=%s"\nheader = "Authorization: Bearer %s"\nheader = "Content-Type: application/octet-stream"\n' "$GITHUB_APP_REPO" "$REL_ID" "$NAME" "$GH_CI_PUBLIC_TOKEN" \
+            | curl -sf --config - --data-binary @"$f" >/dev/null
+          echo "  uploaded $NAME"
+        done
+        echo "OK GitHub release published: https://github.com/$GITHUB_APP_REPO/releases/tag/$TAG"
