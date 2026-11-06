@@ -39,10 +39,14 @@ steps:
       - export GIT_CONFIG_VALUE_2="https://gitee.com/"
       - set -e
       - git fetch --tags --quiet 2>/dev/null || true
-      - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME/$CI_PIPELINE_NUMBER"
+      # The mac builder publishes over SSH into its own root (macOS blocks guest SMB
+      # writes); the windows builder publishes through SMB into the shared repo root.
+      - BRIDGE_MAC="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME-macos/$CI_PIPELINE_NUMBER"
+      - BRIDGE_WIN="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME/$CI_PIPELINE_NUMBER"
       - |
         for d in macos windows; do
-          meta="$BRIDGE/_meta/$d.txt"
+          if [ "$d" = macos ]; then B="$BRIDGE_MAC"; else B="$BRIDGE_WIN"; fi
+          meta="$B/_meta/$d.txt"
           if [ ! -f "$meta" ]; then
             echo "ERROR: missing $meta - the $d builder did not stamp this run"
             exit 1
@@ -58,18 +62,19 @@ steps:
         done
       - |
         for d in macos windows; do
-          if [ ! -d "$BRIDGE/$d/dist" ]; then
-            echo "ERROR: missing $BRIDGE/$d/dist - the $d builder did not push"
+          if [ "$d" = macos ]; then B="$BRIDGE_MAC"; else B="$BRIDGE_WIN"; fi
+          if [ ! -d "$B/$d/dist" ]; then
+            echo "ERROR: missing $B/$d/dist - the $d builder did not push"
             exit 1
           fi
-          if [ -z "$(ls -A "$BRIDGE/$d/dist")" ]; then
-            echo "ERROR: EMPTY $BRIDGE/$d/dist - the $d builder pushed nothing"
+          if [ -z "$(ls -A "$B/$d/dist")" ]; then
+            echo "ERROR: EMPTY $B/$d/dist - the $d builder pushed nothing"
             exit 1
           fi
         done
       - mkdir -p build/dist
-      - cp -r "$BRIDGE/macos/dist/." build/dist/
-      - cp -r "$BRIDGE/windows/dist/." build/dist/
+      - cp -r "$BRIDGE_MAC/macos/dist/." build/dist/
+      - cp -r "$BRIDGE_WIN/windows/dist/." build/dist/
       - find build/dist -maxdepth 1 -name '._*' -delete
       - find build/dist -maxdepth 1 -name '.DS_Store' -delete
       - ls -l build/dist/

@@ -67,18 +67,18 @@ steps:
       - python3 "$SCRIPT" build --platform darwin-x64 --lang all --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-x64  --version "$TAG" --allow-cross --strict
       - ls -l build/dist/
+      # macOS refuses guest SMB writes (EPERM at create), and the Samba guest cannot
+      # write inside the repo dir anyway (owned by nobody, mode 0755). Publish the mac
+      # dist over SSH into a mac-owned root; the hub reads that root separately.
       - for m in $(mount | sed -n 's|^//guest:@192.168.3.158/artifacts on \(.*\) (smbfs.*|\1|p'); do umount "$m" 2>/dev/null || true; done
       - umount /tmp/km-art 2>/dev/null || true
-      - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
-      - SHARE_KEY="$CI_REPO_OWNER-$CI_REPO_NAME/$CI_PIPELINE_NUMBER"
-      - DEST="/tmp/km-art/$SHARE_KEY/macos"
-      - rm -rf "$DEST"
-      - mkdir -p "$DEST/dist" "/tmp/km-art/$SHARE_KEY/_meta"
-      - rsync -a --prune-empty-dirs build/dist/ "$DEST/dist/"
+      - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME-macos/$CI_PIPELINE_NUMBER"
+      - |
+        ssh kylinlab@192.168.3.158 "rm -rf '$BRIDGE/macos' '$BRIDGE/_meta'; mkdir -p '$BRIDGE/macos/dist' '$BRIDGE/_meta'"
+      - rsync -a --prune-empty-dirs build/dist/ "kylinlab@192.168.3.158:$BRIDGE/macos/dist/"
       - |
         { echo "repo=$CI_REPO";            echo "owner=$CI_REPO_OWNER"
           echo "name=$CI_REPO_NAME";       echo "number=$CI_PIPELINE_NUMBER"
           echo "sha=$CI_COMMIT_SHA";       echo "tag=$TAG"
           echo "event=$CI_PIPELINE_EVENT"; echo "os=macos"
-        } > "/tmp/km-art/$SHARE_KEY/_meta/macos.txt"
-      - umount /tmp/km-art || true
+        } | ssh kylinlab@192.168.3.158 "cat > '$BRIDGE/_meta/macos.txt'"
