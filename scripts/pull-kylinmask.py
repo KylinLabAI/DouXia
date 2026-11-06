@@ -155,6 +155,13 @@ def main():
         cmd = [sys.executable, str(kyart), "install", "--frozen"]
     else:
         cmd = [sys.executable, str(kyart), "install"]
+    # On an agent without symlink privilege (the Windows builder) kyart materializes
+    # the link as a real directory, and the next run refuses to replace it. The
+    # vendor dir is gitignored build output, so let kyart overwrite it.
+    if Path(LINK_DIR).exists() and not Path(LINK_DIR).is_symlink():
+        log("link path %s is a real directory (prior copy-mode install); passing --force"
+            % LINK_DIR)
+        cmd.append("--force")
     log("running: " + " ".join(cmd))
     r = subprocess.run(cmd, check=False)
     if r.returncode != 0:
