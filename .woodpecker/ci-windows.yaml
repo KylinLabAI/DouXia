@@ -13,6 +13,14 @@ steps:
     environment:
       PRODUCT: douxia
       SCRIPT: scripts/build.py
+      # Local KylinArtifacts checkout: the auto-provision clone of github.com is unreliable
+      # from this host, and the SDK closure must resolve without it.
+      KYLINARTIFACTS_DIR: C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts
+      KYLIN_ARTIFACTS_STORE: C:\Users\kylin\.cache\kylin\kylinartifacts-store
+      GH_TOKEN:
+        from_secret: GH_CI_PUBLIC_TOKEN
+      GITHUB_TOKEN:
+        from_secret: GH_CI_PUBLIC_TOKEN
     commands:
       - set "TAG=%RELEASE_TAG%"
       - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
