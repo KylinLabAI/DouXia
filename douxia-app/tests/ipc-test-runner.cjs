@@ -903,16 +903,13 @@ app.on('ready', async () => {
         throw new Error(`unexpected error for a valid file: ${JSON.stringify(opened.error)}`)
       }
     } finally {
-      // Windows can hold a transient lock on the just-opened temp file (indexer /
-      // AV), which surfaces as EPERM from rmSync even though the assertions passed.
-      for (let attempt = 0; ; attempt++) {
-        try {
-          fs.rmSync(noteDir, { recursive: true, force: true })
-          break
-        } catch (err) {
-          if (attempt >= 4) throw err
-          await new Promise((resolve) => setTimeout(resolve, 200))
-        }
+      // shell.openPath may hand the file to an OS viewer that keeps it open on
+      // Windows (EPERM on delete). The temp dir is disposable, so a failed
+      // cleanup must not fail assertions that already passed.
+      try {
+        fs.rmSync(noteDir, { recursive: true, force: true })
+      } catch {
+        // ignored: transient OS lock on a disposable temp dir
       }
     }
   })
