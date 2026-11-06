@@ -28,6 +28,10 @@ steps:
         from_secret: GH_CI_PUBLIC_TOKEN
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # The local backend forces an isolated HOME; macOS safeStorage then cannot reach
+      # the login keychain and blocks on a GUI authorization prompt. Point the whole
+      # step back at the real user home (also makes the seeded caches visible).
+      - export HOME=/Users/kylin
       - |
         case "$${RELEASE_TAG}$${CI_COMMIT_TAG}" in
           *-rc*) :;;
