@@ -70,14 +70,29 @@ export function materialize({ source, dest }) {
 
 /**
  * Materialize the linked npm package (`<linkDir>/ts`) into node_modules.
- * The package ships its own `lib/<slug>/liblianxia_sdk.*`, so the copy alone
- * is complete.
+ *
+ * The published `ts-any` binding bundles only the *publisher's* host core
+ * (`lib/darwin-x64` today), so a consumer on another OS must merge the platform
+ * core slot the store assembles at the version root (`<linkDir>/lib/<slug>`).
+ * Without it `require('@lianxia/sdk')` fails on Windows with ENOENT for
+ * `lib/windows-x64/lianxia_sdk.dll`.
  */
 export function materializeSdk({ linkDir, nodeModules }) {
-  return materialize({
-    source: path.join(linkDir, 'ts'),
-    dest: path.join(nodeModules, '@lianxia', 'sdk'),
-  })
+  const dest = path.join(nodeModules, '@lianxia', 'sdk')
+  const ok = materialize({ source: path.join(linkDir, 'ts'), dest })
+  if (!ok) return false
+
+  const os = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux'
+  const slug = `${os}-${process.arch}`
+  const bundled = path.join(dest, 'lib', slug)
+  const core = path.join(linkDir, 'lib', slug)
+  if (!existsSync(bundled) && existsSync(core)) {
+    mkdirSync(path.dirname(bundled), { recursive: true })
+    cpSync(core, bundled, { recursive: true, dereference: true })
+    makeWritable(bundled)
+    console.log(`[materialize-lianxia] merged platform core lib/${slug} from the store`)
+  }
+  return true
 }
 
 function main() {

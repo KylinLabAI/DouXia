@@ -12,29 +12,30 @@
  *     swallows rejections (silent-failure rule) and notifies only on updates.
  */
 import { describe, it, expect, vi } from 'vitest'
+import { join } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import { buildUpdateDestPath, installUpdate, type InstallDeps } from '../src/main/lianxia/update-installer'
 import { startUpdateCheckLoop, UPDATE_CHECK_FIRST_DELAY_MS, UPDATE_CHECK_INTERVAL_MS, type UpdateCheckTimers } from '../src/main/lianxia/update-check-scheduler'
 import { isUpdateDownloading, setUpdateDownloading } from '../src/main/lianxia/update-lifecycle'
 
 describe('buildUpdateDestPath', () => {
-  const dir = '/tmp/userData/updates'
+  const dir = join('/tmp', 'userData', 'updates')
 
   it('derives the file name from version + URL extension', () => {
     expect(buildUpdateDestPath({ version: '1.1.0', downloadUrl: 'https://r.example/DouXia-1.1.0.dmg' }, dir)).toBe(
-      '/tmp/userData/updates/DouXia-1.1.0.dmg',
+      join(dir, 'DouXia-1.1.0.dmg'),
     )
     expect(buildUpdateDestPath({ version: '1.1.0', downloadUrl: 'https://r.example/DouXia-Setup-1.1.0.exe' }, dir)).toBe(
-      '/tmp/userData/updates/DouXia-1.1.0.exe',
+      join(dir, 'DouXia-1.1.0.exe'),
     )
     expect(buildUpdateDestPath({ version: '1.1.0', downloadUrl: 'https://r.example/douxia-1.1.0.AppImage' }, dir)).toBe(
-      '/tmp/userData/updates/DouXia-1.1.0.AppImage',
+      join(dir, 'DouXia-1.1.0.AppImage'),
     )
   })
 
   it('falls back gracefully without a usable URL', () => {
-    expect(buildUpdateDestPath({ version: '1.1.0' }, dir)).toBe('/tmp/userData/updates/DouXia-1.1.0')
-    expect(buildUpdateDestPath({ downloadUrl: 'not a url' }, dir)).toBe('/tmp/userData/updates/DouXia-update')
+    expect(buildUpdateDestPath({ version: '1.1.0' }, dir)).toBe(join(dir, 'DouXia-1.1.0'))
+    expect(buildUpdateDestPath({ downloadUrl: 'not a url' }, dir)).toBe(join(dir, 'DouXia-update'))
   })
 })
 
@@ -107,7 +108,8 @@ describe('installUpdate', () => {
       // destination holds the downloaded bytes, now executable.
       expect(existsSync(src)).toBe(false)
       expect(existsSync(dest)).toBe(true)
-      expect(statSync(dest).mode & 0o111).not.toBe(0)
+      // Windows has no POSIX executable bit, so assert it only where it exists.
+      if (process.platform !== 'win32') expect(statSync(dest).mode & 0o111).not.toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
