@@ -16,6 +16,12 @@ steps:
       SCRIPT: scripts/build.py
       KYLINARTIFACTS_DIR: /Users/kylin/dev/KylinLab.OPC/KylinArtifacts
       KYLIN_ARTIFACTS_STORE: /Users/kylin/.cache/kylin/kylinartifacts-store
+      # The agent runs steps with an ephemeral HOME, so every run re-downloaded the
+      # 125 MB Electron zip and the node-gyp headers (which then failed on the slow
+      # GitHub route). Point the toolchain caches at the persistent user home.
+      HOME: /Users/kylin
+      npm_config_cache: /Users/kylin/.npm
+      npm_config_devdir: /Users/kylin/Library/Caches/node-gyp
       GH_TOKEN:
         from_secret: GH_CI_PUBLIC_TOKEN
       GITHUB_TOKEN:
