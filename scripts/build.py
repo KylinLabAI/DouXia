@@ -355,6 +355,11 @@ def _stage(dist_dir, root, version, platform_slug, exts):
 
 def _test_electron():
     app = REPO_ROOT / APP_DIR
+    if not (app / "node_modules").is_dir():
+        if NO_INSTALL:
+            fail("node_modules missing in %s and --no-install was given" % app)
+        log("  node_modules missing -- provisioning once")
+        run(["npm", "ci"], cwd=app)
     run(["npm", "run", "lint"], cwd=app)
     run(["npm", "run", "typecheck"], cwd=app)
     run(["npm", "run", "test:unit"], cwd=app)
