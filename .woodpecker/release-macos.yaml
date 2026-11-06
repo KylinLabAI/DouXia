@@ -47,6 +47,13 @@ steps:
           mkdir -p "$$HOME/Library/Caches/node-gyp" && cp -R "$$G/." "$$HOME/Library/Caches/node-gyp/"
         fi
         echo "electron cache: $$(ls "$$HOME/Library/Caches/electron")"
+        # @electron/rebuild hard-codes ELECTRON_GYP_DIR = $HOME/.electron-gyp, so it
+        # ignores npm_config_devdir above; seed it or node-gyp downloads blocked headers.
+        G2=/Users/kylin/.electron-gyp
+        if [ "$$HOME/.electron-gyp" != "$$G2" ] && [ -d "$$G2/42.11.6" ] && [ ! -f "$$HOME/.electron-gyp/42.11.6/installVersion" ]; then
+          mkdir -p "$$HOME/.electron-gyp" && cp -R "$$G2/42.11.6" "$$HOME/.electron-gyp/"
+        fi
+        echo "electron-gyp: $$(ls "$$HOME/.electron-gyp" 2>/dev/null)"
       - python3 -c "import importlib.util,os,re,sys;s=importlib.util.spec_from_file_location('b','scripts/build.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=re.sub(r'^v','',str(m.resolve_version(None)));t=re.sub(r'-rc[0-9]+$','',os.environ['TAG'].lstrip('v'));t=re.sub(r'^v','',t);print('version gate tag='+t+' manifest='+v);sys.exit(0 if v==t else 2)"
       - python3 "$SCRIPT" test --lang all --version "$TAG" --strict
       # darwin-arm64 (host-native on x86_64 kylin-mac, or cross for arm64)
