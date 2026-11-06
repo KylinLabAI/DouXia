@@ -903,7 +903,17 @@ app.on('ready', async () => {
         throw new Error(`unexpected error for a valid file: ${JSON.stringify(opened.error)}`)
       }
     } finally {
-      fs.rmSync(noteDir, { recursive: true, force: true })
+      // Windows can hold a transient lock on the just-opened temp file (indexer /
+      // AV), which surfaces as EPERM from rmSync even though the assertions passed.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          fs.rmSync(noteDir, { recursive: true, force: true })
+          break
+        } catch (err) {
+          if (attempt >= 4) throw err
+          await new Promise((resolve) => setTimeout(resolve, 200))
+        }
+      }
     }
   })
 
