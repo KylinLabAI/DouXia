@@ -126,6 +126,38 @@ def env_var_for(product):
     return (product.replace("-", "").upper() + "_DIR")
 
 
+def _dereference_link(link_dir):
+    """Replace a Windows junction/symlink with a real copy in the workspace.
+
+    kyart's A' link on Windows is a directory junction. npm resolves the
+    `file:vendor/kylinmask/ts` dependency through its realpath, so `npm ci`
+    runs the package's `node-gyp rebuild` *inside the store entry*, where
+    node-gyp's own dependencies (proc-log, ...) are not installed. A real copy
+    makes npm see ordinary workspace paths again (the same shape macOS already
+    has). The copy is gitignored build output, so this is safe to recreate.
+    """
+    p = Path(link_dir)
+    if not p.is_dir():
+        return
+    try:
+        os.readlink(p)
+    except OSError:
+        return  # already a real directory (hardlink copy or prior dereference)
+    tmp = p.with_name(p.name + ".deref")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(p, tmp)
+    if p.is_symlink():
+        p.unlink()
+    else:
+        os.rmdir(p)  # a junction: rmdir drops the link, never its target
+    tmp.rename(p)
+    for root, _dirs, files in os.walk(p):
+        os.chmod(root, 0o755)
+        for name in files:
+            os.chmod(os.path.join(root, name), 0o644)
+    log("dereferenced %s into a real copy (npm scripts must not run in the store)" % p)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Consume the KylinMask SDK binary via kyart.")
     ap.add_argument("--product", default=PRODUCT)
@@ -167,6 +199,8 @@ def main():
     if r.returncode != 0:
         log("ERROR: kyart failed (exit %d)" % r.returncode)
         return r.returncode
+
+    _dereference_link(Path(LINK_DIR))
 
     # The KYLINMASK_DIR env contract is RETIRED: binding.gyp resolves the core
     # from the assembled version root (../lib/<slug>) and KYLINMASK_LIB_DIR is the
