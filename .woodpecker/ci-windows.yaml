@@ -50,6 +50,9 @@ steps:
       - pushd douxia-app
       - call npm ci --no-audit --no-fund
       - node node_modules\electron\install.js
+      - dir /b node_modules\electron\dist 2>nul || echo ELECTRON_DIST_MISSING
+      - dir /b node_modules\.bin\electron.cmd 2>nul || echo ELECTRON_BIN_MISSING
+      - type node_modules\electron\path.txt 2>nul || echo ELECTRON_PATH_TXT_MISSING
       - popd
       - python scripts/build.py test    --lang all --version "%TAG%" --strict
       - python scripts/build.py build   --platform windows-x64 --lang all --version "%TAG%" --allow-cross --strict
