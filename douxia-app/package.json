@@ -27,7 +27,7 @@
     "test:cli": "node scripts/no-run-as-node.js node node_modules/electron/cli.js tests/cli-test-runner.cjs",
     "cli": "node scripts/cli.js",
     "cli:build": "node scripts/build-cli.mjs",
-    "test:e2e": "electron-vite build && npx playwright test",
+    "test:e2e": "electron-vite build && node node_modules/@playwright/test/cli.js test",
     "test:watch": "vitest"
   },
   "dependencies": {
