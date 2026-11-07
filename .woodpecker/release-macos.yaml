@@ -74,11 +74,11 @@ steps:
       - umount /tmp/km-art 2>/dev/null || true
       - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME-macos/$CI_PIPELINE_NUMBER"
       - |
-        ssh kylinlab@192.168.3.158 "rm -rf '$BRIDGE/macos' '$BRIDGE/_meta'; mkdir -p '$BRIDGE/macos/dist' '$BRIDGE/_meta'"
-      - rsync -a --prune-empty-dirs build/dist/ "kylinlab@192.168.3.158:$BRIDGE/macos/dist/"
+        ssh -n -o BatchMode=yes kylinlab@192.168.3.158 "rm -rf '$BRIDGE/macos' '$BRIDGE/_meta'; mkdir -p '$BRIDGE/macos/dist' '$BRIDGE/_meta'"
+      - rsync -a --prune-empty-dirs -e "ssh -o BatchMode=yes" build/dist/ "kylinlab@192.168.3.158:$BRIDGE/macos/dist/"
       - |
         { echo "repo=$CI_REPO";            echo "owner=$CI_REPO_OWNER"
           echo "name=$CI_REPO_NAME";       echo "number=$CI_PIPELINE_NUMBER"
           echo "sha=$CI_COMMIT_SHA";       echo "tag=$TAG"
           echo "event=$CI_PIPELINE_EVENT"; echo "os=macos"
-        } | ssh kylinlab@192.168.3.158 "cat > '$BRIDGE/_meta/macos.txt'"
+        } | ssh -o BatchMode=yes kylinlab@192.168.3.158 "cat > '$BRIDGE/_meta/macos.txt'"
