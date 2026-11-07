@@ -72,13 +72,15 @@ steps:
       # dist over SSH into a mac-owned root; the hub reads that root separately.
       - for m in $(mount | sed -n 's|^//guest:@192.168.3.158/artifacts on \(.*\) (smbfs.*|\1|p'); do umount "$m" 2>/dev/null || true; done
       - umount /tmp/km-art 2>/dev/null || true
+      - SSH_KEY="/Users/kylin/.ssh/id_ed25519_for_thinkpad"
+      - SSH_OPTS="-o BatchMode=yes -o IdentitiesOnly=yes -i $SSH_KEY"
       - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME-macos/$CI_PIPELINE_NUMBER"
       - |
-        ssh -n -o BatchMode=yes kylinlab@192.168.3.158 "rm -rf '$BRIDGE/macos' '$BRIDGE/_meta'; mkdir -p '$BRIDGE/macos/dist' '$BRIDGE/_meta'"
-      - rsync -a --prune-empty-dirs -e "ssh -o BatchMode=yes" build/dist/ "kylinlab@192.168.3.158:$BRIDGE/macos/dist/"
+        ssh -n $SSH_OPTS kylinlab@192.168.3.158 "rm -rf '$BRIDGE/macos' '$BRIDGE/_meta'; mkdir -p '$BRIDGE/macos/dist' '$BRIDGE/_meta'"
+      - rsync -a --prune-empty-dirs -e "ssh $SSH_OPTS" build/dist/ "kylinlab@192.168.3.158:$BRIDGE/macos/dist/"
       - |
         { echo "repo=$CI_REPO";            echo "owner=$CI_REPO_OWNER"
           echo "name=$CI_REPO_NAME";       echo "number=$CI_PIPELINE_NUMBER"
           echo "sha=$CI_COMMIT_SHA";       echo "tag=$TAG"
           echo "event=$CI_PIPELINE_EVENT"; echo "os=macos"
-        } | ssh -o BatchMode=yes kylinlab@192.168.3.158 "cat > '$BRIDGE/_meta/macos.txt'"
+        } | ssh $SSH_OPTS kylinlab@192.168.3.158 "cat > '$BRIDGE/_meta/macos.txt'"
