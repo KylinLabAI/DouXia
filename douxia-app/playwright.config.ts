@@ -45,7 +45,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: 1,
-  timeout: 60000,
+  // The Windows CI builder is shared with other projects; a cold Electron launch
+  // (and beforeAll seeding) can exceed 60s there. Keep the local default tight.
+  timeout: process.env.CI ? 120000 : 60000,
 
   use: {
     // Hidden Electron windows emit no screencast frames, so Playwright writes no
