@@ -253,6 +253,9 @@ test('generation lands in the history view and pushes a commit to the note repo'
   await expect(historyRow).toContainText(written)
 
   // Deleting the record keeps the file and the commit on disk.
+  // The table refreshes behind an el-loading-mask: a click issued while it fades
+  // out is swallowed, so let the mask leave the DOM before touching the row.
+  await page.locator('.el-loading-mask').first().waitFor({ state: 'hidden', timeout: 15000 })
   await historyRow.locator('[data-testid="note-delete"]').click()
   await page.locator('.el-popconfirm__action .el-button--primary').click()
   await expect(page.locator('.el-table__row').filter({ hasText: NOTE_TITLE })).toHaveCount(0, {
