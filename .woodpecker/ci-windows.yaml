@@ -45,7 +45,14 @@ steps:
       - python -c "import importlib.util,os,re,sys;s=importlib.util.spec_from_file_location('b','scripts/build.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=re.sub(r'^v','',str(m.resolve_version(None)));t=re.sub(r'-rc[0-9]+$','',os.environ['TAG'].lstrip('v'));t=re.sub(r'^v','',t);print('version gate tag='+t+' manifest='+v);sys.exit(0 if v==t else 2)"
       - python scripts/build.py test    --lang all --version "%TAG%" --strict
       - python scripts/build.py build   --platform windows-x64 --lang all --version "%TAG%" --allow-cross --strict
+      # electron-builder fetches its packaging tools from github, which this builder
+      # can only reach through the local proxy. Scope it to the package phase.
+      - set "HTTP_PROXY=http://127.0.0.1:7897"
+      - set "HTTPS_PROXY=http://127.0.0.1:7897"
+      - set "NO_PROXY=192.168.3.158,127.0.0.1,localhost"
       - python scripts/build.py package --platform windows-x64  --version "%TAG%" --allow-cross --strict
+      - set "HTTP_PROXY="
+      - set "HTTPS_PROXY="
       # The Samba guest rejects the builder's machine-account session when writing
       # inside a subdirectory; re-establish the share explicitly as guest first.
       # Build the UNC path from BS: a literal double backslash collapses to one here.
