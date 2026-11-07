@@ -72,7 +72,9 @@ steps:
       # dist over SSH into a mac-owned root; the hub reads that root separately.
       - for m in $(mount | sed -n 's|^//guest:@192.168.3.158/artifacts on \(.*\) (smbfs.*|\1|p'); do umount "$m" 2>/dev/null || true; done
       - umount /tmp/km-art 2>/dev/null || true
-      - SSH_KEY="/Users/kylin/.ssh/id_ed25519_for_thinkpad"
+      # Dedicated passphrase-less CI key (authorised on the hub): the builder has no
+      # ssh-agent, and the interactive keys there are passphrase-protected.
+      - SSH_KEY="/Users/kylin/.ssh/id_woodpecker_hub"
       - SSH_OPTS="-o BatchMode=yes -o IdentitiesOnly=yes -i $SSH_KEY"
       - BRIDGE="/home/kylinlab/woodpecker/artifacts/$CI_REPO_OWNER-$CI_REPO_NAME-macos/$CI_PIPELINE_NUMBER"
       - |
