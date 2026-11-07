@@ -43,6 +43,14 @@ steps:
       - cmd /c "if not exist %USERPROFILE%\.electron-gyp\42.11.6\x64\node.lib (mkdir %USERPROFILE%\.electron-gyp\42.11.6\x64 2>nul & copy /y C:\Users\kylin\.electron-gyp\42.11.6\x64\node.lib %USERPROFILE%\.electron-gyp\42.11.6\x64\node.lib >nul)"
       - dir "%USERPROFILE%\.electron-gyp\42.11.6"
       - python -c "import importlib.util,os,re,sys;s=importlib.util.spec_from_file_location('b','scripts/build.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=re.sub(r'^v','',str(m.resolve_version(None)));t=re.sub(r'-rc[0-9]+$','',os.environ['TAG'].lstrip('v'));t=re.sub(r'^v','',t);print('version gate tag='+t+' manifest='+v);sys.exit(0 if v==t else 2)"
+      # electron@42 ships no postinstall (it exposes `install-electron` as a bin entry),
+      # so npm never materializes node_modules/electron/dist and `npx electron` fails
+      # with an empty path.txt. Provision once here and run its installer explicitly;
+      # build.py then reuses the populated node_modules.
+      - pushd douxia-app
+      - call npm ci --no-audit --no-fund
+      - node node_modules\electron\install.js
+      - popd
       - python scripts/build.py test    --lang all --version "%TAG%" --strict
       - python scripts/build.py build   --platform windows-x64 --lang all --version "%TAG%" --allow-cross --strict
       # electron-builder fetches its packaging tools from github, which this builder
