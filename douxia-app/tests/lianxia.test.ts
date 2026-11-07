@@ -10,6 +10,7 @@ import {
   getCurrentSessionView,
   getClient,
   resetSessionContext,
+  selectSecretStorage,
   type LianXiaIdentity,
 } from '../src/main/lianxia/session'
 
@@ -217,6 +218,18 @@ describe('lianxia config', () => {
 describe('lianxia session facade', () => {
   afterEach(() => {
     resetSessionContext()
+  })
+
+  it('keeps SDK credentials in memory for E2E and in the OS keychain otherwise', async () => {
+    const e2e = selectSecretStorage(true)
+    expect(e2e.storageKind).toBe('memory')
+    // Behavioural check: an in-memory store round-trips without any OS call.
+    expect(await e2e.storage.get('device', 'missing')).toBeNull()
+    await e2e.storage.set('device', 'id', 'e2e-value')
+    expect(await e2e.storage.get('device', 'id')).toBe('e2e-value')
+    // Production keeps the platform store (the SDK only shells out on use, so
+    // constructing it here is side-effect free).
+    expect(selectSecretStorage(false).storageKind).toBe('keychain')
   })
 
   it('maps the host platform onto the SDK fingerprint platform token', () => {

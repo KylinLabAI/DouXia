@@ -12,6 +12,13 @@ if (!process.env.DOUXIA_E2E_USER_DATA) {
   process.env.DOUXIA_E2E_USER_DATA = mkdtempSync(join(tmpdir(), 'douxia-e2e-userdata-'))
 }
 
+// E2E credential isolation (TODO-028): identity-less defaults keep the LianXia
+// SDK inert, so a cold start never reaches the OS keychain or the account API.
+// Assigned unconditionally: an ambient developer export must not silently
+// re-enable the real identity for the whole suite. Specs that seed their own
+// defaults file still override this per launch.
+process.env.LIANXIA_DEFAULTS_PATH = join(__dirname, 'tests/fixtures/lianxia.defaults.e2e.json')
+
 export default defineConfig({
   testDir: './tests',
   testMatch: [

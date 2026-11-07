@@ -4179,6 +4179,9 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('lianxia:get-device', async () => {
+    // E2E never constructs an SDK session, so no keychain read can be triggered
+    // from the settings/account UI (TODO-028).
+    if (process.env.DOUXIA_E2E === '1') return ok(null)
     try {
       const cfg = resolveConfig({ get: getSetting })
       const device = await getDeviceFingerprint(cfg)
@@ -4352,6 +4355,8 @@ export function registerIpcHandlers(): void {
   // the SAME trial check with the solved trajectory (Phase E).
   ipcMain.handle('lianxia:license-refresh', async () => {
     try {
+      // E2E stays fully offline: no device identity, no keychain, no account API.
+      if (process.env.DOUXIA_E2E === '1') return ok(currentLicenseView(licensingStore))
       const cfg = resolveConfig({ get: getSetting })
       return ok(await runWithSlider((solution) => refreshLicense(cfg, licensingStore, solution)))
     } catch (err: any) {
@@ -4361,6 +4366,8 @@ export function registerIpcHandlers(): void {
 
   // Redeem an activation key code for a formal license (online).
   ipcMain.handle('lianxia:license-activate', async (_e, keyCode: string) => {
+    // Activation is an online, credential-bound action; E2E must not perform it.
+    if (process.env.DOUXIA_E2E === '1') return fail('LIANXIA_ERROR', '自动化测试模式下不执行激活')
     try {
       const cfg = resolveConfig({ get: getSetting })
       return ok(await activateLicense(cfg, licensingStore, keyCode))

@@ -69,6 +69,33 @@ test.beforeAll(async () => {
     expect(windowState.every((win) => win.visible === false)).toBe(true)
     expect(windowState.every((win) => win.focused === false)).toBe(true)
   }
+
+  // TODO-028: the launch must receive the credential-isolation wiring AND
+  // resolve it — identity-less LianXia config, no device, never the real
+  // app defaults. Asserting the resolved effect (not just the env var)
+  // catches a future packaged/defaultApp detection change.
+  const e2eEnv = await electronApp.evaluate(() => ({
+    e2e: process.env.DOUXIA_E2E,
+    defaultsPath: process.env.LIANXIA_DEFAULTS_PATH,
+  }))
+  expect(e2eEnv.e2e).toBe('1')
+  expect(e2eEnv.defaultsPath).toMatch(/lianxia\.defaults\.e2e\.json$/)
+
+  const lianxiaConfig = (await page.evaluate(() => (window as any).api.lianxia.getConfig())) as {
+    success: boolean
+    data: { baseUrl: string; appId: string; enabled: boolean }
+  }
+  expect(lianxiaConfig.success).toBe(true)
+  expect(lianxiaConfig.data.baseUrl).toBe('')
+  expect(lianxiaConfig.data.appId).toBe('')
+  expect(lianxiaConfig.data.enabled).toBe(false)
+
+  const device = (await page.evaluate(() => (window as any).api.lianxia.getDevice())) as {
+    success: boolean
+    data: unknown
+  }
+  expect(device.success).toBe(true)
+  expect(device.data).toBeNull()
 })
 
 test.afterAll(async () => {

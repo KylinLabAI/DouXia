@@ -16,6 +16,7 @@ import {
   DeviceIdentity,
   LicenseManager,
   LianXiaClient,
+  MemoryStorage,
   SessionManager,
   createPlatformKeychainStorage,
   type LogEvent,
@@ -79,6 +80,16 @@ function dataDir(): string | undefined {
   }
 }
 
+/** E2E runs must never touch the OS credential store (TODO-028). */
+const isE2E = process.env.DOUXIA_E2E === '1'
+
+/** Credential backend per run mode: memory for E2E, OS keychain in production. */
+export function selectSecretStorage(e2e: boolean): { storage: Storage; storageKind: 'memory' | 'keychain' } {
+  return e2e
+    ? { storage: new MemoryStorage(), storageKind: 'memory' }
+    : { storage: createPlatformKeychainStorage(), storageKind: 'keychain' }
+}
+
 /** Structured SDK trace → app logger (URLs are redacted by the SDK). */
 function logSink(event: LogEvent): void {
   const fields: Record<string, unknown> = {
@@ -122,11 +133,14 @@ export function getSessionContext(identity: LianXiaIdentity): SessionContext | n
   try {
     // One storage shared by every SDK manager: the device record and the core's
     // key cache survive restarts, and nothing secret lands in the app database.
-    const storage = createPlatformKeychainStorage()
+    // E2E substitutes the SDK's in-memory storage so `DeviceIdentity.getOrCreate()`
+    // still works but never spawns `security` (macOS) or pops a system keychain
+    // dialog; production keeps the platform credential store.
+    const { storage, storageKind } = selectSecretStorage(isE2E)
     client = new LianXiaClient(clientConfig(identity))
     const device = new DeviceIdentity({
       storage,
-      storageKind: 'keychain',
+      storageKind,
       logSink,
     })
     const session = new SessionManager({ client, storage, logSink })
