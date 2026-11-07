@@ -48,8 +48,10 @@ steps:
       - python scripts/build.py package --platform windows-x64  --version "%TAG%" --allow-cross --strict
       # The Samba guest rejects the builder's machine-account session when writing
       # inside a subdirectory; re-establish the share explicitly as guest first.
-      - net use \\192.168.3.158\artifacts /delete /y >nul 2>nul
-      - net use \\192.168.3.158\artifacts /user:guest "" >nul 2>nul
+      # Build the UNC path from BS: a literal double backslash collapses to one here.
+      - set "BS=\"
+      - cmd /c "net use %BS%%BS%192.168.3.158%BS%artifacts /delete /y >nul 2>nul & exit /b 0"
+      - net use %BS%%BS%192.168.3.158%BS%artifacts /user:guest "" >nul 2>nul
       - set "BS=\"
       - set "KEY=%CI_REPO_OWNER%-%CI_REPO_NAME%\%CI_PIPELINE_NUMBER%"
       - set "ROOT=%BS%%BS%192.168.3.158%BS%artifacts%BS%%KEY%"
