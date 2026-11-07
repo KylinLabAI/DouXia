@@ -53,10 +53,11 @@ async function setSkillSource(sourceDir: string) {
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
   await page.waitForTimeout(1000)
-  await page.evaluate(() => {
-    window.location.hash = '#/settings'
-  })
-  await page.waitForTimeout(1000)
+  // Drive the route through the tab bar: a bare hash assignment right after a
+  // reload is swallowed while the router restores the previous route. Index 2 is
+  // the 设置 tab, so this stays valid whichever UI locale the host profile has.
+  await page.locator('.tabs .tab').nth(2).click()
+  await page.locator('[data-testid="settings-tab-knowledge"]').waitFor({ state: 'visible', timeout: 15000 })
   // TODO-010: the 「技能同步」 card now lives in the 知识笔记 group, and a group
   // pane is mounted lazily — open the group before touching the card.
   await page.locator('[data-testid="settings-tab-knowledge"]').click()

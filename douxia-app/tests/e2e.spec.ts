@@ -116,20 +116,27 @@ test.describe('DouXia E2E Tests', () => {
     await settingsTab.click()
     await page.waitForTimeout(500)
 
-    // Settings page sections should be visible
-    const aiSection = page.locator('.el-card').filter({ hasText: 'AI 引擎配置' })
-    await expect(aiSection).toBeVisible()
+    // TODO-010: Settings is split into four lazily-mounted groups (AI / 数据 /
+    // 知识笔记 / 通用), and the active group is persisted, so every card must be
+    // reached by opening its own group first.
+    const openGroup = async (name: string) => {
+      await page.locator(`[data-testid="settings-tab-${name}"]`).click()
+      await page.waitForTimeout(300)
+    }
 
-    const dataSection = page.locator('.el-card').filter({ hasText: '数据管理' })
-    await expect(dataSection).toBeVisible()
+    await openGroup('ai')
+    await expect(page.locator('.el-card').filter({ hasText: 'AI 引擎配置' })).toBeVisible()
 
-    const captureSection = page.locator('.el-card').filter({ hasText: '采集设置' })
-    await expect(captureSection).toBeVisible()
+    await openGroup('data')
+    await expect(page.locator('.el-card').filter({ hasText: '数据管理' })).toBeVisible()
+
+    await openGroup('general')
+    await expect(page.locator('.el-card').filter({ hasText: '采集设置' })).toBeVisible()
 
     // The About card no longer exists in Settings; the knowledge-notes config
-    // card (Phase 1) replaced it as the last content section.
-    const notesSection = page.locator('.el-card').filter({ hasText: '知识笔记' })
-    await expect(notesSection).toBeVisible()
+    // card (Phase 1) lives in its own group as the last config section.
+    await openGroup('knowledge')
+    await expect(page.locator('.el-card').filter({ hasText: '知识笔记' })).toBeVisible()
   })
 
   test('4. Conversation list loads with toolbar', async () => {
