@@ -1,6 +1,16 @@
+import { mkdtempSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { defineConfig } from '@playwright/test'
+
+// E2E silent mode (TODO-027): the main process reads these. A scratch userData
+// per test run keeps specs off the developer's real app data; creating it here
+// guarantees the folder exists before Electron opens the database. Specs that
+// manage their own wrapper keep their explicit DOUXIA_E2E_USER_DATA.
+process.env.DOUXIA_E2E = '1'
+if (!process.env.DOUXIA_E2E_USER_DATA) {
+  process.env.DOUXIA_E2E_USER_DATA = mkdtempSync(join(tmpdir(), 'douxia-e2e-userdata-'))
+}
 
 export default defineConfig({
   testDir: './tests',
@@ -31,7 +41,11 @@ export default defineConfig({
   timeout: 60000,
 
   use: {
-    trace: 'on-first-retry',
-    video: 'retain-on-failure',
+    // Hidden Electron windows emit no screencast frames, so Playwright writes no
+    // video at all (verified with a deliberate failure, 2026-11-07). Record only
+    // when the debug escape hatch shows the window; otherwise keep the trace on
+    // every failure so a local (retries=0) failure is still inspectable.
+    trace: process.env.DOUXIA_E2E_SHOW_WINDOW === '1' ? 'on-first-retry' : 'retain-on-failure',
+    video: process.env.DOUXIA_E2E_SHOW_WINDOW === '1' ? 'retain-on-failure' : 'off',
   },
 })

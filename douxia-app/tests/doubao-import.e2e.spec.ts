@@ -28,6 +28,10 @@ test.beforeAll(async () => {
       ...process.env,
       NODE_ENV: 'production',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+      // This spec imports the live Doubao account, whose browser session/cookies
+      // live in the real userData (the only place they exist). An empty value
+      // opts out of the scratch profile; the window is still hidden (TODO-027).
+      DOUXIA_E2E_USER_DATA: '',
     },
   })
   page = await electronApp.firstWindow()
