@@ -60,12 +60,19 @@ steps:
         echo "electron-gyp: $$(ls "$$HOME/.electron-gyp" 2>/dev/null)"
       - python3 -c "import importlib.util,os,re,sys;s=importlib.util.spec_from_file_location('b','scripts/build.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=re.sub(r'^v','',str(m.resolve_version(None)));t=re.sub(r'-rc[0-9]+$','',os.environ['TAG'].lstrip('v'));t=re.sub(r'^v','',t);print('version gate tag='+t+' manifest='+v);sys.exit(0 if v==t else 2)"
       - python3 "$SCRIPT" test --lang all --version "$TAG" --strict
+      # electron-builder fetches its packaging tooling from github: direct egress
+      # is blocked on this builder and only the local proxy answers (same route the
+      # windows builder uses). Scoped to the package phases, LAN traffic stays direct.
+      - export HTTP_PROXY=http://127.0.0.1:7897
+      - export HTTPS_PROXY=http://127.0.0.1:7897
+      - export NO_PROXY=192.168.3.158,127.0.0.1,localhost
       # darwin-arm64 (host-native on x86_64 kylin-mac, or cross for arm64)
       - python3 "$SCRIPT" build --platform darwin-arm64 --lang all --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-arm64  --version "$TAG" --allow-cross --strict
       # darwin-x64 (host-native on x86_64 kylin-mac, or cross for arm64)
       - python3 "$SCRIPT" build --platform darwin-x64 --lang all --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-x64  --version "$TAG" --allow-cross --strict
+      - unset HTTP_PROXY HTTPS_PROXY NO_PROXY
       - ls -l build/dist/
       # macOS refuses guest SMB writes (EPERM at create), and the Samba guest cannot
       # write inside the repo dir anyway (owned by nobody, mode 0755). Publish the mac
