@@ -4857,7 +4857,10 @@ export function registerIpcHandlers(): void {
       })
 
       feedbackWindow.loadURL(url)
-      feedbackWindow.once('ready-to-show', () => feedbackWindow.show())
+      feedbackWindow.once('ready-to-show', () => {
+        // E2E must never pop a window on the desktop (TODO-027).
+        if (process.env.DOUXIA_E2E !== '1') feedbackWindow.show()
+      })
 
       // Auto-close when user finishes submitting (tally.so redirects to a confirmation page)
       const handleNavigation = (_e: any, navUrl: string) => {

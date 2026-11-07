@@ -1,5 +1,6 @@
 import * as L from "../shared/logger";
 import { app, shell, BrowserWindow, BrowserView, Menu, nativeImage } from 'electron'
+import { mkdirSync } from 'fs'
 import { join, resolve } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase, runCleanup, getSetting, setSetting, getAllSettings } from './database'
@@ -26,6 +27,18 @@ import {
   recordUpdate,
   type AuthStore,
 } from './lianxia'
+
+// E2E silent mode (TODO-027): every Playwright spec injects DOUXIA_E2E=1. The
+// app then never shows or focuses a window, so automated runs do not steal the
+// desktop from the user. Production launches leave this unset and are unchanged.
+const isE2E = process.env.DOUXIA_E2E === '1'
+if (isE2E && process.platform === 'darwin' && app.dock) {
+  // `accessory` keeps windows constructible while removing the Dock icon / menu
+  // bar and stopping macOS from activating the app. `prohibited` cannot create
+  // windows, so it must not be used here. The local debugging escape hatch shows
+  // a real window, so it needs the regular policy back.
+  app.setActivationPolicy(process.env.DOUXIA_E2E_SHOW_WINDOW === '1' ? 'regular' : 'accessory')
+}
 
 let mainWindow: BrowserWindow | null = null
 let doubaoView: BrowserView | null = null
@@ -106,14 +119,19 @@ async function handleOAuthCallback(url: string): Promise<void> {
 // The OAuth redirect lands in whatever instance the OS picks; a second
 // launch must hand its argv to the running one and exit, so the callback
 // completes in the instance that holds the session.
-const gotTheLock = app.requestSingleInstanceLock()
+// E2E with its own profile (scratch or fallback temp) must never lose the lock
+// to a leftover test instance (that would silently exit and fail the next spec).
+// The explicit '' opt-out keeps the real profile and therefore the real lock.
+const usesRealProfile = isE2E && process.env.DOUXIA_E2E_USER_DATA === ''
+const gotTheLock = isE2E && !usesRealProfile ? true : app.requestSingleInstanceLock()
 if (!gotTheLock) {
   app.exit(0)
 } else {
   app.on('second-instance', (_e, argv) => {
     const url = argv.find((a) => isOAuthCallbackUrl(a))
     if (url) void handleOAuthCallback(url)
-    // Standard UX: focus the existing window.
+    // Standard UX: focus the existing window. E2E must not take focus.
+    if (isE2E) return
     const win = activeMainWindow()
     if (win) {
       if (win.isMinimized()) win.restore()
@@ -144,7 +162,8 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
       // yuanbao requires sandbox:true to prevent Chromium render process crashes
       // caused by React hydration mismatches in Next.js conversation pages.
       // doubao uses sandbox:false for full Node.js access in its preload.
-      sandbox: vendorName === 'yuanbao'
+      sandbox: vendorName === 'yuanbao',
+      ...(isE2E ? { backgroundThrottling: false } : {})
     }
   })
 
@@ -283,13 +302,23 @@ function createWindow(): void {
     icon: appIcon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      // A hidden E2E window is treated as occluded; keep its renderer fully
+      // scheduled so Playwright's evaluate/DOM calls never stall (TODO-027).
+      ...(isE2E ? { backgroundThrottling: false } : {})
     }
   })
 
   mainWindow.setMaxListeners(20)
 
   mainWindow.on('ready-to-show', () => {
+    if (isE2E) {
+      // Silent by default; DOUXIA_E2E_SHOW_WINDOW=1 is a local debugging escape
+      // hatch only (CI must not set it). showInactive keeps the window visible
+      // without activating it.
+      if (process.env.DOUXIA_E2E_SHOW_WINDOW === '1') mainWindow!.showInactive()
+      return
+    }
     mainWindow!.show()
   })
 
@@ -344,8 +373,20 @@ function createWindow(): void {
 }
 
 // Ensure userData is always %APPDATA%/douxia/ regardless of how we launch
-// (running `electron out/main/index.js` defaults to "Electron" app name)
-app.setPath('userData', join(app.getPath('appData'), 'douxia'))
+// (running `electron out/main/index.js` defaults to "Electron" app name).
+// E2E uses a scratch dir so specs never touch real app data; the dir must exist
+// before the database opens. `DOUXIA_E2E_USER_DATA=''` explicitly keeps the
+// real profile (live-account specs); an unset value falls back to a stable
+// temp dir instead of ever writing the developer's real app data.
+const e2eUserData = process.env.DOUXIA_E2E_USER_DATA
+const realUserDataDir = join(app.getPath('appData'), 'douxia')
+if (isE2E && e2eUserData !== '') {
+  const dir = e2eUserData || join(app.getPath('temp'), 'douxia-e2e-userdata')
+  mkdirSync(dir, { recursive: true })
+  app.setPath('userData', dir)
+} else {
+  app.setPath('userData', realUserDataDir)
+}
 
 /** Resolve the effective log level: env > persisted setting > default (dev=DEBUG, prod=INFO). */
 function resolveLogLevel(): string {
@@ -419,38 +460,47 @@ app.whenReady().then(async () => {
   // and never blocks startup. A slider escalation surfaces the challenge and
   // retries the SAME call with the solved trajectory.
   const cfg = resolveConfig({ get: getSetting })
-  const lianxiaStore = { getSetting, setSetting } as const
-  runWithSlider((solution) => registerAnonymousFlow(cfg, lianxiaStore, solution))
-    .then((registered) => {
-      // Refresh the license after registration so the trial entitlement is
-      // cached at first launch. Best-effort — the SDK falls back to its own
-      // offline verdict and never blocks startup.
-      if (!registered) return null
-      return runWithSlider((solution) => refreshLicense(cfg, { get: getSetting, set: setSetting }, solution))
-    })
-    .then((view) => {
-      if (view) sendToMainWindow('lianxia:status-changed', { reason: 'startup-license' })
-    })
-    .catch(() => {
-      /* registration/refresh already degrade internally; never throw into startup */
-    })
+  // E2E silent mode: the startup identity + license chain must be skipped, otherwise
+  // an unprovisioned run can open the slider-challenge window, which both steals
+  // focus and is picked up as the "first window" by Playwright (breaking every
+  // spec). Credential isolation itself is TODO-028; this guard only keeps E2E
+  // windowless. Production keeps the full chain below.
+  if (!isE2E) {
+    const lianxiaStore = { getSetting, setSetting } as const
+    runWithSlider((solution) => registerAnonymousFlow(cfg, lianxiaStore, solution))
+      .then((registered) => {
+        // Refresh the license after registration so the trial entitlement is
+        // cached at first launch. Best-effort — the SDK falls back to its own
+        // offline verdict and never blocks startup.
+        if (!registered) return null
+        return runWithSlider((solution) => refreshLicense(cfg, { get: getSetting, set: setSetting }, solution))
+      })
+      .then((view) => {
+        if (view) sendToMainWindow('lianxia:status-changed', { reason: 'startup-license' })
+      })
+      .catch(() => {
+        /* registration/refresh already degrade internally; never throw into startup */
+      })
 
-  // Background update check (Phase E): a quiet probe ~10 s after readiness,
-  // then every 24 h in-process; the SDK's weekly file cache bounds the actual
-  // network hit to weekly. Discovered updates are pushed to the renderer,
-  // which owns the notice UI and the in-app download + install.
-  startUpdateCheckLoop({
-    probe: async () => {
-      const result = await checkForUpdate(cfg, app.getVersion(), upgradePlatform())
-      recordUpdate(result)
-      return result?.action === 'optional' ? result : null
-    },
-    notify: (update) => sendToMainWindow('lianxia:update-available', update),
-    log: { info: (msg, fields) => L.info('main', msg, fields), warn: (msg, fields) => L.warn('main', msg, fields) },
-  })
+    // Background update check (Phase E): a quiet probe ~10 s after readiness,
+    // then every 24 h in-process; the SDK's weekly file cache bounds the actual
+    // network hit to weekly. Discovered updates are pushed to the renderer,
+    // which owns the notice UI and the in-app download + install.
+    startUpdateCheckLoop({
+      probe: async () => {
+        const result = await checkForUpdate(cfg, app.getVersion(), upgradePlatform())
+        recordUpdate(result)
+        return result?.action === 'optional' ? result : null
+      },
+      notify: (update) => sendToMainWindow('lianxia:update-available', update),
+      log: { info: (msg, fields) => L.info('main', msg, fields), warn: (msg, fields) => L.warn('main', msg, fields) },
+    })
+  }
 
-  // Set macOS dock icon (in dev mode the app bundle doesn't have one)
-  if (process.platform === 'darwin' && app.dock) {
+  // Set macOS dock icon (in dev mode the app bundle doesn't have one).
+  // Silent E2E runs as an accessory app (no Dock icon); the debug window mode
+  // restores the regular policy, so it keeps the branded icon.
+  if ((!isE2E || process.env.DOUXIA_E2E_SHOW_WINDOW === '1') && process.platform === 'darwin' && app.dock) {
     const dockIconPath = is.dev
       ? join(__dirname, '../../resources/icon.png')
       : join(process.resourcesPath, 'resources/icon.png')
@@ -458,6 +508,8 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
+    // E2E never reactivates (re)creating a window on macOS activation.
+    if (isE2E) return
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })

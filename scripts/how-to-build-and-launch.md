@@ -116,7 +116,7 @@ Resolved through Electron's platform paths (`douxia-app/src/main/paths.ts`). Con
 python3 scripts/build.py test
 ```
 
-`test` runs `npm run lint` → `npm run typecheck` → `npm run test:unit` → `npm run test:ipc` (Electron main process), plus `npm run test:e2e` when a display/virtual display is available. See **Platform notes** for the headless Linux case.
+`test` runs `npm run lint` → `npm run typecheck` → `npm run test:unit` → `npm run test:ipc` (Electron main process), plus `npm run test:e2e` (under a virtual display on Linux, silently on macOS / Windows). E2E runs in silent mode: Playwright sets `DOUXIA_E2E=1`, so no native window is shown or focused and a scratch `userData` is used. Set `DOUXIA_E2E_SHOW_WINDOW=1` locally to watch the window for debugging (never in CI). See **Platform notes** for the headless Linux case.
 
 Individual gates from `douxia-app/`:
 

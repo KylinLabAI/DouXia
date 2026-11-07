@@ -40,11 +40,10 @@ test.beforeAll(async () => {
   })
 
   page = await electronApp.firstWindow()
-  // Deterministic zh-CN UI: the suite asserts Chinese labels, but the app runs
-  // against the real userData (main pins app.setPath('userData')), whose stored
-  // douxia-locale can flip the whole UI to English. Seed zh-CN into localStorage
-  // before every load, then reload so the app boots with it; the original value
-  // is restored in afterAll.
+  // Deterministic zh-CN UI: the suite asserts Chinese labels, but the OS locale
+  // may flip the whole UI to English. Seed zh-CN into localStorage before every
+  // load, then reload so the app boots with it; the original value is restored
+  // in afterAll. The profile lives in the E2E scratch userData (playwright.config.ts).
   profileLocale = await page.evaluate(() => localStorage.getItem('douxia-locale')).catch(() => null)
   await page.addInitScript(() => {
     try {
@@ -58,6 +57,18 @@ test.beforeAll(async () => {
   // Wait for renderer to load
   await page.waitForLoadState('domcontentloaded')
   await page.waitForTimeout(2000)
+
+  // TODO-027: after ready-to-show, the silent E2E mode must never surface or
+  // focus a native window. Asserted post-reload because firstWindow() resolves
+  // from the page target, before the window has had a chance to be shown.
+  if (process.env.DOUXIA_E2E_SHOW_WINDOW !== '1') {
+    const windowState = await electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((win) => ({ visible: win.isVisible(), focused: win.isFocused() }))
+    )
+    expect(windowState.length).toBeGreaterThan(0)
+    expect(windowState.every((win) => win.visible === false)).toBe(true)
+    expect(windowState.every((win) => win.focused === false)).toBe(true)
+  }
 })
 
 test.afterAll(async () => {

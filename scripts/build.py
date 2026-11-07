@@ -117,7 +117,7 @@ def copy2(src, dst):
     shutil.copy2(str(src), str(dst))
 
 
-def run(cmd, cwd=None, check=True):
+def run(cmd, cwd=None, check=True, env=None):
     argv = list(cmd)
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
     # won't append the extension without a shell).
@@ -127,7 +127,7 @@ def run(cmd, cwd=None, check=True):
     log("  $ " + " ".join(argv))
     if DRY_RUN:
         return 0
-    result = subprocess.run(argv, cwd=str(cwd) if cwd else None, check=False)
+    result = subprocess.run(argv, cwd=str(cwd) if cwd else None, check=False, env=env)
     if check and result.returncode != 0:
         fail("command failed with exit code %d: %s" % (result.returncode, " ".join(argv)))
     return result.returncode
@@ -372,12 +372,16 @@ def _test_electron():
         run(["xvfb-run", "-a", "npm", "run", "test:ipc"], cwd=app)
     else:
         run(["npm", "run", "test:ipc"], cwd=app)
-    # E2E core gate: only when a display is available (xvfb on Linux); best-effort elsewhere.
+    # E2E core gate: Linux needs a display, so it runs under xvfb; macOS / Windows
+    # launch in silent mode (DOUXIA_E2E=1) and never take desktop focus (TODO-027).
     if shutil.which("xvfb-run"):
         log("  running E2E core (xvfb-run)")
         run(["xvfb-run", "-a", "npm", "run", "test:e2e"], cwd=app)
+    elif host_key() == "linux":
+        log("  skip [e2e]: no xvfb-run on this Linux host (run on Linux CI for the gate)")
     else:
-        log("  skip [e2e]: no xvfb-run/display on this host (run on Linux CI for the gate)")
+        log("  running E2E core (silent mode)")
+        run(["npm", "run", "test:e2e"], cwd=app, env=dict(os.environ, DOUXIA_E2E="1"))
 
 
 def _dev_electron():
