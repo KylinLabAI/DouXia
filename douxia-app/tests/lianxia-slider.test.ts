@@ -10,6 +10,8 @@
  * bridge's promise wiring + parked delivery.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import {
   sliderChallengeOf,
   isSliderVerificationRejected,
@@ -294,5 +296,33 @@ describe('slider-bridge — promise wiring and parked delivery', () => {
     expect(getDisplayedChallenge()?.token).toBe('t2')
     expect(cancelSlider()).toBe(true)
     await expect(second).resolves.toBe('cancelled-2')
+  })
+})
+
+describe('SliderChallenge.vue accessibility contract (§6.7)', () => {
+  // The repo has no component-mount test rig; the a11y contract is pinned the
+  // same way as UpdateNotice: static assertions over the template source.
+  const template = readFileSync(
+    fileURLToPath(new URL('../src/renderer/src/components/SliderChallenge.vue', import.meta.url)),
+    'utf8',
+  )
+
+  it('renders a true modal dialog labelled by its title', () => {
+    expect(template).toMatch(/role="dialog"/)
+    expect(template).toMatch(/aria-modal="true"/)
+    expect(template).toMatch(/aria-labelledby="slider-challenge-title"/)
+    expect(template).toMatch(/id="slider-challenge-title"/)
+  })
+
+  it('gives both puzzle images an alt text', () => {
+    expect(template).toMatch(/class="slider-bg"[^>]*alt="[^"]+"/)
+    expect(template).toMatch(/class="slider-piece"[\s\S]{0,200}?alt="[^"]+"/)
+  })
+
+  it('closes via a real focusable button with an aria-label', () => {
+    expect(template).toMatch(/<button[^>]*class="slider-close"/)
+    expect(template).toMatch(/aria-label="关闭安全验证"/)
+    // The old non-focusable icon-only click target must be gone.
+    expect(template).not.toMatch(/<el-icon[^>]*@click="cancel"/)
   })
 })

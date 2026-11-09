@@ -207,6 +207,23 @@ describe('lianxia status evaluation', () => {
     const view = evaluateLicense(cached({ status: 'trial', trial_expires_at: '2026-09-12T00:00:00Z' }), now)
     expect(view.remainingDays).toBe(10)
   })
+
+  it('omits remainingDays in offline grace (§2.1⑧) — a cached count drifts while offline', () => {
+    // A grace verdict carries a day count captured days ago; exposing it as a
+    // live countdown would drift away from reality. Online keeps the count.
+    const online = evaluateLicense(cached({ status: 'trial', remaining_days: 7 }), now)
+    expect(online.remainingDays).toBe(7)
+
+    const offline = evaluateLicense(cached({ status: 'trial', remaining_days: 7, offline_grace: true }), now)
+    expect(offline.offlineGrace).toBe(true)
+    expect(offline.remainingDays).toBeNull()
+
+    const offlineDerived = evaluateLicense(
+      cached({ status: 'trial', trial_expires_at: '2026-09-12T00:00:00Z', offline_grace: true }),
+      now,
+    )
+    expect(offlineDerived.remainingDays).toBeNull()
+  })
 })
 
 describe('lianxia license refresh', () => {

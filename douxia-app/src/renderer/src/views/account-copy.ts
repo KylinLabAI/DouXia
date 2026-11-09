@@ -150,7 +150,13 @@ function licenseRow(license: AccountCardLicense | null): AccountCardRow {
       tone = 'success'
       break
     case 'trial':
-      if (license.remainingDays != null && Number.isFinite(license.remainingDays)) {
+      // In offlineGrace the day count is omitted (it drifts while offline):
+      // the card falls back to the stable term date, never a live countdown.
+      if (
+        !license.offlineGrace &&
+        license.remainingDays != null &&
+        Number.isFinite(license.remainingDays)
+      ) {
         value = `试用中 · 剩余 ${license.remainingDays} 天`
       } else if (license.trialExpiresAt) {
         value = `试用中 · 有效期至 ${formatDay(license.trialExpiresAt)}`

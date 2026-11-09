@@ -175,8 +175,18 @@ describe('account card — 许可 row', () => {
     expect(valueOf(copy, 'license')).toBe('正式许可 · 永久（离线结果）')
     expect(copy.rows[1].tone).toBe('warning')
 
-    const trial = build({ licenseStatus: { ...ACTIVE, status: 'trial', offlineGrace: true, remainingDays: 3 } })
-    expect(valueOf(trial, 'license')).toBe('试用中 · 剩余 3 天（离线结果）')
+    const trial = build({
+      licenseStatus: {
+        ...ACTIVE,
+        status: 'trial',
+        offlineGrace: true,
+        remainingDays: 3,
+        trialExpiresAt: '2026-12-01T00:00:00Z',
+      },
+    })
+    // Offline grace omits the drifting day count: the row falls back to the
+    // stable term date instead of 「剩余 3 天」.
+    expect(valueOf(trial, 'license')).toBe('试用中 · 有效期至 2026-12-01（离线结果）')
   })
 
   it('does not re-judge expiry: the row follows LicenseStatusView.status verbatim', () => {
