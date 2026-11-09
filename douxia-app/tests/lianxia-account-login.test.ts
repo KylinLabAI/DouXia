@@ -31,6 +31,7 @@ const ID: LianXiaIdentity = {
   appId: 'app-1',
   publicKeyHex: 'a',
   appSlug: 'douxia',
+  enabled: true,
 }
 
 function fakeCtx(overrides: Record<string, unknown> = {}) {

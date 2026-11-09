@@ -30,6 +30,7 @@ import { info, warn } from '../../shared/logger'
 import {
   createLicenseManager,
   getDeviceFingerprint,
+  getCurrentSessionView,
   getSessionContext,
   type LianXiaIdentity,
 } from './session'
@@ -230,6 +231,17 @@ export function coreFeatureBlockReason(settings: SettingsLike, now: Date = new D
   return null
 }
 
+/**
+ * The LianXia user id bound to the current SDK session — a real id for a
+ * signed-in user, the minted anonymous id for an anonymous session, `null`
+ * before any session exists. The core binds a license to this id, so every
+ * `LicenseManager` construction must carry it: an id mismatch on restore
+ * cannot bring a paid license back across restarts (L27).
+ */
+function currentSessionUserId(): string | null {
+  return getCurrentSessionView()?.userId ?? null
+}
+
 /** Cache a core verdict read as a `LicenseView` (offline restore path). */
 function cacheFromView(view: LicenseView, licenseId?: string): CachedLicense {
   return {
@@ -262,7 +274,7 @@ function cacheFromView(view: LicenseView, licenseId?: string): CachedLicense {
  * previous cache rather than inventing a state.
  */
 async function restoreOfflineLicense(identity: LianXiaIdentity, fingerprint: string): Promise<CachedLicense | null> {
-  const manager = createLicenseManager(identity, fingerprint)
+  const manager = createLicenseManager(identity, fingerprint, currentSessionUserId())
   if (!manager) return null
   try {
     if (!(await manager.restore())) return null
@@ -381,7 +393,7 @@ export async function refreshLicense(
     warn('lianxia', '[lianxia] license refresh skipped: SDK session unavailable')
     return currentLicenseView(settings)
   }
-  const manager = createLicenseManager(identity, device.fingerprint)
+  const manager = createLicenseManager(identity, device.fingerprint, currentSessionUserId())
   if (!manager) {
     warn('lianxia', '[lianxia] license refresh skipped: license manager unavailable')
     return currentLicenseView(settings)
@@ -457,7 +469,7 @@ export async function activateLicense(
   if (!identity) throw new Error('lianxia: app not provisioned (no app_id)')
   const device = await getDeviceFingerprint(identity)
   if (!device) throw new Error('lianxia: device identity unavailable')
-  const manager = createLicenseManager(identity, device.fingerprint)
+  const manager = createLicenseManager(identity, device.fingerprint, currentSessionUserId())
   if (!manager) throw new Error('lianxia: app not provisioned (no app_id)')
   const view = await manager.activate(keyCode)
   const cached = cacheFromView(view, getCachedLicense(settings)?.result.license_id)

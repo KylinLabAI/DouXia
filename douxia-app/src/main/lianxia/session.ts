@@ -30,8 +30,8 @@ import type { LianXiaConfig } from './config'
 /** SDK platform token (`DeviceIdentity.deriveFingerprint` input). */
 export type OsType = 'macos' | 'windows' | 'linux'
 
-/** The config slice the SDK needs (identity + slug); extras are app-owned. */
-export type LianXiaIdentity = Pick<LianXiaConfig, 'baseUrl' | 'appId' | 'publicKeyHex' | 'appSlug'>
+/** The config slice the SDK needs (identity + slug + the enabled switch); extras are app-owned. */
+export type LianXiaIdentity = Pick<LianXiaConfig, 'baseUrl' | 'appId' | 'publicKeyHex' | 'appSlug' | 'enabled'>
 
 /** One process-wide SDK context per (baseUrl, appId). */
 export interface SessionContext {
@@ -123,7 +123,9 @@ function clientConfig(identity: LianXiaIdentity) {
  * to offline cache" for every caller — never a throw.
  */
 export function getSessionContext(identity: LianXiaIdentity): SessionContext | null {
-  if (!identity.appId || !identity.baseUrl) return null
+  // The `enabled` switch gates BEFORE any SDK construction: a disabled or inert
+  // integration must never build a client, device identity or keychain storage.
+  if (!identity.enabled || !identity.appId || !identity.baseUrl) return null
   const key = `${identity.baseUrl}\u0000${identity.appId}`
   if (context && contextKey === key) return context
   // A live client with `singletonGuard` blocks a second construction, so an

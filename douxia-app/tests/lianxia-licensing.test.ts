@@ -21,6 +21,7 @@ import type { LianXiaIdentity } from '../src/main/lianxia/session'
 vi.mock('../src/main/lianxia/session', () => ({
   getDeviceFingerprint: vi.fn(),
   createLicenseManager: vi.fn(),
+  getCurrentSessionView: vi.fn(() => null),
 }))
 
 import * as session from '../src/main/lianxia/session'
@@ -30,6 +31,7 @@ const ID: LianXiaIdentity = {
   appId: 'app-lx-1',
   publicKeyHex: 'a',
   appSlug: 'douxia',
+  enabled: true,
 }
 const DEVICE = { deviceSn: 'sn-1', fingerprint: 'lx1-macos-sn-1', storageKind: 'keychain' as const }
 
@@ -58,12 +60,14 @@ class StubSettings {
 const mocked = session as unknown as {
   getDeviceFingerprint: ReturnType<typeof vi.fn>
   createLicenseManager: ReturnType<typeof vi.fn>
+  getCurrentSessionView: ReturnType<typeof vi.fn>
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   mocked.getDeviceFingerprint.mockResolvedValue(null)
   mocked.createLicenseManager.mockReturnValue(null)
+  mocked.getCurrentSessionView.mockReturnValue(null)
 })
 
 describe('lianxia status evaluation', () => {
@@ -181,6 +185,56 @@ describe('lianxia status evaluation', () => {
 })
 
 describe('lianxia license refresh', () => {
+  it('binds every LicenseManager to the signed-in session userId (L27)', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.getCurrentSessionView.mockReturnValue({
+      state: 'authenticated',
+      isAnonymous: false,
+      userId: 'user-7',
+    } as never)
+    mocked.createLicenseManager.mockReturnValue({
+      activate: vi.fn(async () => ({ status: 'active', signatureVerified: true, offlineGrace: false })),
+      trialCheck: vi.fn(async () => ({ status: 'active', signatureVerified: true, offlineGrace: false })),
+    })
+    await refreshLicense(ID, new StubSettings())
+    await activateLicense(ID, new StubSettings(), 'KEY-1')
+    expect(mocked.createLicenseManager).toHaveBeenNthCalledWith(1, ID, DEVICE.fingerprint, 'user-7')
+    expect(mocked.createLicenseManager).toHaveBeenNthCalledWith(2, ID, DEVICE.fingerprint, 'user-7')
+  })
+
+  it('passes null userId before any session exists (absent view)', async () => {
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => ({ status: 'trial', signatureVerified: true, offlineGrace: false })),
+    })
+    await refreshLicense(ID, new StubSettings())
+    expect(mocked.createLicenseManager).toHaveBeenCalledWith(ID, DEVICE.fingerprint, null)
+  })
+
+  it('restart regression: a user-bound activated license restores active and non-anonymous (L27)', async () => {
+    // Restart simulation: the persisted session (with the same userId) is
+    // restored before the license refresh, so the offline restore pipeline must
+    // construct its manager WITH the signed-in id — an anonymous-bound manager
+    // would come back as an anonymous trial and drop the paid entitlement.
+    mocked.getCurrentSessionView.mockReturnValue({
+      state: 'authenticated',
+      isAnonymous: false,
+      userId: 'user-7',
+    } as never)
+    mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
+    mocked.createLicenseManager.mockReturnValue({
+      trialCheck: vi.fn(async () => Promise.reject(new Error('network down'))),
+      restore: vi.fn(async () => true),
+      evaluate: vi.fn(async () => ({ allowed: true })),
+      getView: vi.fn(() => ({ status: 'active', signatureVerified: true, offlineGrace: false })),
+    })
+    const settings = new StubSettings()
+    const view = await refreshLicense(ID, settings)
+    expect(mocked.createLicenseManager).toHaveBeenCalledWith(ID, DEVICE.fingerprint, 'user-7')
+    expect(view.status).toBe('active')
+    expect(view.allowed).toBe(true)
+  })
+
   it('caches the core-verified trial result (verified = core verdict)', async () => {
     mocked.getDeviceFingerprint.mockResolvedValue(DEVICE)
     mocked.createLicenseManager.mockReturnValue({
