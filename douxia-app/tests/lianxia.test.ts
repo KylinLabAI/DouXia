@@ -1,7 +1,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { loadLianXiaConfig, resolveConfig, LxConfigError } from '../src/main/lianxia/config'
 import {
   osType,
@@ -253,5 +254,41 @@ describe('lianxia session facade', () => {
     }
     expect(getSessionContext(disabled)).toBeNull()
     expect(getClient(disabled)).toBeNull()
+  })
+})
+
+describe('user-visible copy — no integration brand leak (§6.2 / §6.8)', () => {
+  /**
+   * Error outcomes surfaced by the account/license forms live in these three
+   * main-process modules. The platform's name (联匣 per info.yaml — the code
+   * historically misspelled it 恋匣) must never appear in user-visible
+   * strings; the integration is presented as neutral 「授权服务」. Comments and
+   * identifiers (`LianXia*` types, `[lianxia]` log tags) are developer-facing
+   * and exempt, so we scan for the Chinese brand characters only.
+   */
+  const MAIN_SRC = fileURLToPath(new URL('../src/main/', import.meta.url))
+  const USER_VISIBLE_SOURCES = [
+    join(MAIN_SRC, 'ipc.ts'),
+    join(MAIN_SRC, 'lianxia', 'auth.ts'),
+    join(MAIN_SRC, 'lianxia', 'account-login.ts'),
+    fileURLToPath(new URL('../src/renderer/src/views/account-copy.ts', import.meta.url)),
+  ]
+
+  it('error copy in main-process surfaces carries no 「恋匣 / 联匣」 brand characters', () => {
+    for (const file of USER_VISIBLE_SOURCES) {
+      const source = readFileSync(file, 'utf8')
+      // Strip comments so developer-facing mentions don't trip the guard.
+      const code = source
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '')
+      expect(code, `${file} leaks the integration brand in a user-visible string`).not.toMatch(/恋匣|联匣/)
+    }
+  })
+
+  it('routes failures through the neutral 「授权服务」 wording', () => {
+    const auth = readFileSync(join(MAIN_SRC, 'lianxia', 'auth.ts'), 'utf8')
+    const login = readFileSync(join(MAIN_SRC, 'lianxia', 'account-login.ts'), 'utf8')
+    expect(auth).toContain('授权服务未启用，无法升级账号。')
+    expect(login).toContain('授权服务未启用，无法登录账号。')
   })
 })

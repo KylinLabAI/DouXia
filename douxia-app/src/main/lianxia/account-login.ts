@@ -85,7 +85,7 @@ function isOfflineFailure(e: LxError): boolean {
 function outcomeFromError(e: unknown): AccountLoginOutcome {
   if (!(e instanceof LxError)) return { ok: false, message: '登录失败，请稍后重试。' }
   if (isOfflineFailure(e)) {
-    return { ok: false, message: '无法连接恋匣服务，请检查网络后重试。' }
+    return { ok: false, message: '无法连接授权服务，请检查网络后重试。' }
   }
   if (e.code === 'rate_limited') {
     return { ok: false, message: '尝试过于频繁，请稍后再试。' }
@@ -124,7 +124,7 @@ export async function signInWithPassword(
   const ctx = identity ? getSessionContext(identity) : null
   if (!ctx || !identity) {
     warn('lianxia', '[lianxia] password sign-in skipped: app not provisioned')
-    return { ok: false, message: '恋匣服务未启用，无法登录账号。' }
+    return { ok: false, message: '授权服务未启用，无法登录账号。' }
   }
 
   const started = Date.now()

@@ -4328,7 +4328,7 @@ export function registerIpcHandlers(): void {
     try {
       const cfg = resolveConfig({ get: getSetting })
       if (!cfg.enabled || !cfg.appId || !cfg.baseUrl) {
-        return ok({ ok: false, message: '恋匣服务未启用，无法登录账号。' })
+        return ok({ ok: false, message: '授权服务未启用，无法登录账号。' })
       }
       return ok(await signInWithPassword(cfg, input))
     } catch (err: any) {

@@ -150,7 +150,7 @@ describe('signInWithPassword', () => {
     for (const err of cases) {
       mocked.getSessionContext.mockReturnValue(fakeCtx({ login: vi.fn(async () => Promise.reject(err)) }))
       const res = await signInWithPassword(ID, { contact: '13800000000', password: 'pw' })
-      expect(res).toEqual({ ok: false, message: '无法连接恋匣服务，请检查网络后重试。' })
+      expect(res).toEqual({ ok: false, message: '无法连接授权服务，请检查网络后重试。' })
     }
   })
 
@@ -175,14 +175,14 @@ describe('signInWithPassword', () => {
   it('degrades to the unprovisioned message without touching the SDK', async () => {
     expect(await signInWithPassword(null, { contact: 'user@example.com', password: 'pw' })).toEqual({
       ok: false,
-      message: '恋匣服务未启用，无法登录账号。',
+      message: '授权服务未启用，无法登录账号。',
     })
     expect(mocked.getSessionContext).not.toHaveBeenCalled()
 
     // A non-null identity whose SDK context cannot be built behaves the same.
     expect(await signInWithPassword(ID, { contact: 'user@example.com', password: 'pw' })).toEqual({
       ok: false,
-      message: '恋匣服务未启用，无法登录账号。',
+      message: '授权服务未启用，无法登录账号。',
     })
   })
 
