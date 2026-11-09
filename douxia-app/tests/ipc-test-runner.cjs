@@ -1,5 +1,9 @@
 // IPC handler tests — runs via: npx electron tests/ipc-test-runner.cjs
 // Tests IPC handlers by calling them directly (no renderer process needed).
+// The license gate is fail-closed for provisioned builds (plan T3); these
+// harness runs use fresh DBs with no license cache, so run in the e2e mode
+// where the gate is fail-open (same convention as playwright.config.ts).
+process.env.DOUXIA_E2E = '1'
 const { app, ipcMain } = require('electron')
 const osMod = require('os')
 const fsMod = require('fs')

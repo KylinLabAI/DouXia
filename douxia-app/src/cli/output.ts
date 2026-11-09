@@ -23,7 +23,7 @@ export interface JsonEnvelope {
   error?: { code: string; message: string }
 }
 
-export type CliErrorCode = 'USAGE' | 'DB' | 'IO' | 'AUTH' | 'SCRAPE' | 'INTERNAL'
+export type CliErrorCode = 'USAGE' | 'DB' | 'IO' | 'AUTH' | 'SCRAPE' | 'INTERNAL' | 'LICENSE_GATE'
 
 export class CliError extends Error {
   readonly code: CliErrorCode

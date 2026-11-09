@@ -18,6 +18,7 @@ Commands:
   cards       list (default) | export knowledge cards
   notes       generate | list (default) | config knowledge notes
   auth        status | login | import | logout platform auth state
+  license     status (default) LianXia license + feature gate diagnostic (read-only)
   help        Show this help (douxia help <command> for details)
 
 Global options:
@@ -26,7 +27,7 @@ Global options:
                       env DOUXIA_DB_PATH; same file as the GUI)
   -h, --help          Show help
 
-Exit codes: 0 success · 1 runtime error · 2 usage error
+Exit codes: 0 success · 1 runtime error · 2 usage error · 3 license gate blocked (license status)
 
 Examples:
   douxia list --vendor doubao --json
@@ -119,7 +120,14 @@ Options (default: report only, no changes):
     --vendor <name>      Vendor (required)
     --from <file>        Source storageState JSON (required)
   logout   Delete saved auth state
-    --vendor <name|all>  (default all)`
+    --vendor <name|all>  (default all)`,
+  license: `douxia license status — read-only LianXia license + feature gate diagnostic
+
+  status   (default) print the same snapshot the GUI reads: the offline license
+           view (status / verified / offlineGrace / expiry) and the unified
+           {allowed, enforced} gate, plus the provisioning state of the config.
+           Read-only: no network, no writes.
+Exit code 3 when the gate blocks core features (allowed=false).`
 }
 
 export async function run(args: ParsedArgs, io: CliIo, json: boolean): Promise<number> {
