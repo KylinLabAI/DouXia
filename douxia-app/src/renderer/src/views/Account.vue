@@ -317,8 +317,10 @@ async function handleLogout() {
 // The main process validates locally first and never shows raw server text;
 // the form stays open on a fixable error so the user keeps what they typed.
 // `merged` means the contact already had an account and the anonymous row was
-// merged into it — the session was cleared, so the user signs in with that
-// account (the anonymous cache is retained by design).
+// merged into it. The main process reuses the typed credentials ONCE for an
+// inline auto-login: `ok: true` → signed in (the success branch runs);
+// `ok: false` → the typed password was not that account's, so the user signs
+// in with the existing account (the anonymous cache is retained by design).
 const upgradeOpen = ref(false)
 const upgradeBusy = ref(false)
 const upgradeEmail = ref('')
@@ -406,9 +408,11 @@ async function handleUpgrade() {
         upgradeOpen.value = false
         ElMessage.success(outcome.message || '升级成功')
       } else if (outcome.merged) {
-        // The server merged the anonymous row into an existing account and
-        // cleared the local session (TODO-023): hand the user straight to the
-        // sign-in mode instead of collapsing the form into a dead end.
+        // The server merged the anonymous row into an existing account but the
+        // inline auto-login with the typed credentials did NOT go through
+        // (TODO-023 — transient failure, or an older server that merged by
+        // contact ownership): hand the user straight to the sign-in mode
+        // instead of collapsing the form into a dead end.
         upgradePassword.value = ''
         loginContact.value = upgradeEmail.value.trim() || upgradePhone.value.trim()
         loginPassword.value = ''

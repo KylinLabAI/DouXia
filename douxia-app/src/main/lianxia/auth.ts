@@ -274,8 +274,12 @@ export async function logout(identity: LianXiaIdentity | null, store: AuthStore)
 // outcomes are not errors and must stay distinguishable:
 //   - in place → `merged: false`, the session turns authenticated & non-anonymous;
 //   - the contact already belongs to an account → the server MERGES the
-//     anonymous identity into it and clears the local session (`merged: true`)
-//     — the user must then sign in with that account.
+//     anonymous identity into it and clears the local session (`merged: true`).
+//     The typed credentials are reused ONCE, in memory, to sign straight into
+//     that account (§5 inline auto-login): success reports `ok: true` +
+//     `merged: true`; when the typed password is not the existing account's,
+//     the outcome falls back to `ok: false` and the renderer hands the user to
+//     the sign-in form.
 //
 // Field rules mirror the server (`common::utils`): at least one of an email
 // or a Chinese mobile number — both may be supplied — and a password of at
@@ -296,7 +300,11 @@ export interface AccountUpgradeInput {
 /** Form-renderable outcome — `ok` / `merged` / `field` + end-user wording. */
 export interface AccountUpgradeOutcome {
   ok: boolean
-  /** The contact already had an account; the anonymous one was merged into it. */
+  /**
+   * The contact already had an account; the anonymous one was merged into it.
+   * `ok: true` means the inline auto-login with the typed credentials
+   * succeeded; `ok: false` means the user must sign in with that account.
+   */
   merged?: boolean
   /** Set when the user can correct the input and retry without losing it. */
   field?: AccountUpgradeField
@@ -452,6 +460,34 @@ export async function upgradeAnonymousAccount(
       info('lianxia', '[lianxia] anonymous account merged into an existing account', {
         user_id: result.user_id,
       })
+      // Inline auto-login (§5): the merge cleared the local session, but the
+      // user JUST typed credentials for this contact — reuse them once, in
+      // memory only, so the merge feels like a single upgrade step. (Current
+      // servers verify that password against the target account BEFORE
+      // merging, so the login normally succeeds; older generations merge by
+      // contact ownership alone and can land here with a mismatched password.)
+      // Any failure falls back to the classic "sign in with that account"
+      // wording. The password is never persisted, echoed or logged.
+      try {
+        const signedIn = await ctx.session.login({
+          ...(email ? { email } : {}),
+          ...(phone ? { phone } : {}),
+          password,
+          appSlug: identity.appSlug,
+        })
+        info('lianxia', '[lianxia] inline auto-login after merge succeeded', {
+          user_id: signedIn.userId,
+        })
+        return {
+          ok: true,
+          merged: true,
+          message: '该联系方式已绑定正式账号，匿名试用已并入其中；已自动登录原账号。',
+        }
+      } catch (loginErr: unknown) {
+        warn('lianxia', '[lianxia] inline auto-login after merge failed — asking the user to sign in', {
+          error: loginErr instanceof Error ? loginErr.message : String(loginErr),
+        })
+      }
       return {
         ok: false,
         merged: true,
