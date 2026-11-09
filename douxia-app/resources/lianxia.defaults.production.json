@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "baseUrl": "https://cs.kylinlab.tech/api/v1",
+  "appId": "",
+  "publicKeyHex": ""
+}

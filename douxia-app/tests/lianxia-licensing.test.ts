@@ -81,7 +81,8 @@ describe('lianxia status evaluation', () => {
 
   beforeAll(() => {
     // The gate's provisioned-ness must NOT depend on the committed repo file
-    // (it is an empty-value template since bake templating) — pin a provisioned
+    // (tests pin fixtures via LIANXIA_DEFAULTS_PATH; the committed value never
+    // leaks in) — pin a provisioned
     // fixture explicitly, like the core-feature gate suite below.
     tmpDir = mkdtempSync(join(tmpdir(), 'douxia-status-eval-'))
     writeFileSync(
