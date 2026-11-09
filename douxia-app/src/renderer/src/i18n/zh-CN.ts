@@ -268,7 +268,6 @@ export default {
     updateCheck: '检查更新',
     updateCheckBtn: '检查更新',
     updateChecking: '检查中…',
-    updateUpToDate: '当前已是最新版本',
     updateAvailable: '发现新版本 {version}',
     updateDownload: '下载更新',
     updateDownloading: '下载中 {percent}%',

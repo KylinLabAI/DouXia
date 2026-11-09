@@ -268,7 +268,6 @@ export default {
     updateCheck: 'Check for Updates',
     updateCheckBtn: 'Check for Updates',
     updateChecking: 'Checking…',
-    updateUpToDate: 'You are on the latest version',
     updateAvailable: 'New version {version} available',
     updateDownload: 'Download Update',
     updateDownloading: 'Downloading {percent}%',
