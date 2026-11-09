@@ -37,6 +37,7 @@ const ID: LianXiaIdentity = {
   appId: 'app-1',
   publicKeyHex: 'a',
   appSlug: 'douxia',
+  enabled: true,
 }
 
 /** In-memory settings store (mimics the DB-backed settings accessor). */

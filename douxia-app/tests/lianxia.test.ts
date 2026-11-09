@@ -239,9 +239,23 @@ describe('lianxia session facade', () => {
   })
 
   it('degrades to null instead of throwing when the app is unprovisioned', () => {
-    const inert: LianXiaIdentity = { baseUrl: '', appId: '', publicKeyHex: '', appSlug: 'douxia' }
+    const inert: LianXiaIdentity = { baseUrl: '', appId: '', publicKeyHex: '', appSlug: 'douxia', enabled: false }
     expect(getSessionContext(inert)).toBeNull()
     expect(getClient(inert)).toBeNull()
     expect(getCurrentSessionView()).toBeNull()
+  })
+
+  it('never constructs the SDK context when the integration is disabled (gate includes `enabled`)', () => {
+    // Configured identity, but the app switch is off: the gate must short-
+    // circuit BEFORE any client/device/keychain construction.
+    const disabled: LianXiaIdentity = {
+      baseUrl: 'https://fake.example/api/v1',
+      appId: 'app-lx-1',
+      publicKeyHex: 'a',
+      appSlug: 'douxia',
+      enabled: false,
+    }
+    expect(getSessionContext(disabled)).toBeNull()
+    expect(getClient(disabled)).toBeNull()
   })
 })
