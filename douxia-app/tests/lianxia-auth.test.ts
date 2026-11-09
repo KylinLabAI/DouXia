@@ -452,7 +452,7 @@ describe('lianxia account upgrade — facade (TODO-020)', () => {
     )
     const res = await upgradeAnonymousAccount(ID, GOOD)
     expect(res.ok).toBe(false)
-    expect(res.message).toContain('无法连接恋匣服务')
+    expect(res.message).toContain('无法连接授权服务')
   })
 
   it('treats a contact collision error from the server as already-signed-in wording', async () => {
@@ -558,7 +558,7 @@ describe('lianxia account upgrade — facade (TODO-020)', () => {
     for (const view of [null, { state: 'logged_out' }]) {
       mocked.ensureAnonymousSession.mockResolvedValue(view)
       const res = await upgradeAnonymousAccount(ID, GOOD)
-      expect(res).toEqual({ ok: false, message: '恋匣服务未启用，无法升级账号。' })
+      expect(res).toEqual({ ok: false, message: '授权服务未启用，无法升级账号。' })
     }
 
     expect(ctx.session.upgradeAnonymous).not.toHaveBeenCalled()

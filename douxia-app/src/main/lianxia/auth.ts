@@ -391,7 +391,7 @@ function outcomeFromError(e: unknown): AccountUpgradeOutcome {
     return { ok: false, message: '当前会话已失效，请重启豆匣后重试。' }
   }
   if (isOfflineFailure(e)) {
-    return { ok: false, message: '无法连接恋匣服务，请检查网络后重试。' }
+    return { ok: false, message: '无法连接授权服务，请检查网络后重试。' }
   }
   if (e.code === 'unauthorized') {
     return { ok: false, message: '登录状态已过期，请重启豆匣后重试。' }
@@ -420,7 +420,7 @@ export async function upgradeAnonymousAccount(
   const ctx = identity ? getSessionContext(identity) : null
   if (!ctx || !identity) {
     warn('lianxia', '[lianxia] account upgrade skipped: app not provisioned (no app_id)')
-    return { ok: false, message: '恋匣服务未启用，无法升级账号。' }
+    return { ok: false, message: '授权服务未启用，无法升级账号。' }
   }
   // `getSessionContext` only constructs the SDK managers; the current session
   // is loaded by `ensureAnonymousSession`. Without it the SDK rejects
@@ -430,7 +430,7 @@ export async function upgradeAnonymousAccount(
   const view = await ensureAnonymousSession(identity, sliderSolution)
   if (!view || !view.userId) {
     warn('lianxia', '[lianxia] account upgrade skipped: anonymous session unavailable')
-    return { ok: false, message: '恋匣服务未启用，无法升级账号。' }
+    return { ok: false, message: '授权服务未启用，无法升级账号。' }
   }
   // The payload comes from the renderer, so a non-string field must not reach
   // an SDK call (or `.trim()`) — re-check the types here as well.
