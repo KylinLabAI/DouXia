@@ -249,6 +249,11 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('lianxia:slider-challenge', l)
       return () => ipcRenderer.removeListener('lianxia:slider-challenge', l)
     },
+    onSliderDismiss: (cb: (payload: { reason: string }) => void) => {
+      const l = (_e: unknown, payload: { reason: string }) => cb(payload)
+      ipcRenderer.on('lianxia:slider-dismiss', l)
+      return () => ipcRenderer.removeListener('lianxia:slider-dismiss', l)
+    },
     onStatusChanged: (cb: (payload: { reason: string }) => void) => {
       const l = (_e: unknown, payload: { reason: string }) => cb(payload)
       ipcRenderer.on('lianxia:status-changed', l)

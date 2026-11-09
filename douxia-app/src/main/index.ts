@@ -303,6 +303,11 @@ function createWindow(): void {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
+      // Handbook §2.5 rule: explicit, not default-relied-upon. The renderer
+      // talks to the main process only through the single preload
+      // contextBridge; keep that contract enforced in writing.
+      contextIsolation: true,
+      nodeIntegration: false,
       // A hidden E2E window is treated as occluded; keep its renderer fully
       // scheduled so Playwright's evaluate/DOM calls never stall (TODO-027).
       ...(isE2E ? { backgroundThrottling: false } : {})

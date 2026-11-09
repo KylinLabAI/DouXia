@@ -288,14 +288,39 @@ describe('slider-bridge — promise wiring and parked delivery', () => {
       requestSlider,
     ).catch(() => 'cancelled-2')
     await vi.waitFor(() => {
-      expect(win.webContents.sent).toHaveLength(2)
+      expect(win.webContents.sent.filter((m) => m.channel === 'lianxia:slider-challenge')).toHaveLength(2)
     })
+    // Main-initiated dismissal (handbook §2.5): the superseded challenge may
+    // still be on screen — the renderer is told to dismiss it.
+    await vi.waitFor(() => {
+      expect(win.webContents.sent.some((m) => m.channel === 'lianxia:slider-dismiss')).toBe(true)
+    })
+    const dismiss = win.webContents.sent.find((m) => m.channel === 'lianxia:slider-dismiss')!
+    expect(dismiss.payload).toEqual({ reason: 'superseded' })
     // The first flow's resolver was superseded with `null` → its SDK call
     // rethrows the escalation instead of hanging forever.
     await expect(first).resolves.toBe('cancelled-1')
     expect(getDisplayedChallenge()?.token).toBe('t2')
     expect(cancelSlider()).toBe(true)
     await expect(second).resolves.toBe('cancelled-2')
+  })
+
+  it('does not push slider-dismiss when no earlier request is superseded', async () => {
+    const win = makeWindow()
+    configureSliderBridge({
+      getWindow: () => win,
+      waitForWindowReady: async () => true,
+    })
+    const flow = withSliderChallenge(
+      async () => escalateWith(makeChallenge({ token: 'solo' })),
+      requestSlider,
+    )
+    await vi.waitFor(() => {
+      expect(win.webContents.sent).toHaveLength(1)
+    })
+    expect(win.webContents.sent.every((m) => m.channel !== 'lianxia:slider-dismiss')).toBe(true)
+    expect(cancelSlider()).toBe(true)
+    await expect(flow).rejects.toThrow()
   })
 })
 
@@ -324,5 +349,31 @@ describe('SliderChallenge.vue accessibility contract (§6.7)', () => {
     expect(template).toMatch(/aria-label="关闭安全验证"/)
     // The old non-focusable icon-only click target must be gone.
     expect(template).not.toMatch(/<el-icon[^>]*@click="cancel"/)
+  })
+
+  it('clears the overlay when the main process pushes slider-dismiss (§2.5)', () => {
+    expect(template).toMatch(/onSliderDismiss\(/)
+  })
+})
+
+describe('Electron security settings + slider-dismiss wiring (handbook §2.5)', () => {
+  const mainIndex = readFileSync(
+    fileURLToPath(new URL('../src/main/index.ts', import.meta.url)),
+    'utf8',
+  )
+  const preload = readFileSync(
+    fileURLToPath(new URL('../src/preload/index.ts', import.meta.url)),
+    'utf8',
+  )
+
+  it('declares contextIsolation:true and nodeIntegration:false explicitly (not default-relied)', () => {
+    expect(mainIndex).toMatch(/contextIsolation:\s*true/)
+    expect(mainIndex).toMatch(/nodeIntegration:\s*false/)
+  })
+
+  it('exposes the slider-dismiss event through the single preload bridge (unsubscribe returned)', () => {
+    expect(preload).toMatch(/onSliderDismiss:\s*\(cb:/)
+    expect(preload).toMatch(/ipcRenderer\.on\('lianxia:slider-dismiss', l\)/)
+    expect(preload).toMatch(/ipcRenderer\.removeListener\('lianxia:slider-dismiss', l\)/)
   })
 })

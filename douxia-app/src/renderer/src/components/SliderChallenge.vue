@@ -221,6 +221,17 @@ onMounted(() => {
       rejection: payload.rejection as { kind?: string } | undefined,
     })
   })
+  // Main-initiated dismissal (e.g. a concurrent escalation superseded the
+  // displayed challenge): clear the overlay even though the renderer did not
+  // start the close.
+  window.api.lianxia.onSliderDismiss(() => {
+    visible.value = false
+    challenge.value = null
+    rejected.value = false
+    rejectionKind.value = ''
+    userX.value = 0
+    track = []
+  })
   void probePending()
 })
 
