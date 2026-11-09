@@ -81,9 +81,9 @@ function makeCfg(overrides: Partial<LianXiaConfig> = {}): LianXiaConfig {
   return {
     enabled: true,
     appSlug: 'douxia',
-    baseUrl: 'https://cs.kylinlab.tech/api/v1',
-    appId: '98c0ea61-1950-41be-a677-95cd02b3e590',
-    publicKeyHex: '704f7c0c85e02f64a67b93acc5440647a2c049d0d53628c9ff4fbe77314aaf75',
+    baseUrl: 'https://fake.example/api/v1',
+    appId: 'app-upgrade-1',
+    publicKeyHex: 'ab'.repeat(32),
     upgradeCachePath: join(CACHE_DIR, 'upgrade-cache.json'),
     githubRepo: '',
     ...overrides,
@@ -248,8 +248,8 @@ describe('LianXia upgrade adapter (Phase D, D1)', () => {
 
       const { LianXiaClient } = await import('@lianxia/sdk')
       const client = new LianXiaClient({
-        baseUrl: 'https://cs.kylinlab.tech/api/v1',
-        appId: '98c0ea61-1950-41be-a677-95cd02b3e590',
+        baseUrl: 'https://fake.example/api/v1',
+        appId: 'app-upgrade-1',
         appSlug: 'douxia',
         dataDir: CACHE_DIR,
       })

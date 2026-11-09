@@ -1,8 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { loadLianXiaConfig, resolveConfig, LxConfigError } from '../src/main/lianxia/config'
 import {
   osType,
@@ -20,10 +19,7 @@ import {
  * dependency-free / injected so they run in plain vitest without Electron.
  */
 
-const BAKED_PATH = fileURLToPath(new URL('../resources/lianxia.defaults.json', import.meta.url))
 const KEY_64 = 'a'.repeat(64)
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const KEY_SET_RE = /^[0-9a-f]{64}(,[0-9a-f]{64})*$/i
 
 // Fixtures live in the system temp folder — never inside the repo tree.
 let fixtureDir: string | null = null
@@ -53,20 +49,20 @@ afterEach(() => {
 })
 
 describe('lianxia config', () => {
-  it('ships a baked production identity from the bake script (not hardcoded in source)', () => {
-    const baked = JSON.parse(readFileSync(BAKED_PATH, 'utf8')) as Record<string, unknown>
-    expect(baked.enabled).toBe(true)
-    expect(baked.baseUrl).toBe('https://cs.kylinlab.tech/api/v1')
-    expect(String(baked.appId)).toMatch(UUID_RE)
-    expect(String(baked.publicKeyHex)).toMatch(KEY_SET_RE)
-  })
-
-  it('resolves the baked identity through the SDK loader', () => {
-    vi.stubEnv('LIANXIA_DEFAULTS_PATH', BAKED_PATH)
+  it('resolves a baked identity through the SDK loader (identity comes from a bake, never the repo file)', () => {
+    vi.stubEnv(
+      'LIANXIA_DEFAULTS_PATH',
+      jsonFixture('baked-prod.json', {
+        enabled: true,
+        baseUrl: 'https://prod.example/api/v1',
+        appId: 'prod-app',
+        publicKeyHex: KEY_64,
+      }),
+    )
     vi.stubEnv('LIANXIA_DEV_OVERRIDE_PATH', fixturePath('absent-dev.json'))
     const cfg = resolveConfig()
-    expect(cfg.baseUrl).toBe('https://cs.kylinlab.tech/api/v1')
-    expect(cfg.appId).toMatch(UUID_RE)
+    expect(cfg.baseUrl).toBe('https://prod.example/api/v1')
+    expect(cfg.appId).toBe('prod-app')
     expect(cfg.publicKeyHex).toHaveLength(64)
     expect(cfg.enabled).toBe(true)
     expect(cfg.appSlug).toBe('douxia')

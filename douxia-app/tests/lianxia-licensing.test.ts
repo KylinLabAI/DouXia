@@ -76,6 +76,27 @@ beforeEach(() => {
 
 describe('lianxia status evaluation', () => {
   const now = new Date('2026-09-02T00:00:00Z')
+  const realDefaultsPath = process.env.LIANXIA_DEFAULTS_PATH
+  let tmpDir: string
+
+  beforeAll(() => {
+    // The gate's provisioned-ness must NOT depend on the committed repo file
+    // (it is an empty-value template since bake templating) — pin a provisioned
+    // fixture explicitly, like the core-feature gate suite below.
+    tmpDir = mkdtempSync(join(tmpdir(), 'douxia-status-eval-'))
+    writeFileSync(
+      join(tmpDir, 'provisioned.json'),
+      JSON.stringify({ baseUrl: 'https://fake.example/api/v1', appId: 'app-eval-1', publicKeyHex: 'ab'.repeat(32), enabled: true }),
+    )
+    process.env.LIANXIA_DEFAULTS_PATH = join(tmpDir, 'provisioned.json')
+  })
+
+  afterAll(() => {
+    if (realDefaultsPath === undefined) delete process.env.LIANXIA_DEFAULTS_PATH
+    else process.env.LIANXIA_DEFAULTS_PATH = realDefaultsPath
+    rmSync(tmpDir, { recursive: true, force: true })
+  })
+
 
   function cached(over: Partial<LicenseCheckResult>): CachedLicense {
     return {

@@ -1,6 +1,7 @@
 {
-  "enabled": true,
-  "baseUrl": "https://cs.kylinlab.tech/api/v1",
-  "appId": "98c0ea61-1950-41be-a677-95cd02b3e590",
-  "publicKeyHex": "704f7c0c85e02f64a67b93acc5440647a2c049d0d53628c9ff4fbe77314aaf75"
+  "_comment": "空值模板 — 不提交真实生产身份。真实身份由发布流水线在构建期通过 LIANXIA_BAKE_BASE_URL / LIANXIA_BAKE_APP_ID / LIANXIA_BAKE_PUBLIC_KEY_HEX（CI secrets）注入（scripts/gen-lianxia-defaults.mjs）。无身份时本文件按未配置处理，集成保持 inert。",
+  "enabled": false,
+  "baseUrl": "",
+  "appId": "",
+  "publicKeyHex": ""
 }
