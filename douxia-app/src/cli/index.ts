@@ -30,6 +30,7 @@ const COMMANDS: Record<string, CommandSpec> = {
   cards: { needsDb: true, load: () => import('./commands/cards') },
   notes: { needsDb: true, load: () => import('./commands/notes') },
   auth: { needsDb: false, load: () => import('./commands/auth') },
+  license: { needsDb: true, load: () => import('./commands/license') },
   help: { needsDb: false, load: () => import('./commands/help') }
 }
 

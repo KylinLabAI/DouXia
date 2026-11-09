@@ -1,9 +1,13 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeAll, describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   resolveLicenseStatus,
   evaluateLicense,
   currentLicenseView,
   coreFeatureBlockReason,
+  licenseGate,
   refreshLicense,
   activateLicense,
   coreFeatureAllowed,
@@ -502,17 +506,48 @@ describe('lianxia activation', () => {
 
 describe('lianxia core-feature gate (P3-2)', () => {
   const now = new Date('2026-09-02T00:00:00Z')
+  const realDefaultsPath = process.env.LIANXIA_DEFAULTS_PATH
+  const realE2E = process.env.DOUXIA_E2E
+  let tmpDir: string
 
-  function cachedLicenseSettings(over: Partial<LicenseCheckResult>): StubSettings {
+  function cachedLicenseSettings(over: Partial<LicenseCheckResult>, verified = true): StubSettings {
     const settings = new StubSettings()
     const cached: CachedLicense = {
       result: { license_id: 'lic-g', status: 'trial', trial_expires_at: '2099-01-01T00:00:00Z', ...over },
-      verified: true,
+      verified,
       checked_at: now.toISOString(),
     }
     settings.set(LIANXIA_SETTING_LICENSE, JSON.stringify(cached))
     return settings
   }
+
+  beforeAll(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), 'douxia-gate-'))
+    // Dummy 64-hex key: the SDK's loadConfig validates the schema (the gate
+    // only checks provisioned-ness, never trusts the key itself here).
+    const DUMMY_KEY = 'ab'.repeat(32)
+    // Provisioned fixture: the defaults file the vitest cwd walk-up would find
+    // anyway, pinned explicitly so the suite does not depend on repo state.
+    writeFileSync(
+      join(tmpDir, 'provisioned.json'),
+      JSON.stringify({ baseUrl: 'https://fake.example/api/v1', appId: 'app-gate-1', publicKeyHex: DUMMY_KEY, enabled: true, appSlug: 'douxia' }),
+    )
+    // Inert fixture: configured-looking identity, but the app switch is off.
+    writeFileSync(
+      join(tmpDir, 'inert.json'),
+      JSON.stringify({ baseUrl: 'https://fake.example/api/v1', appId: 'app-gate-1', publicKeyHex: DUMMY_KEY, enabled: false, appSlug: 'douxia' }),
+    )
+    process.env.LIANXIA_DEFAULTS_PATH = join(tmpDir, 'provisioned.json')
+    delete process.env.DOUXIA_E2E
+  })
+
+  afterAll(() => {
+    if (realDefaultsPath === undefined) delete process.env.LIANXIA_DEFAULTS_PATH
+    else process.env.LIANXIA_DEFAULTS_PATH = realDefaultsPath
+    if (realE2E === undefined) delete process.env.DOUXIA_E2E
+    else process.env.DOUXIA_E2E = realE2E
+    rmSync(tmpDir, { recursive: true, force: true })
+  })
 
   it('keeps the gate open for the incident activated cache (TODO-025)', () => {
     const settings = new StubSettings()
@@ -532,12 +567,41 @@ describe('lianxia core-feature gate (P3-2)', () => {
     expect(coreFeatureBlockReason(cachedLicenseSettings({ status: 'revoked' }), now)).toBeTruthy()
   })
 
-  it('allows (null) when the app is unprovisioned / has no cached license', () => {
-    expect(coreFeatureBlockReason(new StubSettings(), now)).toBeNull()
+  it('blocks (fail-closed) when provisioned but no license was ever cached (none)', () => {
+    const gate = licenseGate(new StubSettings(), now)
+    expect(gate).toEqual({ allowed: false, enforced: true, reason: expect.any(String) })
+    expect(coreFeatureBlockReason(new StubSettings(), now)).toBeTruthy()
+  })
+
+  it('blocks (fail-closed) when the cached verdict is unverified (invalid)', () => {
+    const gate = licenseGate(cachedLicenseSettings({ status: 'trial' }, false), now)
+    expect(gate.allowed).toBe(false)
+    expect(gate.enforced).toBe(true)
   })
 
   it('allows (null) active and in-trial licenses', () => {
     expect(coreFeatureBlockReason(cachedLicenseSettings({ status: 'active' }), now)).toBeNull()
     expect(coreFeatureBlockReason(cachedLicenseSettings({ status: 'trial' }), now)).toBeNull()
+    const open = licenseGate(cachedLicenseSettings({ status: 'active' }), now)
+    expect(open).toEqual({ allowed: true, enforced: true, reason: null })
+  })
+
+  it('is fail-open when the integration is unprovisioned (enabled=false), regardless of license state', () => {
+    process.env.LIANXIA_DEFAULTS_PATH = join(tmpDir, 'inert.json')
+    try {
+      expect(licenseGate(new StubSettings(), now)).toEqual({ allowed: true, enforced: false, reason: null })
+      expect(coreFeatureBlockReason(cachedLicenseSettings({ status: 'revoked' }), now)).toBeNull()
+    } finally {
+      process.env.LIANXIA_DEFAULTS_PATH = join(tmpDir, 'provisioned.json')
+    }
+  })
+
+  it('is fail-open in the automated-test mode (DOUXIA_E2E=1) even when provisioned', () => {
+    process.env.DOUXIA_E2E = '1'
+    try {
+      expect(licenseGate(new StubSettings(), now)).toEqual({ allowed: true, enforced: false, reason: null })
+    } finally {
+      delete process.env.DOUXIA_E2E
+    }
   })
 })

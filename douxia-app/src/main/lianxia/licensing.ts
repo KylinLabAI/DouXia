@@ -27,6 +27,7 @@
  */
 import type { LicenseView, SliderSolution } from '@lianxia/sdk'
 import { info, warn } from '../../shared/logger'
+import { loadLianXiaConfig } from './config'
 import {
   createLicenseManager,
   getDeviceFingerprint,
@@ -215,20 +216,47 @@ export function currentLicenseView(settings: SettingsLike, now: Date = new Date(
   return evaluateLicense(getCachedLicense(settings), now)
 }
 
+/** Unified feature-gate verdict — the ONE shape GUI / CLI / core all read (§5/§8). */
+export interface LicenseGate {
+  /** Whether core features may run under the current license state. */
+  allowed: boolean
+  /** False when the gate is not evaluating at all (inert integration / e2e): always open, never enforced. */
+  enforced: boolean
+  /** Human reason when blocked; `null` when allowed or not enforced. */
+  reason: string | null
+}
+
 /**
- * Main-process gate for core features (P3-2). Returns a human reason ONLY when
- * the cache records an **expired** or **revoked** license — the two states that
- * must restrict 采集/批量整理/导出. Unprovisioned (`none`), unverified
- * (`invalid`) and trial/active are NOT blocked, so first-launch offline and
- * unprovisioned use are never locked out. Returns `null` when the action may run.
+ * The single enforcement primitive (fail-closed when provisioned):
+ *  - **Unprovisioned** (no identity configured / integration disabled) or the
+ *    automated-test mode ⇒ `{ allowed: true, enforced: false }` — the fail-open
+ *    branch that keeps inert installs and e2e runs usable (pinned by tests).
+ *  - **Provisioned** ⇒ fail-closed: only `trial`/`active` open the feature set;
+ *    `none` (no license yet), `invalid` (unverified cache) and the lapsed
+ *    states are all rejected with the view's reason.
+ * GUI and CLI read the same snapshot through this function, so both agree with
+ * the core's persisted state by construction.
+ */
+export function licenseGate(settings: SettingsLike, now: Date = new Date()): LicenseGate {
+  const cfg = loadLianXiaConfig()
+  if (process.env.DOUXIA_E2E === '1' || !cfg.enabled || !cfg.appId || !cfg.baseUrl) {
+    return { allowed: true, enforced: false, reason: null }
+  }
+  const view = currentLicenseView(settings, now)
+  const allowed = coreFeatureAllowed(view.status)
+  return { allowed, enforced: true, reason: allowed ? null : view.reason }
+}
+
+/**
+ * Main-process gate for core features (P3-2) — string form of `licenseGate`
+ * for the existing IPC call sites. A non-null reason blocks the action; when
+ * the integration is not provisioned the gate is fail-open (never a reason).
  * @example
  *   const gate = coreFeatureBlockReason({ get: getSetting })
  *   if (gate) return fail('LICENSE_GATE', gate)
  */
 export function coreFeatureBlockReason(settings: SettingsLike, now: Date = new Date()): string | null {
-  const view = currentLicenseView(settings, now)
-  if (view.status === 'expired' || view.status === 'revoked') return view.reason
-  return null
+  return licenseGate(settings, now).reason
 }
 
 /**
