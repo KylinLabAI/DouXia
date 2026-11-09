@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url'
  *   packaging gate              → LIANXIA_BAKE_REQUIRE_IDENTITY=1 exits 3
  *                                 when the final file carries no identity
  *
- * The committed repo file is an empty-value template; release pipelines
+ * The committed repo file carries the production identity (two-file model);
+ * release pipelines
  * inject the real identity via LIANXIA_BAKE_* CI secrets (legacy LIANXIA_*
  * names stay as a fallback).
  */
@@ -90,7 +91,7 @@ describe('gen-lianxia-defaults.mjs modes', () => {
   })
 
   it('mode 1: appId without baseUrl falls back to the existing file baseUrl', () => {
-    // Simulate the committed template + a recorded endpoint: only the appId is
+    // Simulate a committed identity with a recorded endpoint: only the appId is
     // injected, the endpoint is reused from the file.
     writeFileSync(
       OUT_PATH,

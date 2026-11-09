@@ -23,7 +23,9 @@ function read(rel: string): string {
 
 // The gate's provisioned-ness comes from the config file: pin a provisioned
 // fixture so the consistency test exercises the enforced branch (the repo's
-// committed template is inert by design since bake templating).
+// committed file carries the production identity since the two-file model;
+// these tests pin fixtures via LIANXIA_DEFAULTS_PATH so the committed value
+// never leaks in).
 const DUMMY_KEY = 'ab'.repeat(32)
 let tmpDir: string
 const realDefaultsPath = process.env.LIANXIA_DEFAULTS_PATH

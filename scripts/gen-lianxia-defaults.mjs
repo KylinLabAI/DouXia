@@ -25,10 +25,13 @@
  *                                LIANXIA_BAKE_* variant is unset (CI secrets
  *                                migrate to the BAKE names at their own pace).
  *
- * The repo NEVER commits a real identity: `douxia-app/resources/lianxia.defaults.json`
- * is an empty-value template. Release pipelines inject the identity via CI
- * secrets (LIANXIA_BAKE_*); when the env names an appId but no baseUrl, the
- * existing file's baseUrl is reused as the fallback default endpoint.
+ * The repo commits the REAL identity in `douxia-app/resources/lianxia.defaults.json`
+ * (FaXia-style two-file model): it is the default for dev runs and packaging.
+ * `douxia-app/resources/lianxia.defaults.production.json` is the committed
+ * PRODUCTION TEMPLATE (baseUrl prefilled, appId/publicKeyHex empty) — CI
+ * secrets (LIANXIA_BAKE_* / legacy LIANXIA_*) re-bake the real file at release
+ * time; when the env names an appId but no baseUrl, the existing file's baseUrl
+ * is reused as the fallback default endpoint.
  *
  * Modes:
  *   1. Any of the three env vars set    → write the file from env (enabled: true).
@@ -66,10 +69,10 @@ let baseUrl = bakeEnv('LIANXIA_BAKE_BASE_URL', 'LIANXIA_BASE_URL');
 const appId = bakeEnv('LIANXIA_BAKE_APP_ID', 'LIANXIA_APP_ID');
 const rawKey = bakeEnv('LIANXIA_BAKE_PUBLIC_KEY_HEX', 'LIANXIA_PUBLIC_KEY_HEX');
 
-// The committed repo file is an empty-value template. When a release pipeline
-// injects the appId but not the baseUrl, fall back to the endpoint already
-// recorded in the file (mode 1 then validates it like any explicit baseUrl —
-// a loopback fallback still fails the build).
+// The committed repo file carries the production identity (two-file model).
+// When a release pipeline injects the appId but not the baseUrl, fall back to
+// the endpoint already recorded in the file (mode 1 then validates it like any
+// explicit baseUrl — a loopback fallback still fails the build).
 if (appId && !baseUrl && existsSync(OUT)) {
   try {
     const prev = JSON.parse(readFileSync(OUT, 'utf8'));
@@ -214,13 +217,13 @@ if (baseUrl || appId || rawKey) {
 
 // Packaging gate (build.py sets LIANXIA_BAKE_REQUIRE_IDENTITY=1 whenever the
 // build will be packaged or published): a packaged release must carry a FULL
-// identity — the committed file is a template, so a release pipeline that
-// forgot its LIANXIA_BAKE_* secrets must fail HERE instead of shipping an
-// install whose LianXia integration is permanently broken. An empty
-// publicKeyHex is as fatal as a missing appId: the SDK treats an absent trust
-// set as valid config, but then EVERY signature check fails (verified:false →
-// status "invalid" → core features fail-closed on every end-user install).
-// Compile-only / test builds (--no-package) are exempt.
+// identity. The committed file carries the production identity, so this only
+// fires when the file was stripped to the template or a bake lost its key —
+// shipping that would mean a permanently broken integration on every end-user
+// install. An empty publicKeyHex is as fatal as a missing appId: the SDK
+// treats an absent trust set as valid config, but then EVERY signature check
+// fails (verified:false → status "invalid" → core features fail-closed on
+// every end-user install). Compile-only / test builds (--no-package) are exempt.
 if (process.env.LIANXIA_BAKE_REQUIRE_IDENTITY === '1') {
   let final;
   try {
