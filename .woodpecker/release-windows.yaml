@@ -46,6 +46,11 @@ steps:
       # electron@42 ships no postinstall (it exposes `install-electron` as a bin entry),
       # so npm never materializes node_modules/electron/dist and the IPC/test runners
       # fail with an empty path.txt. Provision once here and run its installer.
+      # Restore the committed SDK closure from kylinartifacts.lock BEFORE npm ci
+      # (consume-kylin-sdk skill). Non-strict for now: the lock carries no
+      # windows-x64 proof yet, so --strict would hard-fail; this run appends it.
+      # Flip to `--frozen --strict` once the proof is committed.
+      - python "%KYLINARTIFACTS_DIR%\scripts\kyart.py" install --frozen
       - pushd douxia-app
       - call npm ci --no-audit --no-fund
       - node node_modules\electron\install.js
