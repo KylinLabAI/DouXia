@@ -175,6 +175,7 @@ export function evaluateLicense(
     const ms = new Date(cached.result.trial_expires_at).getTime() - now.getTime()
     remainingDays = Math.max(0, Math.ceil(ms / 86_400_000))
   }
+  const offlineGrace = cached?.result.offline_grace === true
   return {
     status,
     allowed: coreFeatureAllowed(status),
@@ -183,8 +184,11 @@ export function evaluateLicense(
     revoked: status === 'revoked',
     trialExpiresAt: cached?.result.trial_expires_at ?? null,
     officialExpiresAt: cached?.result.official_expires_at ?? null,
-    offlineGrace: cached?.result.offline_grace === true,
-    remainingDays,
+    offlineGrace,
+    // A cached verdict's day count keeps ticking while offline (§2.1⑧) — omit
+    // it in offlineGrace so UI falls back to the stable term date instead of a
+    // number that drifts away from reality.
+    remainingDays: offlineGrace ? null : remainingDays,
     licenseId: cached?.result.license_id ?? null,
   }
 }

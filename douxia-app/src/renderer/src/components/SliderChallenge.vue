@@ -1,10 +1,22 @@
 <template>
   <Teleport to="body">
     <div v-if="visible" class="slider-overlay">
-      <div class="slider-card">
+      <div
+        class="slider-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="slider-challenge-title"
+      >
         <div class="slider-head">
-          <span class="slider-title">{{ rejected ? '验证未通过，请重试' : '安全验证' }}</span>
-          <el-icon class="slider-close" :size="18" @click="cancel"><Close /></el-icon>
+          <span id="slider-challenge-title" class="slider-title">{{ rejected ? '验证未通过，请重试' : '安全验证' }}</span>
+          <button
+            type="button"
+            class="slider-close"
+            aria-label="关闭安全验证"
+            @click="cancel"
+          >
+            <el-icon :size="18"><Close /></el-icon>
+          </button>
         </div>
 
         <p v-if="rejected" class="slider-reject">{{ rejectionText }}</p>
@@ -16,10 +28,11 @@
           class="slider-puzzle"
           :style="{ width: displayWidth + 'px', height: displayHeight + 'px' }"
         >
-          <img class="slider-bg" :src="bgUrl" draggable="false" />
+          <img class="slider-bg" :src="bgUrl" alt="拼图验证背景" draggable="false" />
           <img
             class="slider-piece"
             :src="pieceUrl"
+            alt="待拖入缺口的拼图块"
             draggable="false"
             :style="{ top: pieceTop + 'px', left: userX + 'px', transform: `scale(${scale})` }"
           />
@@ -249,8 +262,20 @@ onBeforeUnmount(() => {
 }
 
 .slider-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  background: transparent;
   cursor: pointer;
   color: #909399;
+}
+
+.slider-close:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .slider-hint,
