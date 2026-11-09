@@ -15,8 +15,7 @@
       "link": "douxia-app/vendor/lianxia",
       "languages": [
         "ts"
-      ],
-      "platform": "ts-any"
+      ]
     }
   ]
 }

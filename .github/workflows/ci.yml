@@ -63,13 +63,23 @@ jobs:
       - name: Install xvfb (Linux e2e gate)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb
-      # Pull the KylinMask native core (kyart install) and export KYLINMASK_DIR so
-      # the @kylinlab/kylinmask addon's node-gyp build (triggered by `npm ci`
-      # below) can locate the linked binary. Consume-kylin-sdk skill.
-      - name: Consume KylinMask SDK (kyart install)
+      # Pull the KylinMask native core (kyart install --frozen) and export
+      # KYLINMASK_DIR so the @kylinlab/kylinmask addon's node-gyp build (triggered
+      # by `npm ci` below) can locate the linked binary. Consume-kylin-sdk skill.
+      # --frozen replays the committed kylinartifacts.lock (lock-pinned, drift
+      # fails). Full --strict per-runner needs the pull script to pass --strict
+      # through to kyart; until then, macOS strictly replays via the woodpecker
+      # ci-macos pipeline.
+      - name: Consume KylinMask SDK (kyart install --frozen)
         run: |
-          python scripts/pull-kylinmask.py | tee /tmp/pull-kylinmask.txt
+          python scripts/pull-kylinmask.py --frozen | tee /tmp/pull-kylinmask.txt
           echo "KYLINMASK_DIR=$(grep -m1 'KYLINMASK_DIR=' /tmp/pull-kylinmask.txt | cut -d= -f2)" >> "$GITHUB_ENV"
+      # Restore the @lianxia/sdk store link from the same committed lock before
+      # npm ci (its preinstall would otherwise run a non-frozen resolve).
+      - name: Consume LianXia SDK (kyart install --frozen)
+        env:
+          KYLINARTIFACTS_FROZEN: '1'
+        run: python scripts/pull-lianxia.py
       # Dependency provisioning (a prerequisite), NOT a build step: the script's
       # `test` runs lint/typecheck/unit/e2e and needs node_modules present.
       # Engine §2 note — prerequisite installation is not part of the build
@@ -81,13 +91,37 @@ jobs:
         run: python "${{ env.SCRIPT }}" test --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
 
   # ------------------------------------------------------------------
+  # SDK guard (consume-kylin-sdk skill): reject committed SDK bytes and
+  # dev-override state, and report pins absent from the remote manifest —
+  # catches everything that slipped past the pre-commit hook.
+  # ------------------------------------------------------------------
+  sdk-guard:
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    name: SDK guard (kyart guard --dev --remote-check)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Provision kyart tooling (same pattern as the woodpecker hub)
+        run: git clone --depth 1 https://github.com/KylinLabAI/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
+      - name: SDK guard (kyart guard --dev --remote-check)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 "$RUNNER_TEMP/kylinartifacts/scripts/kyart.py" guard --dev --remote-check
+
+  # ------------------------------------------------------------------
   # Release-shaped test packages (same build as release.yml).
   # macOS ships BOTH x64 and arm64; Windows/Linux ship x64 only.
   # ------------------------------------------------------------------
   build-test-package:
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     name: Build test package (${{ matrix.platform }})
-    needs: test
+    needs: [test, sdk-guard]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

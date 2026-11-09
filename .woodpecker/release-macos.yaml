@@ -59,6 +59,10 @@ steps:
         fi
         echo "electron-gyp: $$(ls "$$HOME/.electron-gyp" 2>/dev/null)"
       - python3 -c "import importlib.util,os,re,sys;s=importlib.util.spec_from_file_location('b','scripts/build.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);v=re.sub(r'^v','',str(m.resolve_version(None)));t=re.sub(r'-rc[0-9]+$','',os.environ['TAG'].lstrip('v'));t=re.sub(r'^v','',t);print('version gate tag='+t+' manifest='+v);sys.exit(0 if v==t else 2)"
+      # Restore the committed SDK closure exactly (consume-kylin-sdk skill):
+      # replay kylinartifacts.lock, hard-fail on lock drift or a missing
+      # darwin-x64 proof. Runs BEFORE build.py test (which runs npm ci).
+      - python3 "$KYLINARTIFACTS_DIR/scripts/kyart.py" install --frozen --strict
       - python3 "$SCRIPT" test --lang all --version "$TAG" --strict
       # electron-builder fetches its packaging tooling from github: direct egress
       # is blocked on this builder and only the local proxy answers (same route the

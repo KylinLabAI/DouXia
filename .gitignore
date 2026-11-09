@@ -60,3 +60,16 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 playwright-report/
+
+# --- KylinArtifacts consumer baseline (consume-kylin-sdk skill) -----------------
+# SDK bytes are NEVER committed: vendor/ is the landing of the store link that
+# `kyart install` materializes (CI replays the committed kylinartifacts.lock with
+# `kyart install --frozen`). Commit only the intent (kylinartifacts.json) and the
+# pins (kylinartifacts.lock).
+vendor/
+# Per-repo tooling cache (e.g. an auto-provisioned kyart checkout). The real
+# machine-local store lives OUTSIDE the repo (~/.cache/kylin/... on macOS/Linux,
+# %LOCALAPPDATA%\kylin\... on Windows); this entry only covers a cache dir the
+# repo's own tooling may create.
+.cache/kylinartifacts/
+# --- end KylinArtifacts consumer baseline ---------------------------------------

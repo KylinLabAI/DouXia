@@ -1,0 +1,44 @@
+#!/bin/sh
+# Pre-commit guard for KylinArtifacts consumers (C-7).
+# Rejects committed dev versions (reserved `-dev` suffix) and committed copies of
+# KylinArtifacts products before they enter the repo.
+#
+# Install: copy this file to <consumer-repo>/.git/hooks/pre-commit and `chmod +x`.
+# Requires the KylinArtifacts CLI (`kyart`) on PATH, or KYLINARTIFACTS_DIR / KYLIN_OPC_DIR set.
+
+# Resolve the KylinArtifacts CLI (mirrors the skill's resolve_kyart):
+#   1. $KYLINARTIFACTS_DIR/scripts/kyart.py   (explicit checkout root)
+#   2. $KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py   (workspace anchor)
+#   3. `kyart` on PATH
+KYART_BIN=""
+if [ -n "$KYLINARTIFACTS_DIR" ] && [ -f "$KYLINARTIFACTS_DIR/scripts/kyart.py" ]; then
+  KYART_BIN="$KYLINARTIFACTS_DIR/scripts/kyart.py"
+elif [ -n "$KYLIN_OPC_DIR" ] && [ -f "$KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py" ]; then
+  KYART_BIN="$KYLIN_OPC_DIR/KylinArtifacts/scripts/kyart.py"
+fi
+if [ -z "$KYART_BIN" ] && command -v kyart >/dev/null 2>&1; then
+  KYART_BIN="kyart"
+fi
+
+if [ -z "$KYART_BIN" ]; then
+  echo "kyart not found; skipping dev guard (set KYLINARTIFACTS_DIR or KYLIN_OPC_DIR)" >&2
+  exit 0
+fi
+
+# `--staged` is REQUIRED here: guard must judge what is about to be committed
+# (the git index), not the worktree. Without it, staging a `-dev` manifest and
+# then reverting the worktree copy — or staging the dev override file and then
+# deleting it — would pass the hook and still commit the violation.
+#
+# NO_PULL keeps the hook offline and instant (user-manual "Keep the bytes out of
+# git"): `guard` only reads bytes already on the machine, and letting the tooling
+# resolve normally would refresh its checkout on every commit.
+#
+# Run via python3 when KYART_BIN is a script path so the executable bit does not
+# matter (e.g. a zip extract or core.fileMode=false checkout). Use `kyart` directly
+# when it is on PATH.
+if [ "$KYART_BIN" = "kyart" ]; then
+  KYLINARTIFACTS_NO_PULL=1 kyart guard --dev --staged
+else
+  KYLINARTIFACTS_NO_PULL=1 python3 "$KYART_BIN" guard --dev --staged
+fi

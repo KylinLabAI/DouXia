@@ -55,6 +55,14 @@ jobs:
           node-version: 24
           cache: 'npm'
           cache-dependency-path: douxia-app/package-lock.json
+      # Restore the committed SDK closure from kylinartifacts.lock (consume-kylin-sdk
+      # skill) before build.py's npm ci. --frozen is lock-pinned; --strict per OS
+      # once the lock carries that platform's proof.
+      - name: Consume Kylin SDKs (kyart install --frozen)
+        shell: bash
+        run: |
+          python scripts/pull-kylinmask.py --frozen
+          KYLINARTIFACTS_FROZEN=1 python scripts/pull-lianxia.py
       - name: Build + package
         run: |
           python scripts/build.py build --platform windows-x64 --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
@@ -92,6 +100,13 @@ jobs:
           node-version: 24
           cache: 'npm'
           cache-dependency-path: douxia-app/package-lock.json
+      # Restore the committed SDK closure from kylinartifacts.lock (consume-kylin-sdk
+      # skill) before build.py's npm ci. A darwin-x64 proof lives in the lock
+      # (arm64 runners append their own under non-strict --frozen).
+      - name: Consume Kylin SDKs (kyart install --frozen)
+        run: |
+          python scripts/pull-kylinmask.py --frozen
+          KYLINARTIFACTS_FROZEN=1 python scripts/pull-lianxia.py
       - name: Build + package
         run: |
           python scripts/build.py build --platform ${{ matrix.slug }} --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
@@ -239,11 +254,36 @@ jobs:
             curl -s -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
               -F "access_token=${GITEE_RELEASE_TOKEN}" -F "file=@${asset}" >/dev/null
 
+  # ─── SDK guard ────────────────────────────────────────────────
+  # consume-kylin-sdk skill: reject committed SDK bytes / dev-override state and
+  # report pins absent from the remote manifest, before anything is published.
+  sdk-guard:
+    needs: [publish-release, mirror-gitee]
+    if: |
+      startsWith(github.event.inputs.RELEASE_TAG, 'v') &&
+      !contains(github.event.inputs.RELEASE_TAG, '-rc') &&
+      (!contains(needs.*.result, 'skipped')) &&
+      needs.publish-release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Provision kyart tooling
+        run: git clone --depth 1 https://github.com/KylinLabAI/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
+      - name: SDK guard (kyart guard --dev --remote-check)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 "$RUNNER_TEMP/kylinartifacts/scripts/kyart.py" guard --dev --remote-check
+
   # ─── KylinArtifacts (central internal store) ─────────────────
   # ON by default for every build (releases AND pre-releases). The script
   # derives release-type from the version shape; the caller never passes it.
   publish-kylinartifacts:
-    needs: [publish-release, mirror-gitee]
+    needs: [publish-release, mirror-gitee, sdk-guard]
     if: |
       startsWith(github.event.inputs.RELEASE_TAG, 'v') &&
       !contains(github.event.inputs.RELEASE_TAG, '-rc') &&

@@ -81,6 +81,10 @@ steps:
       - rm -rf "$KYLINARTIFACTS_DIR"
       - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLIN_ARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
       - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      # SDK guard (consume-kylin-sdk skill): reject committed SDK bytes and
+      # dev-override state, and verify pins against the remote manifest —
+      # before anything is published.
+      - python3 "$KYLINARTIFACTS_DIR/scripts/kyart.py" guard --dev --remote-check
       - git fetch --tags --quiet 2>/dev/null || true
       - python3 "$SCRIPT" publish --version "$TAG" --strict
       - ls -l build/dist/
