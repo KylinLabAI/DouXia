@@ -348,7 +348,7 @@ describe('lianxia account upgrade — facade (TODO-020)', () => {
     expect(ctx.session.upgradeAnonymousWithSlider).not.toHaveBeenCalled()
   })
 
-  it('reports the merged branch as ok:false + merged:true (sign in with that account)', async () => {
+  it('after a merge, signs in inline with the SAME typed credentials (§5) and reports ok:true + merged:true', async () => {
     const ctx = fakeCtx({
       upgradeAnonymous: vi.fn(async () => ({
         user_id: 'u-existing',
@@ -356,12 +356,60 @@ describe('lianxia account upgrade — facade (TODO-020)', () => {
         merged: true,
         session: { state: 'logged_out' },
       })),
+      login: vi.fn(async () => ({ state: 'authenticated', isAnonymous: false, userId: 'u-existing' })),
     })
     mocked.getSessionContext.mockReturnValue(ctx)
     const res = await upgradeAnonymousAccount(ID, GOOD)
+    expect(ctx.session.login).toHaveBeenCalledWith({ email: 'user@example.com', password: 'abcd1234', appSlug: 'douxia' })
+    expect(res.ok).toBe(true)
+    expect(res.merged).toBe(true)
+    expect(res.message).toContain('自动登录')
+  })
+
+  it('after a merge with phone-only credentials, the inline login reuses the phone', async () => {
+    const ctx = fakeCtx({
+      upgradeAnonymous: vi.fn(async () => ({
+        user_id: 'u-existing',
+        message: 'merged',
+        merged: true,
+        session: { state: 'logged_out' },
+      })),
+      login: vi.fn(async () => ({ state: 'authenticated', isAnonymous: false, userId: 'u-existing' })),
+    })
+    mocked.getSessionContext.mockReturnValue(ctx)
+    const res = await upgradeAnonymousAccount(ID, { phone: '13800000000', password: 'abcd1234' })
+    expect(ctx.session.login).toHaveBeenCalledWith({ phone: '13800000000', password: 'abcd1234', appSlug: 'douxia' })
+    expect(res.ok).toBe(true)
+    expect(res.merged).toBe(true)
+  })
+
+  it('falls back to ok:false + merged:true (sign in with that account) when the inline login fails', async () => {
+    // One in-memory retry, then hand over to the sign-in form. (Current
+    // servers verify the password before merging, so this is reachable via
+    // transient login failures; older servers could land here with a
+    // mismatched password.)
+    const ctx = fakeCtx({
+      upgradeAnonymous: vi.fn(async () => ({
+        user_id: 'u-existing',
+        message: 'merged',
+        merged: true,
+        session: { state: 'logged_out' },
+      })),
+      login: vi.fn(async () => {
+        throw new Error('网络超时')
+      }),
+    })
+    mocked.getSessionContext.mockReturnValue(ctx)
+    const res = await upgradeAnonymousAccount(ID, GOOD)
+    expect(ctx.session.login).toHaveBeenCalledTimes(1)
+    expect(ctx.session.login).toHaveBeenCalledWith(
+      expect.objectContaining({ appSlug: 'douxia' }),
+    )
     expect(res.ok).toBe(false)
     expect(res.merged).toBe(true)
     expect(res.message).toContain('登录')
+    // The typed password must never be echoed back through the outcome.
+    expect(res.message).not.toContain('abcd1234')
   })
 
   it('continues the same attempt through the slider path when a solution is given', async () => {
