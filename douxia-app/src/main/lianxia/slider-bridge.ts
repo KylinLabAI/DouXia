@@ -11,7 +11,9 @@
  *      challenge — it stays displayed and is served through the renderer's
  *      `lianxia:slider-pending` probe once the window finishes loading;
  *   3. the user's answer comes back through `lianxia:slider-solve`, a cancel
- *      through `lianxia:slider-cancel`.
+ *      through `lianxia:slider-cancel`; a main-initiated dismissal (a
+ *      concurrent escalation superseding the displayed challenge) is pushed
+ *      via `lianxia:slider-dismiss` so the overlay never goes stale.
  *
  * The window surface is injected (`configureSliderBridge`) so the module stays
  * unit-testable outside Electron. `runWithSlider` is the single entry every
@@ -98,6 +100,9 @@ export const requestSlider: SliderRequest = async (challenge, rejected) => {
     state.resolver = null
     state.displayed = null
     earlier(null)
+    // The renderer may still be showing the superseded challenge — main owns
+    // this dismissal, so push it (handbook §2.5 `lianxia:slider-dismiss`).
+    sendToRenderer('lianxia:slider-dismiss', { reason: 'superseded' })
   }
   const answer = new Promise<SliderSolution | null>((resolve) => {
     state.resolver = resolve
