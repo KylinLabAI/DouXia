@@ -26,6 +26,17 @@ steps:
         from_secret: GH_CI_PUBLIC_TOKEN
       GITHUB_TOKEN:
         from_secret: GH_CI_PUBLIC_TOKEN
+      # Baked LianXia identity (non-secret triple): the committed defaults file is
+      # an empty-value template, and build.py packaging sets the REQUIRE_IDENTITY
+      # gate — a -rc build without these fails with exit 3. Uncomment once the
+      # three secrets are configured on the Woodpecker server (values = the
+      # production identity triple):
+      # LIANXIA_BAKE_BASE_URL:
+      #   from_secret: LIANXIA_BAKE_BASE_URL
+      # LIANXIA_BAKE_APP_ID:
+      #   from_secret: LIANXIA_BAKE_APP_ID
+      # LIANXIA_BAKE_PUBLIC_KEY_HEX:
+      #   from_secret: LIANXIA_BAKE_PUBLIC_KEY_HEX
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
       # The local backend forces an isolated HOME; macOS safeStorage then cannot reach

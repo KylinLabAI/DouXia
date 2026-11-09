@@ -39,6 +39,7 @@ DRY_RUN = False      # --dry-run:    print every command, execute nothing
 NO_INSTALL = False   # --no-install: skip `npm ci` (reuse existing node_modules)
 NO_SDK = False       # --no-sdk:     skip KylinMask SDK consumption (kyart install)
 NO_PACKAGE = False   # --no-package: compile only, skip electron-rebuild/electron-builder
+PUBLISH = False      # `publish` subcommand: packages (or ships staged) artifacts — identity gate applies
 
 PLATFORM_SLUGS = (
     "any",
@@ -296,17 +297,26 @@ def _consume_kylin_sdk():
 def _bake_lianxia_defaults():
     """Bake the LianXia app identity (baseUrl / appId / publicKeyHex — non-secret).
 
-    Env contract: LIANXIA_BASE_URL / LIANXIA_APP_ID / LIANXIA_PUBLIC_KEY_HEX.
-    With no env the script keeps the committed defaults (idempotent builds); a
-    partial or loopback identity fails the build instead of shipping a
-    service no packaged install could reach."""
+    Env contract: LIANXIA_BAKE_BASE_URL / LIANXIA_BAKE_APP_ID / LIANXIA_BAKE_PUBLIC_KEY_HEX
+    (legacy LIANXIA_* names still work). The committed defaults file is an
+    empty-value template — release pipelines inject the identity via CI
+    secrets. Whenever this build will be PACKAGED or PUBLISHED (--no-package
+    exempt, but `publish` never) the LIANXIA_BAKE_REQUIRE_IDENTITY gate is set
+    so a pipeline that forgot its secrets fails here instead of shipping a
+    permanently broken integration."""
     if DRY_RUN:
-        log("  [dry-run] would bake LianXia defaults from LIANXIA_* env")
+        log("  [dry-run] would bake LianXia defaults from LIANXIA_BAKE_* env")
         return
     script = REPO_ROOT / "scripts" / "gen-lianxia-defaults.mjs"
     if not script.is_file():
         fail("scripts/gen-lianxia-defaults.mjs missing — LianXia identity baking is broken")
-    run(["node", str(script)], cwd=REPO_ROOT)
+    env = os.environ.copy()
+    # Gate on ANY path that produces (or ships pre-staged) installers: packaged
+    # builds and `publish` alike. `publish --no-package` still packages when
+    # build/dist is empty, so the flag alone cannot be trusted there.
+    if not NO_PACKAGE or PUBLISH:
+        env["LIANXIA_BAKE_REQUIRE_IDENTITY"] = "1"
+    run(["node", str(script)], cwd=REPO_ROOT, env=env)
 
 
 def _build_electron(platform_slug, root, version):
@@ -503,6 +513,8 @@ def cmd_package(args):
 
 
 def cmd_publish(args):
+    global PUBLISH
+    PUBLISH = True
     if any(t.startswith("--release-type") for t in sys.argv[1:]):
         fail("--release-type is mechanically derived from -rcN and appended by this script (Engine §4.4)")
     version = resolve_version(args.version)

@@ -64,6 +64,12 @@ jobs:
           python scripts/pull-kylinmask.py --frozen
           KYLINARTIFACTS_FROZEN=1 python scripts/pull-lianxia.py
       - name: Build + package
+        env:
+          # Baked identity (non-secret triple) — the committed defaults file is a
+          # template; the bake step fails the build if these secrets are absent.
+          LIANXIA_BAKE_BASE_URL: ${{ secrets.LIANXIA_BAKE_BASE_URL }}
+          LIANXIA_BAKE_APP_ID: ${{ secrets.LIANXIA_BAKE_APP_ID }}
+          LIANXIA_BAKE_PUBLIC_KEY_HEX: ${{ secrets.LIANXIA_BAKE_PUBLIC_KEY_HEX }}
         run: |
           python scripts/build.py build --platform windows-x64 --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
           python scripts/build.py package --platform windows-x64 --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
@@ -108,6 +114,12 @@ jobs:
           python scripts/pull-kylinmask.py --frozen
           KYLINARTIFACTS_FROZEN=1 python scripts/pull-lianxia.py
       - name: Build + package
+        env:
+          # Baked identity (non-secret triple) — the committed defaults file is a
+          # template; the bake step fails the build if these secrets are absent.
+          LIANXIA_BAKE_BASE_URL: ${{ secrets.LIANXIA_BAKE_BASE_URL }}
+          LIANXIA_BAKE_APP_ID: ${{ secrets.LIANXIA_BAKE_APP_ID }}
+          LIANXIA_BAKE_PUBLIC_KEY_HEX: ${{ secrets.LIANXIA_BAKE_PUBLIC_KEY_HEX }}
         run: |
           python scripts/build.py build --platform ${{ matrix.slug }} --lang all --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
           python scripts/build.py package --platform ${{ matrix.slug }} --version "${{ github.event.inputs.RELEASE_TAG }}" --strict

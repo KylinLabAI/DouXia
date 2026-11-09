@@ -4,7 +4,7 @@
  *
  * AppAdmin registers "douxia" on the LianXia platform (Console → Apps, plus
  * Licensing → Signing Keys) and gets the NON-SECRET identity triple:
- *   baseUrl        e.g. https://cs.kylinlab.tech/api/v1
+ *   baseUrl        e.g. https://lianxia.example.com/api/v1
  *   appId          platform app id (uuid)
  *   publicKeyHex   per-app Ed25519 public key(s) — a rotation window trusts
  *                  MORE than one key, so comma-separated values (or a JSON
@@ -17,9 +17,18 @@
  * keychain secrets.
  *
  * Env contract (all optional — see "modes" below):
- *   LIANXIA_BASE_URL        prod API base
- *   LIANXIA_APP_ID          prod app id
- *   LIANXIA_PUBLIC_KEY_HEX  prod per-app public key (comma-sep or JSON array)
+ *   LIANXIA_BAKE_BASE_URL        prod API base (preferred name)
+ *   LIANXIA_BAKE_APP_ID          prod app id (preferred name)
+ *   LIANXIA_BAKE_PUBLIC_KEY_HEX  prod per-app public key (comma-sep or JSON array)
+ *   LIANXIA_BASE_URL / LIANXIA_APP_ID / LIANXIA_PUBLIC_KEY_HEX
+ *                                legacy names — kept as fallback when the
+ *                                LIANXIA_BAKE_* variant is unset (CI secrets
+ *                                migrate to the BAKE names at their own pace).
+ *
+ * The repo NEVER commits a real identity: `douxia-app/resources/lianxia.defaults.json`
+ * is an empty-value template. Release pipelines inject the identity via CI
+ * secrets (LIANXIA_BAKE_*); when the env names an appId but no baseUrl, the
+ * existing file's baseUrl is reused as the fallback default endpoint.
  *
  * Modes:
  *   1. Any of the three env vars set    → write the file from env (enabled: true).
@@ -34,6 +43,12 @@
  *   2. No env vars, file exists         → keep it (a manually edited / previously
  *                                         baked file wins — idempotent builds).
  *   3. No env vars, no file             → write an empty placeholder (disabled).
+ *
+ * Packaging gate: LIANXIA_BAKE_REQUIRE_IDENTITY=1 (set by build.py whenever the
+ * build will be packaged or published) exits 3 when the final file lacks the
+ * FULL triple (baseUrl + appId + publicKeyHex) — a packaged build reads ONLY
+ * this file, so shipping a template or a key-less bake would mean a permanently
+ * broken integration on every end-user install.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,9 +57,35 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'douxia-app', 'resources', 'lianxia.defaults.json');
 
-const baseUrl = process.env.LIANXIA_BASE_URL?.trim() ?? '';
-const appId = process.env.LIANXIA_APP_ID?.trim() ?? '';
-const rawKey = process.env.LIANXIA_PUBLIC_KEY_HEX?.trim() ?? '';
+// LIANXIA_BAKE_* names win; the legacy LIANXIA_* names stay as fallback so CI
+// secrets can migrate at their own pace.
+function bakeEnv(bakeName, legacyName) {
+  return process.env[bakeName]?.trim() || process.env[legacyName]?.trim() || '';
+}
+let baseUrl = bakeEnv('LIANXIA_BAKE_BASE_URL', 'LIANXIA_BASE_URL');
+const appId = bakeEnv('LIANXIA_BAKE_APP_ID', 'LIANXIA_APP_ID');
+const rawKey = bakeEnv('LIANXIA_BAKE_PUBLIC_KEY_HEX', 'LIANXIA_PUBLIC_KEY_HEX');
+
+// The committed repo file is an empty-value template. When a release pipeline
+// injects the appId but not the baseUrl, fall back to the endpoint already
+// recorded in the file (mode 1 then validates it like any explicit baseUrl —
+// a loopback fallback still fails the build).
+if (appId && !baseUrl && existsSync(OUT)) {
+  try {
+    const prev = JSON.parse(readFileSync(OUT, 'utf8'));
+    const prevUrl = typeof prev?.baseUrl === 'string' ? prev.baseUrl.trim() : '';
+    if (prevUrl) {
+      baseUrl = prevUrl;
+      console.log(`[lianxia-defaults] no LIANXIA_BAKE_BASE_URL — reusing existing baseUrl ${prevUrl}`);
+    }
+  } catch (e) {
+    console.error(
+      `[lianxia-defaults] note: existing ${OUT} is unreadable (${e instanceof Error ? e.message : String(e)}) — ` +
+        'cannot reuse its baseUrl as the fallback default endpoint.'
+    );
+    /* unreadable existing file: leave baseUrl empty; the partial-env check reports it */
+  }
+}
 
 // Accept "key1,key2" or a JSON array string → trust-set array.
 function parseKeys(raw) {
@@ -168,5 +209,39 @@ if (baseUrl || appId || rawKey) {
   );
 } else {
   writeDefaults({ enabled: false, baseUrl: '', appId: '', publicKeyHex: '' });
-  console.log('[lianxia-defaults] placeholder written — set LIANXIA_* env to bake a real identity');
+  console.log('[lianxia-defaults] placeholder written — set LIANXIA_BAKE_* env to bake a real identity');
+}
+
+// Packaging gate (build.py sets LIANXIA_BAKE_REQUIRE_IDENTITY=1 whenever the
+// build will be packaged or published): a packaged release must carry a FULL
+// identity — the committed file is a template, so a release pipeline that
+// forgot its LIANXIA_BAKE_* secrets must fail HERE instead of shipping an
+// install whose LianXia integration is permanently broken. An empty
+// publicKeyHex is as fatal as a missing appId: the SDK treats an absent trust
+// set as valid config, but then EVERY signature check fails (verified:false →
+// status "invalid" → core features fail-closed on every end-user install).
+// Compile-only / test builds (--no-package) are exempt.
+if (process.env.LIANXIA_BAKE_REQUIRE_IDENTITY === '1') {
+  let final;
+  try {
+    final = JSON.parse(readFileSync(OUT, 'utf8'));
+  } catch {
+    final = undefined;
+  }
+  const keys = final?.publicKeyHex;
+  const hasKeys = typeof keys === 'string' ? keys.length > 0 : Array.isArray(keys) && keys.length > 0;
+  const hasIdentity = !!final
+    && typeof final.baseUrl === 'string' && final.baseUrl.length > 0
+    && typeof final.appId === 'string' && final.appId.length > 0
+    && hasKeys;
+  if (!hasIdentity) {
+    console.error(
+      '[lianxia-defaults] LIANXIA_BAKE_REQUIRE_IDENTITY=1 but the baked defaults carry no ' +
+        'complete identity (baseUrl + appId + publicKeyHex) — this build will be PACKAGED, ' +
+        'and a packaged build reads only this file (the dev override is ignored). Set the ' +
+        'LIANXIA_BAKE_BASE_URL / LIANXIA_BAKE_APP_ID / LIANXIA_BAKE_PUBLIC_KEY_HEX CI secrets ' +
+        'on the release pipeline.'
+    );
+    process.exit(3);
+  }
 }
