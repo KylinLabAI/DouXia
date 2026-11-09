@@ -149,7 +149,7 @@
               v-if="accountCard?.gates.activation"
               v-model="licenseKeyCode"
               data-testid="license-activate-input"
-              placeholder="输入恋匣正式许可激活码"
+              placeholder="输入正式许可激活码"
               style="max-width: 360px"
               @keyup.enter="handleActivate"
             />
