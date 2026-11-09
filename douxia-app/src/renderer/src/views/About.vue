@@ -39,6 +39,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import appIcon from '@/assets/icon.png'
+import { compareVersionStrings } from '../../../shared/semver'
 
 const { t } = useI18n()
 
@@ -94,7 +95,15 @@ async function checkForUpdates(): Promise<void> {
       return
     }
     if (res.data.result?.action === 'optional' && res.data.result.version) {
-      updateVersion.value = res.data.result.version
+      // Downgrade guard (second layer; the main process already filters in
+      // checkForUpdate): a stale mirror must never be advertised as 新版本.
+      const offered = res.data.result.version
+      if (appVersion.value && compareVersionStrings(offered, appVersion.value) <= 0) {
+        updateVersion.value = null
+        ElMessage.success(t('settings.updateUpToDate'))
+        return
+      }
+      updateVersion.value = offered
     } else {
       updateVersion.value = null
       ElMessage.success(t('settings.updateUpToDate'))

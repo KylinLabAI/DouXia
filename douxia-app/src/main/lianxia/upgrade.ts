@@ -24,6 +24,7 @@
 import { join } from 'node:path'
 import {
   checkForUpdate as sdkCheckForUpdate,
+  compareVersions,
   downloadUpdate as sdkDownloadUpdate,
   type DownloadProgress,
   type DownloadUpdateOutcome,
@@ -79,22 +80,55 @@ export function upgradePlatform(): string {
   return `${platform}-${process.arch}`
 }
 
+/** Extra knobs for a check — `force` is the manual-check semantic (L55). */
+export interface CheckForUpdateOptions {
+  /**
+   * Manual check (About page button). The SDK surface pinned at v0.1.0 has no
+   * force flag on `checkForUpdate`; its cache is keyed on `cachePath`, and
+   * `UpgradeConfig.cachePath` omitted = no cache. So force = run the check
+   * WITHOUT the weekly file cache: the user explicitly asked, the answer must
+   * be fresh, never a cached `no_update` from the last hour.
+   */
+  force?: boolean
+}
+
 /**
  * Check for updates through the SDK orchestration (weekly cache → LianXia
  * main path → GitHub redirect → network fallback). Returns the normalized
  * result, or `null` when the integration is inert (unprovisioned / SDK
- * context unavailable) — the caller degrades to "no update" instead of
- * throwing. Network failures carry the real cause and are caught by the IPC
- * layer.
+ * context unavailable), the caller asked for `force` and the server has
+ * nothing newer (downgrade guard), or the server only offers a version that
+ * is not newer than the running one — a stale mirror must never advertise a
+ * DOWNGRADE as "新版本" (the pre-guard bug). Network failures carry the real
+ * cause and are caught by the IPC layer.
  */
 export async function checkForUpdate(
   cfg: LianXiaConfig,
   currentVersion: string,
   platform: string,
+  options: CheckForUpdateOptions = {},
 ): Promise<NormalizedUpgradeResult | null> {
   const ctx = getSessionContext(cfg)
   if (!ctx) return null
-  return sdkCheckForUpdate(ctx.client, currentVersion, platform, buildUpgradeConfig(cfg))
+  const config: UpgradeConfig = options.force
+    ? { ...buildUpgradeConfig(cfg), cachePath: undefined }
+    : buildUpgradeConfig(cfg)
+  const result = await sdkCheckForUpdate(ctx.client, currentVersion, platform, config)
+  // Downgrade guard (L55): a result that is not actually newer never leaves
+  // this module — the renderer cannot be trusted to compare versions itself.
+  // EXCEPTION: a server-mandated forced upgrade (isForceUpgrade) passes — the
+  // SDK normalizes forced results to action:'optional' + isForceUpgrade:true,
+  // and the server explicitly mandates them even at an equal/lower version
+  // (forced reinstall/rollback). Stale mirrors only ever offer optional ones.
+  if (
+    result.action === 'optional' &&
+    !result.isForceUpgrade &&
+    result.version &&
+    compareVersions(result.version, currentVersion) <= 0
+  ) {
+    return null
+  }
+  return result
 }
 
 /**

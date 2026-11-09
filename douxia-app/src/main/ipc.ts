@@ -4384,7 +4384,10 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('lianxia:update-check', async () => {
     try {
       const cfg = resolveConfig({ get: getSetting })
-      const result = await checkForUpdate(cfg, app.getVersion(), upgradePlatform())
+      // Manual check: always force (L55) — bypass the SDK's weekly/no_update
+      // cache so the answer reflects the server right now. The downgrade
+      // guard inside checkForUpdate still applies.
+      const result = await checkForUpdate(cfg, app.getVersion(), upgradePlatform(), { force: true })
       recordUpdate(result)
       return ok({ ok: true, result })
     } catch (err: any) {
