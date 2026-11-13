@@ -1,0 +1,21 @@
+app:
+  schema_version: 1
+  name: DouXia
+  project_form: app
+  chinese_brand: 豆匣
+  english_brand: DouXia
+  full_name: 豆匣 DouXia AI 知识库收纳工具
+  copyright_name: 《豆匣 DouXia AI 知识库收纳软件 V1.0》
+  description: 豆匣 DouXia 是一个 AI 知识库收纳工具，帮助用户整理和管理 AI 对话记录，支持多引擎接入，自动生成知识图谱和话题聚类，实现对话内容的高效检索与复用。
+  source_repo: https://gitee.com/KylinLab/DouXia.git
+  local_folder: ~/dev/Workspace/DouXia/DouXia
+  local_doc_folder: ~/dev/Workspace/DouXia/DouXia/docs
+  distribution:
+    client_package:
+      channels:
+      - github-release
+      - gitee-release
+  mirror:
+    source: /Users/kylin/dev/KylinLab.OPC/kylin_app/apps/DouXia/config.yaml
+    source_sha256: 93009c1981547f4dd37f92e2ae91a465976784d7e838f329eb028e18d863709f
+    body_sha256: 10a6f188b2489ec6058def0f1bc6c3a81a82edc6c1d755bc84015f47790aeb35

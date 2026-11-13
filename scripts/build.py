@@ -33,6 +33,25 @@ DIST_ROOT = BUILD_ROOT / "dist"
 
 LANGS = ("node",)
 
+# The binding layer that ships in this repo's own build (binding-coverage audit):
+# the Electron/Node binding manifest lives in douxia-app/.
+BINDING_SCOPE = ("douxia-app",)
+
+# Declared distribution channels (config.yaml app.distribution.channels) — every
+# channel the app promises MUST have an executable target here
+# (app-release-build-script-creator "Channel-to-target reconciliation"). The
+# KylinArtifacts store publish is always on (it is the default `publish` step);
+# `--channels` additionally delivers the SAME staged assets to the release
+# endpoints, so a local `publish` reproduces what the release hub does.
+#   github-release -> `gh release create` / `gh release upload`
+#   gitee-release  -> `gitee release create` / `gitee release upload`
+#                     (scripts/gitee_release.py = Gitee OpenAPI v5 wrapper)
+CHANNELS = ("kylinartifacts", "github-release", "gitee-release")
+GH_RELEASE_REPO = os.environ.get("GH_RELEASE_REPO", "KylinLabAI/DouXia-App")
+GITEE_OWNER = os.environ.get("GITEE_OWNER", "KylinLab")
+GITEE_RELEASE_REPO = os.environ.get("GITEE_RELEASE_REPO", "DouXia")
+GITEE_RELEASE_CLI = REPO_ROOT / "scripts" / "gitee_release.py"
+
 # Runtime switches -- set from args in main(). Kept module-level so the thin
 # wrappers below stay signature-stable (ScriptContract §0: zero business logic).
 DRY_RUN = False      # --dry-run:    print every command, execute nothing
@@ -188,7 +207,11 @@ def release_type(version):
 
 
 def _git_capture(args):
-    return subprocess.run(["git"] + args, cwd=str(REPO_ROOT),
+    argv = ["git"] + args
+    if DRY_RUN:
+        log("  [dry-run] would run: " + " ".join(argv))
+        return subprocess.CompletedProcess(argv, 1, "", "")
+    return subprocess.run(argv, cwd=str(REPO_ROOT),
                           capture_output=True, text=True)
 
 
@@ -358,6 +381,10 @@ def _stage(dist_dir, root, version, platform_slug, exts):
             copy2(f, pkg / name)
             staged.append(name)
     if not staged:
+        if DRY_RUN:
+            log("  [dry-run] would stage %s installer(s) from %s"
+                % ("/".join(sorted(exts)), dist_dir))
+            return
         fail("no Electron installer produced for %s in %s" % (platform_slug, dist_dir))
     for s in staged:
         log("  staged " + s)
@@ -498,7 +525,8 @@ def cmd_package(args):
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     version = resolve_version(args.version)
     root = ensure_layout(platform_slug, args.config)
-    DIST_ROOT.mkdir(parents=True, exist_ok=True)
+    if not DRY_RUN:
+        DIST_ROOT.mkdir(parents=True, exist_ok=True)
     log("package %s %s %s" % (PRODUCT, version, platform_slug))
     collected = [p for p in (root / "pkg").iterdir() if p.is_file()] if (root / "pkg").is_dir() else []
     for item in sorted(collected):
@@ -512,11 +540,60 @@ def cmd_package(args):
     return 0
 
 
+def _deliver_channel(channel, version, assets):
+    """Deliver the staged assets to one declared release channel (`--channels`).
+
+    `publish` alone publishes to KylinArtifacts; an explicit `--channels`
+    reproduces the release endpoint locally / in the release hub. Nothing here is
+    a placeholder: a missing CLI or token fails loudly instead of a green no-op.
+    """
+    files = [str(asset) for asset in assets]
+    if DRY_RUN:
+        log("  [dry-run] would deliver %d asset(s) to %s" % (len(files), channel))
+        return
+    if not files:
+        fail("channel '%s': no staged asset to deliver for %s" % (channel, version))
+    if channel == "github-release":
+        if not shutil.which("gh"):
+            fail("github-release needs the GitHub CLI (`gh`); install it or drop "
+                 "github-release from --channels")
+        # Idempotent: re-upload over an existing release instead of failing a re-run.
+        exists = subprocess.run(
+            ["gh", "release", "view", version, "--repo", GH_RELEASE_REPO],
+            capture_output=True, text=True, check=False)
+        if exists.returncode == 0:
+            run(["gh", "release", "upload", version, *files,
+                 "--repo", GH_RELEASE_REPO, "--clobber"])
+        else:
+            run(["gh", "release", "create", version, *files,
+                 "--repo", GH_RELEASE_REPO, "--title", version, "--generate-notes"])
+        return
+    if channel == "gitee-release":
+        if not os.environ.get("GITEE_RELEASE_TOKEN", "").strip():
+            fail("gitee-release needs GITEE_RELEASE_TOKEN (the release hub receives it "
+                 "as a repo secret); refusing to deliver unauthenticated")
+        if not GITEE_RELEASE_CLI.is_file():
+            fail("scripts/gitee_release.py missing — the gitee-release target is broken")
+        run([sys.executable, str(GITEE_RELEASE_CLI), "gitee", "release", "create",
+             "--owner", GITEE_OWNER, "--repo", GITEE_RELEASE_REPO,
+             "--tag", version, "--name", version])
+        run([sys.executable, str(GITEE_RELEASE_CLI), "gitee", "release", "upload",
+             "--owner", GITEE_OWNER, "--repo", GITEE_RELEASE_REPO,
+             "--tag", version, *[tok for f in files for tok in ("--file", f)]])
+        return
+    fail("unknown channel %r (declared: %s)" % (channel, ", ".join(CHANNELS)))
+
+
 def cmd_publish(args):
     global PUBLISH
     PUBLISH = True
     if any(t.startswith("--release-type") for t in sys.argv[1:]):
         fail("--release-type is mechanically derived from -rcN and appended by this script (Engine §4.4)")
+    requested = [c.strip() for c in (getattr(args, "channels", "") or "").split(",") if c.strip()]
+    unknown = [c for c in requested if c not in CHANNELS]
+    if unknown:
+        fail("unknown --channels value(s) %s (declared: %s)"
+             % (", ".join(unknown), ", ".join(CHANNELS)))
     version = resolve_version(args.version)
     # When artifacts are already staged in build/dist/ (e.g. downloaded from a
     # build matrix), publish them directly without rebuilding (ScriptContract §2.5).
@@ -532,6 +609,7 @@ def cmd_publish(args):
         log("  release note: %d bytes (attached as --notes to every asset)"
             % len(notes.encode("utf-8")))
     kyart = kyart_path()
+    delivered = []
     for asset in sorted(DIST_ROOT.glob("*")):
         if not asset.is_file() or asset.suffix == ".sha256":
             continue
@@ -546,6 +624,11 @@ def cmd_publish(args):
             cmd += ["--notes", notes]
         log("  " + " ".join(cmd))
         run(cmd)
+        delivered.append(asset)
+    for channel in requested:
+        if channel == "kylinartifacts":
+            continue
+        _deliver_channel(channel, version, delivered)
     return 0
 
 
@@ -569,9 +652,15 @@ def main():
         description="%s in-repo build script (single local + CI entry point; ScriptContract §0)" % PRODUCT)
     parser.add_argument("--config", default="release", choices=list(CONFIGS), help="config name (OutputFolder §3.3)")
     sub = parser.add_subparsers(dest="command")
-    for name in ("build", "test", "package", "publish"):
+    for name in ("build", "test", "package"):
         sp = sub.add_parser(name)
         add_common(sp)
+    p_publish = sub.add_parser("publish")
+    add_common(p_publish)
+    p_publish.add_argument(
+        "--channels", default="",
+        help="comma-separated declared release channels to deliver after the store publish "
+             "(github-release, gitee-release); the store publish is always on")
     p_clean = sub.add_parser("clean", help="graded cleanup (ScriptContract §2.3)")
     p_clean.add_argument("level", nargs="?", default="default",
                          help="artifact | obj | cache | all (default clears build/<p>/<c>)")

@@ -13,7 +13,7 @@ Recommended path: `scripts/build.py` (alias `scripts/build.sh`).
 | `build test [--lang …] [--strict]` | per-language smoke + cross-language conformance | No |
 | `build clean[:artifact\|:obj\|:cache\|:all]` | graded cleanup | No |
 | `build package --platform <p> --version <v> [--allow-cross]` | collect + rename by asset name, land in `build/dist/` | No |
-| `build publish …` | build + publish to KylinArtifacts (the only step that necessarily touches the network) | Yes |
+| `build publish --version <v> [--channels github-release,gitee-release]` | publish the staged `build/dist/` to KylinArtifacts, then deliver the requested declared release channels (`gh release …` / `scripts/gitee_release.py`) | Yes |
 
 ## Parameters (ScriptContract §3)
 
@@ -86,7 +86,10 @@ arguments, then shells out to the app's own tooling in `douxia-app/`. The tables
 | test | `build.py test` | `npm run lint` → `npm run typecheck` → `npm run test:unit` → `npm run test:ipc` (`xvfb-run -a`-wrapped when available, since the Electron main process needs an X server on Linux) → `npm run test:e2e` (under `xvfb-run` on Linux; natively in silent mode on macOS / Windows) |
 
 `clean` / `package` / `publish` do no app compilation: they move or delete files under
-`build/` and call `kyart.py publish`.
+`build/`, call `kyart.py publish`, and — when `--channels` names a declared release
+channel — deliver the same staged assets to GitHub (`gh release …`) or Gitee
+(`scripts/gitee_release.py`). The release hub runs the latter two steps so an official
+release reaches both declared channels.
 
 ### Why `dev` delegates to `npm run dev`
 
