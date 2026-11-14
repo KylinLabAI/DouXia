@@ -163,7 +163,12 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
       // caused by React hydration mismatches in Next.js conversation pages.
       // doubao uses sandbox:false for full Node.js access in its preload.
       sandbox: vendorName === 'yuanbao',
-      ...(isE2E ? { backgroundThrottling: false } : {})
+      // A vendor view detached from the window counts as occluded; keep its
+      // renderer fully scheduled, otherwise in-page timers get clamped and the
+      // group scrape / sidebar scan never returns inside its budget while the
+      // user is talking to the assistant (TODO-029, same rationale as the
+      // hidden E2E window below).
+      backgroundThrottling: false
     }
   })
 
