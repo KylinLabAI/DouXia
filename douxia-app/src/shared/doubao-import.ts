@@ -694,8 +694,9 @@ function folderAncestorOf(link: HTMLElement, section: HTMLElement): HTMLElement 
  * 45s timeout (ipc.ts / headless.ts). When the sidebar grows faster than
  * the expand loop can click, we stop expanding and map what is already
  * visible instead of being aborted mid-scrape and losing every group (TODO-016).
+ * Exported so the preload start log reports the same budget the scrape enforces.
  */
-const DEFAULT_GROUP_SCRAPE_BUDGET_MS = 32000
+export const DEFAULT_GROUP_SCRAPE_BUDGET_MS = 32000
 
 export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise<{ name: string; ids: string[] }[]> {
   const groups: { name: string; ids: string[] }[] = []

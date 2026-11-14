@@ -2052,6 +2052,7 @@ export function registerIpcHandlers(): void {
       // resolve [] instead of rejecting so this can never abort an import.
       try {
         if (view.webContents.isDestroyed()) throw new Error('view destroyed')
+        L.clog("ipc", `[import] group capture request dispatching (timeout ${timeoutMs}ms)`)
         view.webContents.send('capture:list-groups')
       } catch (err) {
         L.clogError("ipc", '[import] group capture request failed:', err)

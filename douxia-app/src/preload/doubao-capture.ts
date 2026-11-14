@@ -1,5 +1,5 @@
 import * as L from "../shared/logger";
-import { abortGroupScrape, scrapeCurrentConversation, scrapeProjectGroups, scrollAndScrapeSidebar } from "../shared/doubao-import";
+import { abortGroupScrape, DEFAULT_GROUP_SCRAPE_BUDGET_MS, scrapeCurrentConversation, scrapeProjectGroups, scrollAndScrapeSidebar } from "../shared/doubao-import";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -134,6 +134,9 @@ ipcRenderer.on('capture:groups-abort', () => {
 
 // Main process requests platform group membership during import (TODO-002).
 ipcRenderer.on('capture:list-groups', async () => {
+  // Request arrived: log the start and the budget so a missing result can be
+  // told apart from a request that never reached the page (TODO-029).
+  L.clog("doubao-capture", `[douxia] group scrape: start (budget ${DEFAULT_GROUP_SCRAPE_BUDGET_MS}ms)`)
   try {
     const groups = await scrapeProjectGroups()
     ipcRenderer.send('capture:groups-result', groups)
