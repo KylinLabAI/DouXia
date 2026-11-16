@@ -27,6 +27,7 @@ export default defineConfig({
     'import-pagination.spec.ts',
     'doubao-import.e2e.spec.ts',
     'group-filter.spec.ts',
+    'doubao-group-capture.e2e.spec.ts',
     'chinese-substring-search.e2e.spec.ts',
     'attachments-e2e.spec.ts',
     'notes-generate.e2e.spec.ts',

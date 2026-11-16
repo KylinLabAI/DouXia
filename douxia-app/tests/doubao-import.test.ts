@@ -197,3 +197,56 @@ describe('scrapeProjectGroups time budget (TODO-016)', () => {
     )
   })
 })
+
+describe('project section selection (TODO-031)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('uses the populated 项目 section when an empty label appears first', async () => {
+    // Live probe shape: two exact 项目 labels; the first parent has no chat
+    // links, the second holds the real project folder and its conversations.
+    // RED before the fix: the first (empty) parent was selected and the scrape
+    // returned [] without ever looking at the populated one.
+    document.body.innerHTML =
+      '<div>' +
+      '<div id="empty-project"><span>项目</span><span> hint</span></div>' +
+      '<div id="populated-project"><span>项目</span>' +
+      '<section aria-expanded="false">' +
+      '<div><span>Alpha-Tool</span><span style="visibility: hidden">Alpha-Tool</span></div>' +
+      '<a href="/chat/33333333333">Chat in project</a>' +
+      '</section></div>' +
+      '</div>'
+
+    const groups = await scrapeProjectGroups({ budgetMs: 5000 })
+
+    expect(groups).toEqual([{ name: 'Alpha-Tool', ids: ['33333333333'] }])
+  })
+
+  it('rescans and finds the project that renders after the first pass', async () => {
+    // The chat list is not always present when the scrape starts: the first
+    // pass sees only an empty 项目 header and a populated section appears on
+    // the (bounded) sidebar rescan. jsdom has no layout, so give the scroller
+    // real scrollHeight/clientHeight values to be discovered.
+    document.body.innerHTML = '<div><span>项目</span><span> hint</span></div>'
+    const scroller = document.createElement('div')
+    scroller.className = 'sidebar'
+    Object.defineProperty(scroller, 'scrollHeight', { value: 500 })
+    Object.defineProperty(scroller, 'clientHeight', { value: 100 })
+    scroller.addEventListener('scroll', () => {
+      if (scroller.querySelector('#late-project')) return
+      const late = document.createElement('div')
+      late.id = 'late-project'
+      late.innerHTML =
+        '<span>项目</span><section aria-expanded="false">' +
+        '<div><span>Late-Folder</span><span style="visibility: hidden">Late-Folder</span></div>' +
+        '<a href="/chat/44444444444">Late chat</a></section>'
+      scroller.appendChild(late)
+    })
+    document.body.appendChild(scroller)
+
+    const groups = await scrapeProjectGroups({ budgetMs: 5000 })
+
+    expect(groups).toEqual([{ name: 'Late-Folder', ids: ['44444444444'] }])
+  })
+})
