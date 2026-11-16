@@ -630,36 +630,62 @@ export function abortGroupScrape(): void {
  * The「项目」section container — scrolls the sidebar to reveal it first.
  * `scrollSnapshot` (if given) records each container's scrollTop before it is
  * moved, so the caller can put the sidebar back exactly as it was.
+ *
+ * TODO-031: live sidebars can contain several exact「项目」labels, and the
+ * shortest one is not necessarily the section holding the chat links. Every
+ * candidate is now evaluated, shortest first, and a populated one wins. When
+ * none is populated yet the sidebar is rescanned within the caller's existing
+ * budget instead of returning an empty group list on the first pass.
  */
 async function findProjectSection(
-  scrollSnapshot?: Map<HTMLElement, number>
+  scrollSnapshot?: Map<HTMLElement, number>,
+  shouldStop: () => boolean = () => false
 ): Promise<HTMLElement | null> {
-  const query = (): HTMLElement | null => {
-    const headers = Array.from(
+  const candidates = (): HTMLElement[] =>
+    Array.from(
       document.querySelectorAll<HTMLElement>('div, span, p, h1, h2, h3, button, a')
-    ).filter((el) => isProjectSectionLabel(el.textContent || ''))
-    if (headers.length === 0) return null
-    // Smallest match = the label itself, not a wrapper merely containing it.
-    const header = headers.sort(
-      (a, b) => (a.textContent || '').length - (b.textContent || '').length
-    )[0]
-    // Only a sidebar label counts — a chat/message node whose text happens to
-    // be「项目」in the main pane must not be mistaken for the section.
-    if (header.getBoundingClientRect().left >= 400) return null
-    return header.parentElement
+    )
+      .filter((el) => isProjectSectionLabel(el.textContent || ''))
+      // Only a sidebar label counts — a chat/message node whose text happens
+      // to be「项目」in the main pane must not be mistaken for the section.
+      .filter((el) => el.getBoundingClientRect().left < 400)
+      // Shortest match first = the label itself, not a wrapper containing it.
+      .sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)
+      .map((el) => el.parentElement)
+      .filter((el): el is HTMLElement => !!el)
+
+  const hasChatLinks = (section: HTMLElement): boolean =>
+    section.querySelectorAll('a[href*="/chat/"]').length > 0
+
+  const query = (): HTMLElement | null => {
+    const sections = candidates()
+    if (sections.length === 0) return null
+    return sections.find(hasChatLinks) ?? sections[0]
   }
 
-  const found = query()
-  if (found) return found
+  // At most four passes (one immediate + three bounded rescans). The deadline
+  // and abort switch come from scrapeProjectGroups — no second budget here.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (shouldStop()) return query()
+    const found = query()
+    if (found && hasChatLinks(found)) return found
 
-  for (const container of findSidebarScrollContainers()) {
-    if (scrollSnapshot && !scrollSnapshot.has(container)) {
-      scrollSnapshot.set(container, container.scrollTop)
+    for (const container of findSidebarScrollContainers()) {
+      if (scrollSnapshot && !scrollSnapshot.has(container)) {
+        scrollSnapshot.set(container, container.scrollTop)
+      }
+      container.scrollTop = container.scrollHeight
+      container.dispatchEvent(new Event('scroll', { bubbles: true }))
     }
-    container.scrollTop = container.scrollHeight
-    container.dispatchEvent(new Event('scroll', { bubbles: true }))
+    if (attempt === 0) {
+      L.clog(
+        "doubao-capture",
+        '[douxia] group scrape: project section has no chat links yet — rescanning the sidebar'
+      )
+    }
+    if (shouldStop()) break
+    await groupSleep(700)
   }
-  await groupSleep(700)
   return query()
 }
 
@@ -724,7 +750,10 @@ export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise
     // caller's 45s timeout can abort the whole scrape.
     await expandAllSidebarSections(() => groupScrapeAbort || budgetExceeded())
     noteScroll(findSidebarScrollContainers())
-    const section = await findProjectSection(savedScroll)
+    const section = await findProjectSection(
+      savedScroll,
+      () => groupScrapeAbort || budgetExceeded()
+    )
     if (groupScrapeAbort) return groups
     if (!section) {
       L.clog("doubao-capture", '[douxia] group scrape:「项目」section not found')
