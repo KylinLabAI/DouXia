@@ -349,6 +349,72 @@ app.on('ready', async () => {
     }
   })
 
+  // TODO-030: the default FTS5 tokenizer keeps a space-free Chinese sentence as
+  // one token, so a substring query can never match it. Migration v9 rebuilds
+  // the index with trigram tokenization; these tests pin the new contract.
+  test('migration v9 uses trigram tokenization and matches Chinese substrings', () => {
+    assertEqual(getDb().pragma('user_version', { simple: true }), 9, 'user_version')
+    const row = getDb().prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='messages_fts'").get()
+    if (!/trigram/i.test((row && row.sql) || '')) {
+      throw new Error('messages_fts is not using the trigram tokenizer: ' + ((row && row.sql) || 'no table'))
+    }
+
+    upsertConversation({
+      doubao_id: 'zh_substr',
+      title: '中文子串搜索',
+      messages: [{ role: 'user', content: '中文全文搜索需要支持部分关键词匹配' }]
+    })
+    const partial = searchConversations({ query: '部分关键', page: 1, pageSize: 10 })
+    assertEqual(partial.total, 1, 'partial Chinese keyword total')
+    assertEqual(partial.items[0].title, '中文子串搜索', 'partial keyword result title')
+
+    const full = searchConversations({ query: '中文全文搜索需要支持部分关键词匹配', page: 1, pageSize: 10 })
+    assertEqual(full.total, 1, 'full sentence total')
+    if (!full.items[0].matchSnippet || !full.items[0].matchSnippet.includes('<mark>')) {
+      throw new Error('snippet highlight missing from search result')
+    }
+  })
+
+  test('migration v9 backfills a legacy v8 index and survives reopen', () => {
+    // Recreate the exact pre-fix state at user_version 8: default-tokenizer
+    // external-content FTS table plus the three synchronization triggers.
+    getDb().exec(`
+      DROP TRIGGER IF EXISTS messages_ai;
+      DROP TRIGGER IF EXISTS messages_ad;
+      DROP TRIGGER IF EXISTS messages_au;
+      DROP TABLE IF EXISTS messages_fts;
+      CREATE VIRTUAL TABLE messages_fts USING fts5(
+        content, content='messages', content_rowid='rowid'
+      );
+      CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+      END;
+      CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.rowid, old.content);
+      END;
+      CREATE TRIGGER messages_au AFTER UPDATE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.rowid, old.content);
+        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+      END;
+    `)
+    getDb().pragma('user_version = 8')
+    upsertConversation({
+      doubao_id: 'legacy_zh',
+      title: '旧库中文',
+      messages: [{ role: 'user', content: '中文全文搜索需要支持部分关键词匹配' }]
+    })
+    assertEqual(searchConversations({ query: '部分关键', page: 1, pageSize: 10 }).total, 0,
+      'legacy default tokenizer misses the partial keyword')
+
+    closeDatabase()
+    initDatabase(TEST_DB)
+
+    assertEqual(getDb().pragma('user_version', { simple: true }), 9, 'user_version after reopen')
+    const migrated = searchConversations({ query: '部分关键', page: 1, pageSize: 10 })
+    assertEqual(migrated.total, 1, 'backfilled index finds the partial keyword')
+    assertEqual(migrated.items[0].title, '旧库中文', 'backfilled result title')
+  })
+
   console.log('\n--- vendor lookups ---')
 
   test('getConversationByVendorId finds conversation', () => {
@@ -455,7 +521,7 @@ app.on('ready', async () => {
 
   test('migration v8 creates generated_notes', () => {
     const version = getDb().pragma('user_version', { simple: true })
-    assertEqual(version, 8, 'user_version')
+    assertEqual(version, 9, 'user_version')
     const table = getDb().prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='generated_notes'").get()
     if (!table) throw new Error('generated_notes table missing')
   })
@@ -488,7 +554,7 @@ app.on('ready', async () => {
     if (cols.some((c) => c.name === 'topic_slug')) {
       throw new Error('pre-release topic_slug column survived the migration')
     }
-    assertEqual(getDb().pragma('user_version', { simple: true }), 8, 'user_version bumped')
+    assertEqual(getDb().pragma('user_version', { simple: true }), 9, 'user_version bumped')
     const note = createGeneratedNote({
       title: 'after reconcile',
       format: 'single',

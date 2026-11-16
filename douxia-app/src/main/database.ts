@@ -254,6 +254,43 @@ function runMigrations(): void {
     db().exec(GENERATED_NOTES_DDL)
     db().pragma('user_version = 8')
   }
+
+  if (version < 9) {
+    // Migration v9 (TODO-030): rebuild the full-text index with trigram
+    // tokenization. FTS5's default tokenizer keeps a space-free Chinese
+    // sentence as a single token, so a substring query can never match it.
+    // Trigram keeps search indexed and snippet-aware on large databases and
+    // also improves mixed Latin/CJK queries, with no new runtime dependency.
+    // Drop the triggers first so they can never write to a table being replaced.
+    db().exec(`
+      DROP TRIGGER IF EXISTS messages_ai;
+      DROP TRIGGER IF EXISTS messages_ad;
+      DROP TRIGGER IF EXISTS messages_au;
+      DROP TABLE IF EXISTS messages_fts;
+
+      CREATE VIRTUAL TABLE messages_fts USING fts5(
+        content,
+        content='messages',
+        content_rowid='rowid',
+        tokenize='trigram'
+      );
+
+      CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+      END;
+      CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.rowid, old.content);
+      END;
+      CREATE TRIGGER messages_au AFTER UPDATE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.rowid, old.content);
+        INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+      END;
+
+      INSERT INTO messages_fts(rowid, content)
+        SELECT rowid, content FROM messages;
+    `)
+    db().pragma('user_version = 9')
+  }
 }
 
 // ─── Cleanup ──────────────────────────────────────────
