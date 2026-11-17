@@ -19,6 +19,7 @@ import os
 import platform as platform_mod
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -442,16 +443,212 @@ def _dev_electron():
         return 130
 
 
-def cmd_dev(args):
-    """ScriptContract §2.6: local dev / hot-reload loop.
+def _dev_step(step):
+    """Normalize one DEV_PLAN step to (argv, cwd, env). Commands are lists, never shell strings."""
+    if isinstance(step, dict):
+        cmd = step.get("cmd")
+        cwd = step.get("cwd")
+        env = step.get("env") or {}
+    else:
+        cmd, cwd, env = step, None, {}
+    if not isinstance(cmd, (list, tuple)) or not cmd:
+        fail("DEV_PLAN step must be a non-empty command list (never a shell string): %r" % (step,))
+    return [str(part) for part in cmd], cwd, dict(env)
 
-    Produces no artifacts, so it creates no build layout and needs no --version."""
-    langs = select_langs(args.lang, args.strict)
+
+def _dev_cwd(cwd):
+    """Resolve a declared cwd under REPO_ROOT and refuse to escape it."""
+    path = (REPO_ROOT / cwd).resolve() if cwd else REPO_ROOT.resolve()
+    try:
+        path.relative_to(REPO_ROOT.resolve())
+    except ValueError:
+        fail("DEV_PLAN path escapes the repo root: %s" % cwd)
+    return path
+
+
+def _dev_env(root, extra):
+    """Merge the declared environment; keep every writable toolchain path under build/."""
+    env = dict(os.environ)
+    env.setdefault("CARGO_TARGET_DIR", str(root / "obj"))
+    env.update({str(k): str(v) for k, v in (extra or {}).items()})
+    return env
+
+
+def _dev_log_tail(path, lines=20):
+    try:
+        text = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(text[-lines:])
+
+
+def _dev_wait_port(name, port, proc, timeout, log_path):
+    """Wait for 127.0.0.1:<port>; a service that dies during startup fails with its log tail."""
+    deadline = time.time() + float(timeout)
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            fail("dev service '%s' exited with code %s during startup; log tail (%s):\n%s"
+                 % (name, proc.returncode, log_path, _dev_log_tail(log_path)))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1.0)
+            if sock.connect_ex(("127.0.0.1", int(port))) == 0:
+                log("  ready [%s] http://127.0.0.1:%s" % (name, port))
+                return
+        time.sleep(0.5)
+    fail("dev service '%s' did not answer on 127.0.0.1:%s within %ss; log tail (%s):\n%s"
+         % (name, port, timeout, log_path, _dev_log_tail(log_path)))
+
+
+def _dev_start_services(services, root, env):
+    """Spawn every declared service; return [(name, proc, port)] for teardown."""
+    logs = root / "logs"
+    if not DRY_RUN:
+        logs.mkdir(parents=True, exist_ok=True)
+    started = []
+    pending = []
+    for svc in services:
+        if not isinstance(svc, dict):
+            fail("DEV_PLAN.services entries must be mappings: %r" % (svc,))
+        name = str(svc.get("name") or "").strip()
+        if not name:
+            fail("DEV_PLAN service is missing a name: %r" % (svc,))
+        argv, cwd, svc_env = _dev_step(svc)
+        log_path = logs / ("dev-%s.log" % name)
+        log("  service [%s] %s" % (name, " ".join(argv)))
+        if DRY_RUN:
+            started.append((name, None, svc.get("port")))
+            continue
+        with open(str(log_path), "wb") as handle:
+            proc = subprocess.Popen(argv, cwd=str(_dev_cwd(cwd)),
+                                    env=_dev_env(root, dict(env, **svc_env)),
+                                    stdout=handle, stderr=subprocess.STDOUT)
+        started.append((name, proc, svc.get("port")))
+        if svc.get("port"):
+            pending.append((name, proc, svc["port"], svc.get("ready_timeout", 60), log_path))
+    for name, proc, port, timeout, log_path in pending:
+        _dev_wait_port(name, port, proc, timeout, log_path)
+    return started
+
+
+def _dev_stop_services(started):
+    """Terminate every spawned service, escalating to SIGKILL after a grace period."""
+    for name, proc, _port in reversed(started):
+        if proc is not None and proc.poll() is None:
+            log("  stopping [%s] (pid %s)" % (name, proc.pid))
+            proc.terminate()
+    for name, proc, _port in reversed(started):
+        if proc is None or proc.poll() is not None:
+            continue
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            log("  killing [%s] (pid %s)" % (name, proc.pid))
+            proc.kill()
+            proc.wait()
+
+
+def cmd_dev(args):
+    """ScriptContract §2.6: build the project and launch it for local manual testing.
+
+    Fixed order: build steps -> local services -> readiness -> ready banner ->
+    launch (the project's own dev command, in the foreground) -> teardown in a
+    finally block. The declaration is DEV_PLAN; the orchestration here is shared by
+    every repo and is never re-implemented per project. `--dry-run` prints the plan
+    and spawns nothing; `--no-build` / `--no-services` support a front-end-only loop.
+    """
+    plan = dict(DEV_PLAN or {})
+    form = plan.get("project_form")
+    if form not in ("app", "service", "sdk"):
+        fail("DEV_PLAN.project_form must be app | service | sdk (got %r)" % (form,))
+    build_steps = list(plan.get("build") or [])
+    services = list(plan.get("services") or [])
+    launch = plan.get("launch")
+    if form == "service" and not services:
+        fail("DEV_PLAN.project_form=service requires at least one declared service")
+    if form == "app" and not launch and not services:
+        fail("DEV_PLAN.project_form=app requires a launch command")
+    if form in ("app", "service") and not build_steps and not launch:
+        fail("DEV_PLAN has nothing to run: declare build steps and/or a launch")
+    if form == "sdk" and not build_steps:
+        fail("DEV_PLAN.project_form=sdk requires at least one build step")
+
     platform_slug = resolve_platform(args.platform, args.allow_cross)
-    log("dev %s %s (%s)" % (PRODUCT, platform_slug, args.config))
-    for lang in langs:
-        run_step(lang, "dev", BUILD_ROOT, platform_slug, args.config, "")
-    return 0
+    config = "debug"
+    root = ensure_layout(platform_slug, config)
+    version = resolve_version(args.version)
+    log("dev %s %s %s (%s)" % (PRODUCT, version, platform_slug, config))
+    log("  form: %s | build: %d step(s) | services: %d | launch: %s"
+        % (form, len(build_steps), len(services),
+           " ".join(_dev_step(launch)[0]) if launch else "none"))
+
+    env = {}
+    prepare = plan.get("prepare")
+    if isinstance(prepare, str):
+        # The plan stays a literal so audit_dev_launch.py can validate it; a repo
+        # names its prepare hook by function name instead of embedding a callable.
+        prepare = globals().get(prepare)
+        if prepare is None:
+            fail("DEV_PLAN.prepare names an unknown function")
+    if prepare is not None:
+        log("  prepare: %s" % getattr(prepare, "__name__", "hook"))
+        if not DRY_RUN:
+            extra = prepare(root, platform_slug, config) or {}
+            env.update({str(k): str(v) for k, v in extra.items()})
+
+    if not args.no_build:
+        for step in build_steps:
+            argv, cwd, step_env = _dev_step(step)
+            # Dry-run is enforced here, not delegated to run(): a repo helper that
+            # executes unconditionally must not make --dry-run touch the tree.
+            if DRY_RUN:
+                log("  [dry-run] would run: " + " ".join(argv))
+                continue
+            run(argv, cwd=str(_dev_cwd(cwd)), env=_dev_env(root, dict(env, **step_env)))
+    else:
+        log("  build: skipped (--no-build)")
+
+    started = []
+    try:
+        if not args.no_services:
+            started = _dev_start_services(services, root, env)
+        else:
+            log("  services: skipped (--no-services)")
+        log("=" * 64)
+        log(" dev ready: %s (%s)" % (PRODUCT, form))
+        for name, _proc, port in started:
+            log("   service: %s -> http://127.0.0.1:%s" % (name, port))
+        if launch:
+            argv, cwd, _launch_env = _dev_step(launch)
+            log("   launch:  %s%s" % (" ".join(argv), " (cwd: %s)" % (cwd or ".")))
+        else:
+            log("   launch:  none (%s)" % ("build only" if form == "sdk" else "servers stay up"))
+        log("   stop:    Ctrl-C")
+        log("=" * 64)
+
+        # A dry run stops at the plan: it must never block waiting for Ctrl-C on a
+        # service-form plan that has no launch command.
+        if DRY_RUN:
+            if launch:
+                argv, _cwd, _launch_env = _dev_step(launch)
+                log("  [dry-run] would run: " + " ".join(argv))
+            else:
+                log("  [dry-run] plan printed; nothing spawned")
+            return 0
+
+        if launch:
+            argv, cwd, launch_env = _dev_step(launch)
+            return run(argv, cwd=str(_dev_cwd(cwd)), env=_dev_env(root, dict(env, **launch_env)))
+        if form == "sdk":
+            log("  dev: SDK built; staged artifacts under %s" % (root / "pkg"))
+            return 0
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            log("  interrupted")
+            return 0
+    finally:
+        _dev_stop_services(started)
 
 
 def run_step(lang, phase, root, platform_slug, config, version):
@@ -647,6 +844,13 @@ def add_common(parser):
     parser.add_argument("--notes-file", default="", help="release note override (default: annotated tag message)")
 
 
+
+DEV_PLAN = {'project_form': 'app',
+ 'prepare': None,
+ 'build': [],
+ 'services': [],
+ 'launch': {'cmd': ['npm', 'run', 'dev'], 'cwd': 'douxia-app'}}
+
 def main():
     parser = argparse.ArgumentParser(
         description="%s in-repo build script (single local + CI entry point; ScriptContract §0)" % PRODUCT)
@@ -667,6 +871,10 @@ def main():
     add_common(p_clean)
 
     p_dev = sub.add_parser("dev", help="local dev / hot-reload loop (ScriptContract section 2.6)")
+    p_dev.add_argument("--no-build", action="store_true",
+                       help="skip the DEV_PLAN build steps (start services + launch only)")
+    p_dev.add_argument("--no-services", action="store_true",
+                       help="do not start DEV_PLAN services (an already-running service is reused)")
     add_common(p_dev)
     args = parser.parse_args()
     if not args.command:

@@ -249,9 +249,9 @@ echo $ELECTRON_RUN_AS_NODE   # should be empty
 ```
 
 
-## Build script: optional `dev` subcommand
+## Build script: required `dev` subcommand
 
-dev 循环同样走统一入口，不要用裸 `npm run dev`（ScriptContract section 2.6）：
+dev 循环同样走统一入口（构建 + 启动，ScriptContract section 2.6），不要用裸 `npm run dev`：
 
 ```bash
 python3 scripts/build.py dev            # 启动开发模式（热重载），Ctrl-C 停止

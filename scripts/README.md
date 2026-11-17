@@ -5,7 +5,7 @@ The **single build entry point** shared by local + CI. The command an engineer r
 
 Recommended path: `scripts/build.py` (alias `scripts/build.sh`).
 
-## Subcommands (ScriptContract §2; missing any one is non-compliant)
+## Subcommands (ScriptContract §2; missing any of the six required is non-compliant — only `deps` is optional)
 
 | Call | Purpose | Network |
 |------|---------|:---:|
@@ -81,7 +81,7 @@ arguments, then shells out to the app's own tooling in `douxia-app/`. The tables
 
 | Phase | Subcommand | Commands executed in `douxia-app/` |
 |---|---|---|
-| dev | `build.py dev` | `npm ci` (only when `node_modules` is missing) → `npm run dev` |
+| dev | `build.py dev` | `DEV_PLAN` build steps (none: `npm run dev` compiles on the fly) → launches `npm run dev` in `douxia-app/`; the app runs in the foreground and Ctrl-C stops it |
 | build | `build.py build` | `_consume_kylin_sdk()` → `npm ci` → `npm run build` → `npx electron-rebuild --arch <arch>` → `npx electron-builder --mac --config --publish=never --<arch>` (Windows: `--win`), then `_stage()` copies installers into `build/<p>/<c>/pkg` |
 | test | `build.py test` | `npm run lint` → `npm run typecheck` → `npm run test:unit` → `npm run test:ipc` (`xvfb-run -a`-wrapped when available, since the Electron main process needs an X server on Linux) → `npm run test:e2e` (under `xvfb-run` on Linux; natively in silent mode on macOS / Windows) |
 
@@ -91,12 +91,13 @@ channel — deliver the same staged assets to GitHub (`gh release …`) or Gitee
 (`scripts/gitee_release.py`). The release hub runs the latter two steps so an official
 release reaches both declared channels.
 
-### Why `dev` delegates to `npm run dev`
+### Why the launch command is `npm run dev`
 
 `npm run dev` is `node scripts/no-run-as-node.js electron-vite dev` — the wrapper deletes
 `ELECTRON_RUN_AS_NODE` before spawning Electron. Without it Electron starts in plain Node
-mode and no window appears. `build.py dev` therefore delegates to that npm script instead
-of spawning `electron-vite` itself, so the workaround can never be bypassed.
+mode and no window appears. `DEV_PLAN.launch` therefore names that npm script instead of
+spawning `electron-vite` itself, so the workaround can never be bypassed. `build.py dev`
+runs the declared build steps first, then launches the app in the foreground.
 
 ### Dependency provisioning
 
