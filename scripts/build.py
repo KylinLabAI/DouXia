@@ -483,28 +483,41 @@ def _dev_log_tail(path, lines=20):
 
 
 def _dev_wait_port(name, port, proc, timeout, log_path):
-    """Wait for 127.0.0.1:<port>; a service that dies during startup fails with its log tail."""
+    """Wait for <port> on either loopback family; a dead service fails with its log tail."""
+    if DRY_RUN:
+        return
     deadline = time.time() + float(timeout)
     while time.time() < deadline:
         if proc.poll() is not None:
             fail("dev service '%s' exited with code %s during startup; log tail (%s):\n%s"
                  % (name, proc.returncode, log_path, _dev_log_tail(log_path)))
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(1.0)
-            if sock.connect_ex(("127.0.0.1", int(port))) == 0:
-                log("  ready [%s] http://127.0.0.1:%s" % (name, port))
-                return
+        # Some dev servers (Vite on macOS) bind IPv6 ::1 only. Probe both loopback
+        # families so a healthy service is not mistaken for a dead one.
+        for host, family in (("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)):
+            try:
+                with socket.socket(family, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(1.0)
+                    if sock.connect_ex((host, int(port))) == 0:
+                        log("  ready [%s] http://127.0.0.1:%s" % (name, port))
+                        return
+            except OSError:
+                # A loopback family may be disabled on this host; the other is
+                # still probed, so a healthy service is not marked dead.
+                continue
         time.sleep(0.5)
-    fail("dev service '%s' did not answer on 127.0.0.1:%s within %ss; log tail (%s):\n%s"
+    fail("dev service '%s' did not answer on 127.0.0.1/::1 port %s within %ss; log tail (%s):\n%s"
          % (name, port, timeout, log_path, _dev_log_tail(log_path)))
 
 
-def _dev_start_services(services, root, env):
-    """Spawn every declared service; return [(name, proc, port)] for teardown."""
+def _dev_start_services(services, root, env, started):
+    """Spawn every declared service, appending each to the caller-owned `started`.
+
+    The caller owns the list so the `finally` teardown still sees processes that
+    were spawned before a later service failed its readiness wait (no orphans).
+    """
     logs = root / "logs"
     if not DRY_RUN:
         logs.mkdir(parents=True, exist_ok=True)
-    started = []
     pending = []
     for svc in services:
         if not isinstance(svc, dict):
@@ -565,10 +578,10 @@ def cmd_dev(args):
     launch = plan.get("launch")
     if form == "service" and not services:
         fail("DEV_PLAN.project_form=service requires at least one declared service")
-    if form == "app" and not launch and not services:
-        fail("DEV_PLAN.project_form=app requires a launch command")
-    if form in ("app", "service") and not build_steps and not launch:
-        fail("DEV_PLAN has nothing to run: declare build steps and/or a launch")
+    if form == "app" and not launch:
+        fail("DEV_PLAN.project_form=app requires a launch command (a service is not a substitute)")
+    if form == "service" and not build_steps:
+        fail("DEV_PLAN.project_form=service requires at least one build step")
     if form == "sdk" and not build_steps:
         fail("DEV_PLAN.project_form=sdk requires at least one build step")
 
@@ -610,7 +623,7 @@ def cmd_dev(args):
     started = []
     try:
         if not args.no_services:
-            started = _dev_start_services(services, root, env)
+            _dev_start_services(services, root, env, started)
         else:
             log("  services: skipped (--no-services)")
         log("=" * 64)
