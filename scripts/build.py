@@ -560,6 +560,38 @@ def _dev_stop_services(started):
             proc.wait()
 
 
+def _dev_target_family(slug):
+    for family in ("windows", "darwin", "linux", "android", "ios", "ohos"):
+        if slug.startswith(family):
+            return family
+    return ""
+
+
+def resolve_dev_target(plan, positional=None):
+    """Resolve `dev <full-slug>` or the declared desktop default; fail closed before build."""
+    capability = plan.get("platform_capability") or {}
+    families = [str(f) for f in (capability.get("families") or [])]
+    default_family = capability.get("default_family")
+    if positional:
+        slug = positional
+        if slug not in PLATFORM_SLUGS:
+            fail("dev target '%s' is not a full platform slug; family aliases are rejected" % slug)
+        cross = "explicit (dev cross consent)"
+    else:
+        desktop = [f for f in families if f in ("windows", "darwin", "linux")]
+        if default_family == "desktop" or (not default_family and desktop):
+            slug = host_native()
+        else:
+            fail("this app declares no desktop default; pass an explicit full platform slug")
+        cross = "default (dev cross consent)"
+    if families and _dev_target_family(slug) not in families:
+        fail("dev target '%s' is not declared by this app (declared families: %s)"
+             % (slug, ", ".join(families)))
+    if slug not in HOST_MATRIX[host_key()]:
+        fail("host '%s' cannot launch dev target '%s' (matrix: Engine §3)" % (host_key(), slug))
+    return slug, cross
+
+
 def cmd_dev(args):
     """ScriptContract §2.6: build the project and launch it for local manual testing.
 
@@ -585,16 +617,20 @@ def cmd_dev(args):
     if form == "sdk" and not build_steps:
         fail("DEV_PLAN.project_form=sdk requires at least one build step")
 
-    platform_slug = resolve_platform(args.platform, args.allow_cross)
+    if getattr(args, "platform", None) not in (None, ""):
+        fail("`dev` selects its target with the optional positional full slug "
+             "(e.g. `dev windows-x64`), not --platform")
+    platform_slug, cross_note = resolve_dev_target(plan, getattr(args, "target", None))
     config = "debug"
     root = ensure_layout(platform_slug, config)
     version = resolve_version(args.version)
     log("dev %s %s %s (%s)" % (PRODUCT, version, platform_slug, config))
+    log("  target: %s | cross: %s" % (platform_slug, cross_note))
     log("  form: %s | build: %d step(s) | services: %d | launch: %s"
         % (form, len(build_steps), len(services),
            " ".join(_dev_step(launch)[0]) if launch else "none"))
 
-    env = {}
+    env = {"DEV_TARGET": platform_slug}
     prepare = plan.get("prepare")
     if isinstance(prepare, str):
         # The plan stays a literal so audit_dev_launch.py can validate it; a repo
@@ -628,6 +664,7 @@ def cmd_dev(args):
             log("  services: skipped (--no-services)")
         log("=" * 64)
         log(" dev ready: %s (%s)" % (PRODUCT, form))
+        log("   target:  %s (cross: %s)" % (platform_slug, cross_note))
         for name, _proc, port in started:
             log("   service: %s -> http://127.0.0.1:%s" % (name, port))
         if launch:
@@ -859,6 +896,9 @@ def add_common(parser):
 
 
 DEV_PLAN = {'project_form': 'app',
+ 'platform_capability': {'platform_class': 'desktop-only',
+                         'families': ['windows', 'darwin', 'linux'],
+                         'default_family': 'desktop'},
  'prepare': None,
  'build': [],
  'services': [],
@@ -884,11 +924,14 @@ def main():
     add_common(p_clean)
 
     p_dev = sub.add_parser("dev", help="local dev / hot-reload loop (ScriptContract section 2.6)")
+    p_dev.add_argument("target", nargs="?", default=None,
+                       help="full platform slug (e.g. windows-x64); defaults from DEV_PLAN.platform_capability")
     p_dev.add_argument("--no-build", action="store_true",
                        help="skip the DEV_PLAN build steps (start services + launch only)")
     p_dev.add_argument("--no-services", action="store_true",
                        help="do not start DEV_PLAN services (an already-running service is reused)")
     add_common(p_dev)
+    p_dev.set_defaults(platform=None)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
