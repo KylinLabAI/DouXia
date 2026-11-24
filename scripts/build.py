@@ -422,6 +422,24 @@ def _test_electron():
         run(["npm", "run", "test:e2e"], cwd=app, env=dict(os.environ, DOUXIA_E2E="1"))
 
 
+def ensure_dev_dependencies(root=None, platform_slug=None, config=None):
+    """Provision the app's locked Node dependencies before the dev launch.
+
+    Named `DEV_PLAN.prepare` hook: `cmd_dev()` resolves it by name and runs it
+    before any build step or ready banner. The legacy `run_step('dev')` path
+    calls the same helper, so both dev entries share one fail-closed gate.
+    """
+    app = REPO_ROOT / APP_DIR
+    if (app / "node_modules").is_dir():
+        return {}
+    if NO_INSTALL:
+        fail("node_modules missing in %s and --no-install was given; "
+             "run `npm ci` in %s first" % (app, app))
+    log("  node_modules missing -- provisioning once")
+    run(["npm", "ci"], cwd=app)
+    return {}
+
+
 def _dev_electron():
     """Local dev / hot-reload loop (ScriptContract §2.6).
 
@@ -430,11 +448,7 @@ def _dev_electron():
     ELECTRON_RUN_AS_NODE workaround Electron needs to start at all.
     Interactive / long-running; not a delivery producer."""
     app = REPO_ROOT / APP_DIR
-    if not (app / "node_modules").is_dir():
-        if NO_INSTALL:
-            fail("node_modules missing in %s and --no-install was given" % app)
-        log("  node_modules missing -- provisioning once")
-        run(["npm", "ci"], cwd=app)
+    ensure_dev_dependencies()
     log("  starting dev loop (Ctrl-C to stop)")
     try:
         return run(["npm", "run", "dev"], cwd=app)
@@ -640,7 +654,12 @@ def cmd_dev(args):
             fail("DEV_PLAN.prepare names an unknown function")
     if prepare is not None:
         log("  prepare: %s" % getattr(prepare, "__name__", "hook"))
-        if not DRY_RUN:
+        if DRY_RUN:
+            if not (REPO_ROOT / APP_DIR / "node_modules").is_dir():
+                log("  [dry-run] would run: npm ci (cwd: %s)" % APP_DIR)
+            else:
+                log("  [dry-run] npm ci: skipped (node_modules present in %s)" % APP_DIR)
+        else:
             extra = prepare(root, platform_slug, config) or {}
             env.update({str(k): str(v) for k, v in extra.items()})
 
@@ -899,7 +918,7 @@ DEV_PLAN = {'project_form': 'app',
  'platform_capability': {'platform_class': 'desktop-only',
                          'families': ['windows', 'darwin', 'linux'],
                          'default_family': 'desktop'},
- 'prepare': None,
+ 'prepare': 'ensure_dev_dependencies',
  'build': [],
  'services': [],
  'launch': {'cmd': ['npm', 'run', 'dev'], 'cwd': 'douxia-app'}}
