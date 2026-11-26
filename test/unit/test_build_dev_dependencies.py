@@ -3,6 +3,7 @@
 
 import importlib.util
 import io
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -63,6 +64,19 @@ class DevDependencyProvisioningTest(unittest.TestCase):
     def output(self):
         return "\n".join(self.lines)
 
+    def create_healthy_dependency_tree(self, host):
+        node_modules = self.app / "node_modules"
+        if node_modules.exists():
+            shutil.rmtree(node_modules)
+        (node_modules / "electron-vite").mkdir(parents=True)
+        (node_modules / ".bin").mkdir(exist_ok=True)
+        (node_modules / ".package-lock.json").write_text("{}", encoding="utf-8")
+        shim = "electron-vite.cmd" if host == "windows" else "electron-vite"
+        (node_modules / ".bin" / shim).write_text("", encoding="utf-8")
+
+    def create_playwright_only_dependency_tree(self):
+        (self.app / "node_modules" / "@playwright" / "test").mkdir(parents=True)
+
     def test_dev_plan_declares_the_named_prepare_hook(self):
         self.assertEqual(self.build.DEV_PLAN["prepare"], "ensure_dev_dependencies")
         self.assertTrue(callable(vars(self.build).get("ensure_dev_dependencies")))
@@ -98,11 +112,60 @@ class DevDependencyProvisioningTest(unittest.TestCase):
         self.assertLess(out.index("would run: npm ci"), out.index("would run: npm run dev"))
         self.assertEqual(self.calls, [])
 
-    def test_installed_dependencies_skip_the_install(self):
-        (self.app / "node_modules").mkdir()
-        self.assertEqual(self.build.cmd_dev(self.args()), 0)
-        self.assertEqual([cmd for cmd, _ in self.calls], [["npm", "run", "dev"]])
-        self.assertNotIn("npm ci", self.output())
+    def test_healthy_dependencies_skip_the_install_on_windows_and_posix(self):
+        for host in ("windows", "linux"):
+            with self.subTest(host=host):
+                self.calls.clear()
+                self.lines.clear()
+                self.create_healthy_dependency_tree(host)
+                with patch.object(self.build.sys, "platform", "win32" if host == "windows" else "linux"):
+                    self.assertEqual(self.build.cmd_dev(self.args()), 0)
+                self.assertEqual([cmd for cmd, _ in self.calls], [["npm", "run", "dev"]])
+                self.assertNotIn("npm ci", self.output())
+
+    def test_playwright_only_dependencies_are_installed_before_ready_and_launch(self):
+        self.create_playwright_only_dependency_tree()
+        with patch.object(self.build.sys, "platform", "win32"):
+            self.assertEqual(self.build.cmd_dev(self.args()), 0)
+        self.assertEqual([cmd for cmd, _ in self.calls],
+                         [["npm", "ci"], ["npm", "run", "dev"]])
+        self.assertEqual([str(cwd) for _, cwd in self.calls], [str(self.app)] * 2)
+        out = self.output()
+        self.assertLess(out.index("npm ci"), out.index("dev ready:"))
+        self.assertLess(out.index("dev ready:"), out.index("$ npm run dev"))
+
+    def test_skip_install_with_partial_dependencies_reports_missing_health_items(self):
+        self.create_playwright_only_dependency_tree()
+        self.build.NO_INSTALL = True
+        for host, shim in (("windows", "electron-vite.cmd"),
+                           ("linux", "electron-vite")):
+            with self.subTest(host=host):
+                err = io.StringIO()
+                with patch.object(self.build.sys, "platform", "win32" if host == "windows" else "linux"):
+                    with redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as caught:
+                            self.build.cmd_dev(self.args())
+                self.assertEqual(caught.exception.code, 1)
+                message = err.getvalue()
+                self.assertIn(str(self.app), message)
+                self.assertIn(str(self.app / "node_modules" / ".package-lock.json"), message)
+                self.assertIn(str(self.app / "node_modules" / "electron-vite"), message)
+                self.assertIn(str(self.app / "node_modules" / ".bin" / shim), message)
+                self.assertIn("npm ci", message)
+                self.assertNotIn("dev ready:", self.output())
+                self.assertEqual(self.calls, [])
+
+    def test_dry_run_reinstalls_partial_dependencies_before_launch(self):
+        self.create_playwright_only_dependency_tree()
+        self.build.DRY_RUN = True
+        with patch.object(self.build.sys, "platform", "win32"):
+            with patch.object(self.build.subprocess, "run",
+                              side_effect=AssertionError("dry-run spawned a process")):
+                self.assertEqual(self.build.cmd_dev(self.args()), 0)
+        out = self.output()
+        self.assertIn("would run: npm ci (cwd: douxia-app)", out)
+        self.assertLess(out.index("would run: npm ci"), out.index("would run: npm run dev"))
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ python3 scripts/build.py dev
 
 Startup flow:
 
-1. `DEV_PLAN.prepare` (`ensure_dev_dependencies`) runs `npm ci` in `douxia-app/` **only if** `douxia-app/node_modules` is missing; with `--no-install` the same state fails before the ready banner.
+1. `DEV_PLAN.prepare` (`ensure_dev_dependencies`) checks the locked install marker (`douxia-app/node_modules/.package-lock.json`), the `douxia-app/node_modules/electron-vite` package directory, and the command shim (`douxia-app/node_modules/.bin/electron-vite.cmd` on Windows; `douxia-app/node_modules/.bin/electron-vite` on POSIX). If any item is missing, it runs `npm ci` in `douxia-app/` before the ready banner; with `--no-install` the same unhealthy state fails before the banner and names the missing items and repair command. A healthy tree skips installation.
 2. `npm run dev` runs `node scripts/no-run-as-node.js electron-vite dev` — the wrapper removes the inherited `ELECTRON_RUN_AS_NODE` variable so a real Electron window opens.
 3. electron-vite builds main / preload / renderer into `out/` and starts the renderer Vite dev server on **port 5273** (`strictPort: true`).
 4. The Electron window opens.

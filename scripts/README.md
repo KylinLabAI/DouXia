@@ -81,7 +81,7 @@ arguments, then shells out to the app's own tooling in `douxia-app/`. The tables
 
 | Phase | Subcommand | Commands executed in `douxia-app/` |
 |---|---|---|
-| dev | `build.py dev` | `DEV_PLAN.prepare` (`ensure_dev_dependencies`: `npm ci` in `douxia-app/` only when `node_modules` is missing, or fail under `--no-install`) → `DEV_PLAN` build steps (none: `npm run dev` compiles on the fly) → launches `npm run dev` in `douxia-app/`; the app runs in the foreground and Ctrl-C stops it |
+| dev | `build.py dev` | `DEV_PLAN.prepare` (`ensure_dev_dependencies`: validates the launch dependency health, runs `npm ci` in `douxia-app/` when unhealthy, or fails under `--no-install`) → `DEV_PLAN` build steps (none: `npm run dev` compiles on the fly) → launches `npm run dev` in `douxia-app/`; the app runs in the foreground and Ctrl-C stops it |
 | build | `build.py build` | `_consume_kylin_sdk()` → `npm ci` → `npm run build` → `npx electron-rebuild --arch <arch>` → `npx electron-builder --mac --config --publish=never --<arch>` (Windows: `--win`), then `_stage()` copies installers into `build/<p>/<c>/pkg` |
 | test | `build.py test` | `npm run lint` → `npm run typecheck` → `npm run test:unit` → `npm run test:ipc` (`xvfb-run -a`-wrapped when available, since the Electron main process needs an X server on Linux) → `npm run test:e2e` (under `xvfb-run` on Linux; natively in silent mode on macOS / Windows) |
 
@@ -104,9 +104,12 @@ launches the app in the foreground.
 
 - `build` always runs `npm ci` (clean, lockfile-exact) — this is what keeps local and CI
   identical. Skip with `--no-install` for a fast recompile.
-- `dev` provisions through `DEV_PLAN.prepare`: `ensure_dev_dependencies` runs `npm ci`
-  in `douxia-app/` only when `node_modules` is missing, before build steps and the ready
-  banner; `--no-install` fails closed on that state, naming the app directory and command.
+- `dev` provisions through `DEV_PLAN.prepare`: `ensure_dev_dependencies` requires
+  `node_modules/.package-lock.json`, the `node_modules/electron-vite` package directory,
+  and `node_modules/.bin/electron-vite.cmd` on Windows or `node_modules/.bin/electron-vite`
+  on POSIX. If any item is missing, it runs `npm ci` in `douxia-app/` before build steps
+  and the ready banner; `--no-install` fails closed on the same state, naming the app
+  directory, missing items, and repair command. A healthy tree skips installation.
   `test` does not install (CI provisions it with its own `npm ci` step before `build.py test`).
 - The script never uses `npm install` — only `npm ci`.
 

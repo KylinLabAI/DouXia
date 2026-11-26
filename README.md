@@ -138,8 +138,10 @@ python3 scripts/build.py dev --dry-run  # 只打印，不启动
 ```
 
 It is long-running / interactive (Ctrl-C to stop) and produces no artifacts. The executed
-order is: `DEV_PLAN.prepare` checks `douxia-app/node_modules` and runs `npm ci` there when
-missing (with `--no-install`, a missing tree fails before the ready banner), then the
-declared build steps (none), then `npm run dev` launches Electron. `--dry-run` prints the
-same order without spawning anything. How the script wraps each phase is documented in
+order is: `DEV_PLAN.prepare` checks that the locked install marker, `electron-vite` package,
+and platform-correct `electron-vite` shim are present under `douxia-app/node_modules`; if
+any is missing, it runs `npm ci` there before the ready banner. With `--no-install`, that
+unhealthy state fails before the banner. Then the declared build steps (none) run, and
+`npm run dev` launches Electron. `--dry-run` prints the same order without spawning
+anything. How the script wraps each phase is documented in
 [`scripts/README.md`](scripts/README.md).
