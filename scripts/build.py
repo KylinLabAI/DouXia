@@ -422,6 +422,18 @@ def _test_electron():
         run(["npm", "run", "test:e2e"], cwd=app, env=dict(os.environ, DOUXIA_E2E="1"))
 
 
+def missing_dev_dependency_items():
+    node_modules = REPO_ROOT / APP_DIR / "node_modules"
+    shim = "electron-vite.cmd" if sys.platform == "win32" else "electron-vite"
+    required = (
+        (node_modules / ".package-lock.json", False),
+        (node_modules / "electron-vite", True),
+        (node_modules / ".bin" / shim, False),
+    )
+    return [str(path) for path, is_directory in required
+            if not (path.is_dir() if is_directory else path.is_file())]
+
+
 def ensure_dev_dependencies(root=None, platform_slug=None, config=None):
     """Provision the app's locked Node dependencies before the dev launch.
 
@@ -430,12 +442,15 @@ def ensure_dev_dependencies(root=None, platform_slug=None, config=None):
     calls the same helper, so both dev entries share one fail-closed gate.
     """
     app = REPO_ROOT / APP_DIR
-    if (app / "node_modules").is_dir():
+    missing = missing_dev_dependency_items()
+    if not missing:
         return {}
     if NO_INSTALL:
-        fail("node_modules missing in %s and --no-install was given; "
-             "run `npm ci` in %s first" % (app, app))
-    log("  node_modules missing -- provisioning once")
+        fail("dev dependencies incomplete in %s and --no-install was given; "
+             "missing: %s; run `npm ci` in %s first"
+             % (app, ", ".join(missing), app))
+    log("  dev dependencies incomplete (%s) -- provisioning once"
+        % ", ".join(missing))
     run(["npm", "ci"], cwd=app)
     return {}
 
@@ -655,10 +670,10 @@ def cmd_dev(args):
     if prepare is not None:
         log("  prepare: %s" % getattr(prepare, "__name__", "hook"))
         if DRY_RUN:
-            if not (REPO_ROOT / APP_DIR / "node_modules").is_dir():
+            if missing_dev_dependency_items():
                 log("  [dry-run] would run: npm ci (cwd: %s)" % APP_DIR)
             else:
-                log("  [dry-run] npm ci: skipped (node_modules present in %s)" % APP_DIR)
+                log("  [dry-run] npm ci: skipped (dev dependencies healthy in %s)" % APP_DIR)
         else:
             extra = prepare(root, platform_slug, config) or {}
             env.update({str(k): str(v) for k, v in extra.items()})
