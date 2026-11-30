@@ -7,9 +7,7 @@
       "link": "douxia-app/vendor/kylinmask",
       "languages": [
         "ts"
-      ],
-      "platform": "darwin-x64",
-      "link_mode": "auto"
+      ]
     },
     {
       "product": "lianxia",
