@@ -197,6 +197,9 @@ export default {
   vendorChat: {
     loaded: '{name} 对话已在背景加载',
     show: '显示{name}对话',
+    loading: '{name} 页面正在加载…',
+    loadFailed: '{name} 页面加载失败{detail}，请检查网络后重试',
+    retryLoad: '重新加载',
     captureSuccess: '采集成功，已保存 {count} 条消息',
     captureFailed: '采集失败',
     captureError: '采集出错: {msg}'

@@ -47,5 +47,13 @@ describe('i18n parity (zh-CN ↔ en)', () => {
     // TODO-018 — About page shows the build commit next to the version
     expect(zhCN.settings.commit).toBeTruthy()
     expect(en.settings.commit).toBeTruthy()
+    // TODO-036 — vendor page loading / failure / retry copy (parity test above
+    // enforces the same keys in en)
+    expect(zhCN.vendorChat.loading).toBeTruthy()
+    expect(zhCN.vendorChat.loadFailed).toBeTruthy()
+    expect(zhCN.vendorChat.retryLoad).toBeTruthy()
+    expect(en.vendorChat.loading).toBeTruthy()
+    expect(en.vendorChat.loadFailed).toBeTruthy()
+    expect(en.vendorChat.retryLoad).toBeTruthy()
   })
 })

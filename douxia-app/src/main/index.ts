@@ -9,6 +9,7 @@ import { registerIpcHandlers } from './ipc'
 // and to serve imported attachments to the renderer (TODO-001).
 import { registerAttachmentProtocolHandler } from './attachments'
 import { getEngine } from './engines/registry'
+import { vendorViewStates } from './vendor-view-state'
 import { logDir as resolveLogDir } from './paths'
 import { resolveConfig } from './lianxia/config'
 import {
@@ -61,6 +62,21 @@ function sendToMainWindow(channel: string, payload: unknown): void {
       error: e instanceof Error ? e.message : String(e),
     })
   }
+}
+
+// TODO-036: push every load-state transition to the placeholder UI.
+vendorViewStates.setOnChange((snapshot) => {
+  sendToMainWindow('vendor:view-state-changed', snapshot)
+})
+
+/** Normalise an Electron loadURL rejection into the IPC error fields. */
+function vendorLoadError(err: unknown): { code: number; description: string } {
+  const e = err as { errno?: number; code?: string | number; message?: string } | null
+  const code = typeof e?.errno === 'number'
+    ? e.errno
+    : typeof e?.code === 'number' ? e.code : -1
+  const description = (typeof e?.code === 'string' && e.code) || e?.message || String(err)
+  return { code, description }
 }
 
 /**
@@ -180,15 +196,28 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
     ;(global as any).__doubaoView = view
   }
 
-  // Load URL but don't add to window — caller controls visibility
+  // Load URL but don't add to window — caller controls visibility.
+  // TODO-036: the attempt token makes a stale failure (ERR_ABORTED from the load
+  // that an explicit retry superseded) unable to poison the new attempt.
+  const loadAttempt = vendorViewStates.begin(vendorName, engine.homeUrl)
   // loadURL rejects on failed/aborted navigation (ERR_ABORTED etc.); without a
   // catch this becomes an unhandled rejection which Electron may crash on.
   view.webContents.loadURL(engine.homeUrl).catch((err) => {
     L.clogWarn("main", `[main] loadURL failed for ${vendorName}:`, err)
+    const { code, description } = vendorLoadError(err)
+    vendorViewStates.markFailed(vendorName, engine.homeUrl, code, description, loadAttempt)
   })
 
-  view.webContents.on('did-fail-load', (_e, code, desc) => {
+  view.webContents.on('did-fail-load', (_e, code, desc, validatedUrl, isMainFrame) => {
+    if (!isMainFrame) return
     L.clog("main", `[main] BrowserView load failed for ${vendorName}: ${code} ${desc}`)
+    vendorViewStates.markFailed(
+      vendorName,
+      validatedUrl || engine.homeUrl,
+      code,
+      desc,
+      loadAttempt,
+    )
   })
 
   // Track pending navigation URL for crash recovery
@@ -271,6 +300,9 @@ function getOrCreateVendorView(vendorName: string): BrowserView | null {
   view.webContents.on('did-finish-load', () => {
     const loadedUrl = view.webContents.getURL()
     L.clog("main", `[main] BrowserView loaded for ${vendorName}: ${loadedUrl}`)
+    // TODO-036: only a completed main-frame load makes the cached view safe to
+    // attach. Mark against the attempted (home) URL, not a redirect target.
+    vendorViewStates.markReady(vendorName, engine.homeUrl, loadAttempt)
     // Reset crash tracking on successful homepage load
     if (loadedUrl.startsWith(engine.homeUrl)) {
       crashCount = 0

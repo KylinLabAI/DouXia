@@ -59,6 +59,8 @@ import {
   updateMaxMsgIndex
 } from './database'
 import { getEngine, getAllVendorInfo } from './engines/registry'
+import { vendorViewStates } from './vendor-view-state'
+import { ensureVendorViewReady as ensureVendorViewReadyCore } from './vendor-view-ready'
 import {
   classifyConversations,
   summarizeConversation,
@@ -143,6 +145,26 @@ function ok<T>(data: T) {
 
 function fail(code: string, message: string) {
   return { success: false, error: { code, message } }
+}
+
+// ─── TODO-036: vendor view load-state helpers ──────────────────────
+// The gate itself lives in the Electron-free `vendor-view-ready` module so the
+// retry contract is unit-testable. Both `vendor:switch` and
+// `vendor:show-view(show=true)` go through this thin main-process adapter.
+async function ensureVendorViewReady(
+  vendorName: string,
+  view: BrowserView,
+): Promise<{ ready: boolean; message?: string }> {
+  return ensureVendorViewReadyCore({
+    vendorName,
+    homeUrl: getEngine(vendorName)?.homeUrl || vendorViewStates.snapshot(vendorName).url,
+    view,
+    store: vendorViewStates,
+    logger: {
+      info: (message) => L.clog("ipc", message),
+      error: (message) => L.clogError("ipc", message),
+    },
+  })
 }
 
 /** Fire-and-forget push to the renderer (slider challenge, update progress). */
@@ -771,6 +793,11 @@ export function registerIpcHandlers(): void {
     }
   })
 
+  // TODO-036: the renderer reads this to distinguish loading / ready / failed.
+  ipcMain.handle('vendor:view-state', async (_e, vendorName: string) => {
+    return vendorViewStates.snapshot(vendorName)
+  })
+
   ipcMain.handle('vendor:show-view', async (_e, vendorName: string, show: boolean) => {
     const getOrCreateVendorView = (global as any).__getOrCreateVendorView as ((name: string) => BrowserView | null) | undefined
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
@@ -778,8 +805,16 @@ export function registerIpcHandlers(): void {
 
     if (show) {
       // Lazy-create if needed
-      const view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+      let view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
       if (!view) return fail('VIEW_NOT_READY', `Cannot create view for ${vendorName}`)
+      if (view.webContents.isDestroyed()) {
+        ;(global as any).__vendorViews?.delete(vendorName)
+        view = getOrCreateVendorView ? getOrCreateVendorView(vendorName) : null
+        if (!view) return fail('VIEW_NOT_READY', `Cannot recreate view for ${vendorName}`)
+      }
+
+      const readiness = await ensureVendorViewReady(vendorName, view)
+      if (!readiness.ready) return fail('VIEW_LOAD_FAILED', readiness.message || 'View load failed')
 
       const sidebarWidth = 180
       const [width, height] = mainWindow.getContentSize()
@@ -837,6 +872,15 @@ export function registerIpcHandlers(): void {
           L.scenarioEnd('ipc', { totalSteps: 1, passed: 0, failed: 1, durationMs: Date.now() - swStart, failedSteps: ['vendor.switch.entry'] })
           return fail('VIEW_NOT_READY', `View for ${vendorName} is destroyed and cannot be recreated`)
         }
+      }
+
+      // TODO-036: `isDestroyed()` alone is not readiness — a cached view whose
+      // home-page load failed must be retried once here, and a second failure
+      // must be reported instead of silently showing a broken page.
+      const readiness = await ensureVendorViewReady(vendorName, view)
+      if (!readiness.ready) {
+        L.scenarioEnd('ipc', { totalSteps: 1, passed: 0, failed: 1, durationMs: Date.now() - swStart, failedSteps: ['vendor.switch.entry'] })
+        return fail('VIEW_LOAD_FAILED', readiness.message || 'View load failed')
       }
 
       const sidebarWidth = 180

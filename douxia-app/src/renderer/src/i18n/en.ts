@@ -197,6 +197,9 @@ export default {
   vendorChat: {
     loaded: '{name} chat loaded in background',
     show: 'Show {name} Chat',
+    loading: 'Loading {name} page…',
+    loadFailed: 'Failed to load {name} page{detail}. Check your connection and try again',
+    retryLoad: 'Reload',
     captureSuccess: 'Captured {count} messages',
     captureFailed: 'Capture failed',
     captureError: 'Capture error: {msg}'
