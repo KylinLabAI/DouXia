@@ -9,6 +9,25 @@ interface VendorViewStateSnapshot {
   errorDescription?: string
 }
 
+// TODO-037: typed import result so the renderer can explain a skipped capture.
+interface GroupCaptureSummary {
+  status: 'ok' | 'unavailable'
+  reason: 'VIEW_NOT_READY' | 'NO_PROJECT_SECTION' | 'NO_CHAT_LINKS' | 'TIMEOUT' | 'CANCELLED' | null
+  folders: number
+  ids: number
+}
+
+interface ImportAllResult {
+  total: number
+  imported: number
+  skipped: number
+  errors: number
+  errorDetails?: string[]
+  cancelled: boolean
+  mode?: 'full' | 'titles' | 'messages'
+  groupCapture: GroupCaptureSummary
+}
+
 // Expose API to the renderer process (management UI)
 contextBridge.exposeInMainWorld('api', {
   // Conversations
@@ -173,7 +192,8 @@ contextBridge.exposeInMainWorld('api', {
   // Capture
   capture: {
     manual: () => ipcRenderer.invoke('capture:manual'),
-    importAll: (mode?: 'full' | 'titles' | 'messages') => ipcRenderer.invoke('capture:import-all', mode),
+    importAll: (mode?: 'full' | 'titles' | 'messages'): Promise<ImportAllResult> =>
+      ipcRenderer.invoke('capture:import-all', mode),
     cancelImport: () => ipcRenderer.invoke('capture:cancel-import'),
     importAllVendor: (vendorName: string, mode?: 'full' | 'titles' | 'messages') =>
       ipcRenderer.invoke('capture:import-all-vendor', vendorName, mode),

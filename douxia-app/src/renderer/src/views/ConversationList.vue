@@ -663,6 +663,24 @@ async function handleImportAll() {
       if (errors > 0 && !cancelled) {
         ElMessage.warning(t('conversationList.importErrors', { count: errors }))
       }
+      // TODO-037: keep the import-count message above unchanged; only warn
+      // when the best-effort group capture could not read project groups.
+      const groupCapture = result.data.groupCapture
+      if (groupCapture?.status === 'unavailable') {
+        const reasonKey: Record<string, string> = {
+          VIEW_NOT_READY: 'groupCaptureViewNotReady',
+          NO_PROJECT_SECTION: 'groupCaptureNoProjectSection',
+          NO_CHAT_LINKS: 'groupCaptureNoChatLinks',
+          TIMEOUT: 'groupCaptureTimeout',
+          CANCELLED: 'groupCaptureCancelled'
+        }
+        const key = reasonKey[groupCapture.reason || ''] || 'groupCaptureNoChatLinks'
+        ElMessage.warning(
+          t('conversationList.groupCaptureUnavailable', {
+            reason: t(`conversationList.${key}`)
+          })
+        )
+      }
       store.fetchList()
       // A fresh import may introduce new platform groups — refresh the dropdown.
       store.fetchGroups(store.filterVendor || undefined)

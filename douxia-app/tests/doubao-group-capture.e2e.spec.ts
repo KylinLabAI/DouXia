@@ -99,18 +99,20 @@ test('empty 项目 label does not hide the populated project group', async () =>
 
       await view.webContents.executeJavaScript(`document.body.innerHTML = ${JSON.stringify(html)}; 'ok'`)
 
-      const groups = await new Promise<any[]>((resolve) => {
+      // TODO-037: the preload now returns {groups, status, reason}, not a bare
+      // array, so the importer can explain why a capture did not happen.
+      const groups = await new Promise<any>((resolve) => {
         let done = false
-        const finish = (value: any[]) => {
+        const finish = (value: any) => {
           if (done) return
           done = true
           ipcMain.removeListener('capture:groups-result', listener)
-          resolve(value)
+          resolve(value || { groups: [], status: 'unavailable', reason: 'NO_CHAT_LINKS' })
         }
-        const listener = (_e: unknown, value: any[]) => finish(value || [])
+        const listener = (_e: unknown, value: any) => finish(value)
         ipcMain.on('capture:groups-result', listener)
         view.webContents.send('capture:list-groups')
-        setTimeout(() => finish([]), 20000)
+        setTimeout(() => finish({ groups: [], status: 'unavailable', reason: 'TIMEOUT' }), 20000)
       })
       return { groups }
     },
@@ -118,7 +120,10 @@ test('empty 项目 label does not hide the populated project group', async () =>
   )
 
   expect(capture, JSON.stringify(capture)).not.toHaveProperty('error')
-  const groups = (capture as any).groups as { name: string; ids: string[] }[]
+  const result = (capture as any).groups
+  const groups: { name: string; ids: string[] }[] = Array.isArray(result)
+    ? result
+    : Array.isArray(result?.groups) ? result.groups : []
   const match = groups.find((g) => g.name === GROUP)
   expect(match, `captured groups: ${JSON.stringify(groups)}`).toBeTruthy()
   expect(match!.ids).toContain(CHAT_ID)

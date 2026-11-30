@@ -111,6 +111,12 @@ export default {
     stopImport: 'Stop',
     importStopping: 'Stopping...',
     importCancelled: 'Import cancelled, {count} conversations imported',
+    groupCaptureUnavailable: 'Project groups were not synced: {reason}. Re-import after the page recovers to fill them in',
+    groupCaptureViewNotReady: 'the Doubao page is unavailable',
+    groupCaptureNoProjectSection: 'the 项目 section could not be read',
+    groupCaptureNoChatLinks: 'no conversations could be read under the groups',
+    groupCaptureTimeout: 'reading groups timed out',
+    groupCaptureCancelled: 'reading groups was cancelled',
     emptyTrash: 'Empty Trash',
     confirmEmptyTrash: 'Permanently delete all conversations in the trash? This cannot be undone.',
     emptiedCount: 'Trash emptied, {count} conversations deleted'
