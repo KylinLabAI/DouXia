@@ -1,5 +1,5 @@
 import * as L from "../shared/logger";
-import { abortGroupScrape, DEFAULT_GROUP_SCRAPE_BUDGET_MS, scrapeCurrentConversation, scrapeProjectGroups, scrollAndScrapeSidebar } from "../shared/doubao-import";
+import { abortGroupScrape, DEFAULT_GROUP_SCRAPE_BUDGET_MS, scrapeCurrentConversation, scrapeProjectGroupsDetailed, scrollAndScrapeSidebar } from "../shared/doubao-import";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -138,10 +138,10 @@ ipcRenderer.on('capture:list-groups', async () => {
   // told apart from a request that never reached the page (TODO-029).
   L.clog("doubao-capture", `[douxia] group scrape: start (budget ${DEFAULT_GROUP_SCRAPE_BUDGET_MS}ms)`)
   try {
-    const groups = await scrapeProjectGroups()
-    ipcRenderer.send('capture:groups-result', groups)
+    const result = await scrapeProjectGroupsDetailed()
+    ipcRenderer.send('capture:groups-result', result)
   } catch (err) {
     L.clogError("doubao-capture", '[douxia] group scrape failed:', err)
-    ipcRenderer.send('capture:groups-result', [])
+    ipcRenderer.send('capture:groups-result', { groups: [], status: 'unavailable', reason: 'NO_CHAT_LINKS' })
   }
 })

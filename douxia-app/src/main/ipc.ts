@@ -62,6 +62,13 @@ import { getEngine, getAllVendorInfo } from './engines/registry'
 import { vendorViewStates } from './vendor-view-state'
 import { ensureVendorViewReady as ensureVendorViewReadyCore } from './vendor-view-ready'
 import {
+  buildGroupCaptureSummary,
+  planGroupMapping,
+  unavailableGroupCapture,
+  type GroupCaptureResult,
+} from '../shared/group-capture'
+import { createGroupCaptureRequest } from './group-capture-request'
+import {
   classifyConversations,
   summarizeConversation,
   suggestCleanup,
@@ -2069,40 +2076,24 @@ export function registerIpcHandlers(): void {
     }
   }
 
+  // TODO-037: the gate/timeout/cancel logic lives in an Electron-free module
+  // so all reasons are behaviourally tested; this is the main-process adapter.
   function requestVendorGroups(
     view: BrowserView,
     timeoutMs: number
-  ): Promise<{ name: string; ids: string[] }[]> {
-    return new Promise((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const settle = (result: unknown) => {
-        if (timer) clearTimeout(timer)
-        if ((global as any).__groupsResolver === settle) (global as any).__groupsResolver = null
-        const groups = Array.isArray(result) ? result : []
-        const clean = groups
-          .filter((g: any) => g && typeof g.name === 'string' && g.name.trim() && Array.isArray(g.ids))
-          .map((g: any) => ({ name: g.name.trim(), ids: g.ids.filter((id: any) => typeof id === 'string' && id) }))
-          .filter((g: any) => g.ids.length > 0)
-        resolve(clean)
-      }
-      timer = setTimeout(() => {
-        if ((global as any).__groupsResolver === settle) (global as any).__groupsResolver = null
-        L.clog("ipc", `[import] group capture timed out after ${timeoutMs}ms`)
-        abortGroupScrape('timeout')
-        resolve([])
-      }, timeoutMs)
-      ;(global as any).__groupsResolver = settle
-      // The view can go away between the earlier capture calls and here;
-      // resolve [] instead of rejecting so this can never abort an import.
-      try {
-        if (view.webContents.isDestroyed()) throw new Error('view destroyed')
-        L.clog("ipc", `[import] group capture request dispatching (timeout ${timeoutMs}ms)`)
-        view.webContents.send('capture:list-groups')
-      } catch (err) {
-        L.clogError("ipc", '[import] group capture request failed:', err)
-        settle([])
-      }
-    })
+  ): Promise<GroupCaptureResult> {
+    return createGroupCaptureRequest({
+      viewState: vendorViewStates.snapshot('doubao'),
+      isViewDestroyed: () => view.webContents.isDestroyed(),
+      sendRequest: () => view.webContents.send('capture:list-groups'),
+      abort: abortGroupScrape,
+      registerResolver: (resolver) => { (global as any).__groupsResolver = resolver },
+      timeoutMs,
+      logger: {
+        info: (message) => L.clog("ipc", message),
+        error: (message) => L.clogError("ipc", message),
+      },
+    })()
   }
 
   ipcMain.handle('capture:cancel-import', async () => {
@@ -2113,7 +2104,7 @@ export function registerIpcHandlers(): void {
     // settling it resolves [] and the importer re-checks importCancelled right
     // after the await, so Stop is not stuck behind the scrape.
     const pendingGroups = (global as any).__groupsResolver
-    if (typeof pendingGroups === 'function') pendingGroups(null)
+    if (typeof pendingGroups === 'function') pendingGroups(null, 'CANCELLED')
     abortGroupScrape('cancel')
     return ok({ cancelled: true })
   })
@@ -2125,6 +2116,11 @@ export function registerIpcHandlers(): void {
     const importMode = mode || 'full'
     const titlesOnly = importMode === 'titles'
     const messagesOnly = importMode === 'messages' // messages mode = no skip optimization
+    // TODO-037: every successful result (including early cancels) carries a
+    // group-capture summary so the UI can explain why no groups were synced.
+    // `fail()` keeps the §3.1 `{success,error}` envelope unchanged — there are
+    // no import counts on that path for a groupCapture summary to accompany.
+    let groupCapture = buildGroupCaptureSummary(unavailableGroupCapture('VIEW_NOT_READY'))
     const doubaoView = (global as any).__doubaoView as BrowserView | null
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
@@ -2160,7 +2156,12 @@ export function registerIpcHandlers(): void {
       L.clog("ipc", `[import][checkpoint] api-list: count=${apiConversations.length} withUpdatedAt=${apiConversations.filter((c) => c.updated_at).length} withTitle=${apiConversations.filter((c) => c.title).length}`)
       if (importCancelled) {
         L.clog("ipc", '[import] Cancelled during enumeration; aborting')
-        return ok({ total: apiConversations.length, imported: 0, skipped: 0, errors: 0, cancelled: true, mode: importMode })
+        // No gate or scrape ran yet — this is a cancellation, not a failed page.
+        groupCapture = buildGroupCaptureSummary(unavailableGroupCapture('CANCELLED'))
+        return ok({
+          total: apiConversations.length, imported: 0, skipped: 0, errors: 0,
+          cancelled: true, mode: importMode, groupCapture,
+        })
       }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('capture:import-progress', { current: 0, total: apiConversations.length, title: '正在扫描会话列表…' })
@@ -2206,29 +2207,38 @@ export function registerIpcHandlers(): void {
 
       if (importCancelled) {
         L.clog("ipc", '[import] Cancelled before writes; aborting')
-        return ok({ total: sidebarItems.length, imported: 0, skipped: 0, errors: 0, cancelled: true, mode: importMode })
+        groupCapture = buildGroupCaptureSummary(unavailableGroupCapture('CANCELLED'))
+        return ok({
+          total: sidebarItems.length, imported: 0, skipped: 0, errors: 0,
+          cancelled: true, mode: importMode, groupCapture,
+        })
       }
 
       // ═══ TODO-002: capture the platform's「项目」group membership ═══
       // Best-effort DOM scrape (see requestVendorGroups): resolves [] on
       // timeout/changed DOM, and only ids actually found are touched — a
       // conversation whose group cannot be determined keeps its stored value.
-      const doubaoGroups = await requestVendorGroups(doubaoView, 45000)
+      const groupCaptureResult = await requestVendorGroups(doubaoView, 45000)
+      groupCapture = buildGroupCaptureSummary(groupCaptureResult)
+      L.clog(
+        "ipc",
+        `[import][checkpoint] group capture: status=${groupCapture.status} reason=${groupCapture.reason ?? 'none'} folders=${groupCapture.folders} ids=${groupCapture.ids}`,
+      )
       if (importCancelled) {
         L.clog("ipc", '[import] Cancelled during group capture; skipping group sync')
-        return ok({ total: sidebarItems.length, imported: 0, skipped: 0, errors: 0, cancelled: true, mode: importMode })
+        return ok({
+          total: sidebarItems.length, imported: 0, skipped: 0, errors: 0,
+          cancelled: true, mode: importMode, groupCapture,
+        })
       }
-      const idToGroup = new Map<string, string | null>()
-      for (const g of doubaoGroups) {
-        for (const id of g.ids) {
-          if (id && !idToGroup.has(id)) idToGroup.set(id, g.name)
-        }
-      }
+      // First-wins mapping; an unavailable capture plans nothing, so no stored
+      // group value is cleared (fail-closed, §8.1 degrade rule).
+      const idToGroup = new Map<string, string | null>(planGroupMapping(groupCaptureResult))
       if (idToGroup.size > 0) {
         const changed = applyConversationGroupMapping('doubao', idToGroup)
-        L.clog("ipc", `[import][checkpoint] groups: folders=${doubaoGroups.length} ids=${idToGroup.size} rowsUpdated=${changed} :: ${doubaoGroups.map((g) => `${g.name}(${g.ids.length})`).join(', ')}`)
+        L.clog("ipc", `[import][checkpoint] groups: folders=${groupCapture.folders} ids=${idToGroup.size} rowsUpdated=${changed} :: ${groupCaptureResult.groups.map((g) => `${g.name}(${g.ids.length})`).join(', ')}`)
       } else {
-        L.clog("ipc", '[import] groups: none captured — stored group values left untouched')
+        L.clog("ipc", `[import] groups: none captured (${groupCapture.reason ?? 'no ids'}) — stored group values left untouched`)
       }
 
       const imported: string[] = []
@@ -2273,7 +2283,8 @@ export function registerIpcHandlers(): void {
           errors: errors.length,
           errorDetails: errors,
           cancelled: importCancelled,
-          mode: 'titles'
+          mode: 'titles',
+          groupCapture
         })
       }
 
@@ -2486,7 +2497,8 @@ export function registerIpcHandlers(): void {
         skipped: skipped.length,
         errors: errors.length,
         errorDetails: errors,
-        cancelled: importCancelled
+        cancelled: importCancelled,
+        groupCapture
       })
     } catch (err: any) {
       return fail('IMPORT_ERROR', err.message)

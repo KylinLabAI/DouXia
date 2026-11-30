@@ -25,13 +25,13 @@ import { join } from 'node:path'
 
 const appRoot = join(__dirname, '..')
 const indexSrc = readFileSync(join(appRoot, 'src/main/index.ts'), 'utf8')
-const ipcSrc = readFileSync(join(appRoot, 'src/main/ipc.ts'), 'utf8')
+const requestSrc = readFileSync(join(appRoot, 'src/main/group-capture-request.ts'), 'utf8')
 
 const env = vi.hoisted(() => ({
   clog: vi.fn(),
   on: vi.fn(),
   send: vi.fn(),
-  scrapeProjectGroups: vi.fn(),
+  scrapeProjectGroupsDetailed: vi.fn(),
   abortGroupScrape: vi.fn(),
 }))
 
@@ -47,7 +47,7 @@ vi.mock('../src/shared/doubao-import', async (importOriginal) => {
   return {
     ...actual,
     abortGroupScrape: env.abortGroupScrape,
-    scrapeProjectGroups: env.scrapeProjectGroups,
+    scrapeProjectGroupsDetailed: env.scrapeProjectGroupsDetailed,
   }
 })
 
@@ -78,12 +78,14 @@ describe('vendor view throttling (static wiring)', () => {
 
 describe('group capture observability (static wiring)', () => {
   it('logs the outgoing group request before sending it, with the wait timeout', () => {
-    const start = ipcSrc.indexOf('function requestVendorGroups')
+    const start = requestSrc.indexOf('const settle: GroupCaptureResolver')
     expect(start).toBeGreaterThan(-1)
-    const region = ipcSrc.slice(start, ipcSrc.indexOf("ipcMain.handle('capture:cancel-import'"))
+    const region = requestSrc.slice(start)
 
-    const requestLogAt = region.search(/L\.clog\(["']ipc["'],\s*`[^`]*group capture request[^`]*\$\{timeoutMs\}/)
-    const sendAt = region.indexOf("send('capture:list-groups')")
+    // TODO-037: the requester was extracted from ipc.ts; the log/send order is
+    // unchanged, only its home moved to the Electron-free module.
+    const requestLogAt = region.search(/logger\?\.info\(`\[import\] group capture request dispatching[^`]*\$\{deps\.timeoutMs\}/)
+    const sendAt = region.indexOf('deps.sendRequest()')
     expect(sendAt).toBeGreaterThan(-1)
     expect(requestLogAt).toBeGreaterThan(-1)
     expect(requestLogAt).toBeLessThan(sendAt)
@@ -94,7 +96,7 @@ describe('preload group scrape start log', () => {
   beforeEach(() => {
     env.clog.mockClear()
     env.send.mockClear()
-    env.scrapeProjectGroups.mockReset()
+    env.scrapeProjectGroupsDetailed.mockReset()
   })
 
   beforeAll(async () => {
@@ -102,7 +104,11 @@ describe('preload group scrape start log', () => {
   })
 
   it('logs the scrape start with the scrape budget before scraping', async () => {
-    env.scrapeProjectGroups.mockResolvedValue([{ name: '项目 A', ids: ['c1'] }])
+    env.scrapeProjectGroupsDetailed.mockResolvedValue({
+      groups: [{ name: '项目 A', ids: ['c1'] }],
+      status: 'ok',
+      reason: null,
+    })
 
     await handlerFor('capture:list-groups')()
 
@@ -115,9 +121,13 @@ describe('preload group scrape start log', () => {
     // The start log must land before the scrape is kicked off, otherwise it
     // cannot prove the request arrived prior to a clamped timer.
     expect(env.clog.mock.invocationCallOrder[0]).toBeLessThan(
-      env.scrapeProjectGroups.mock.invocationCallOrder[0]
+      env.scrapeProjectGroupsDetailed.mock.invocationCallOrder[0]
     )
-    expect(env.scrapeProjectGroups).toHaveBeenCalledTimes(1)
-    expect(env.send).toHaveBeenCalledWith('capture:groups-result', [{ name: '项目 A', ids: ['c1'] }])
+    expect(env.scrapeProjectGroupsDetailed).toHaveBeenCalledTimes(1)
+    expect(env.send).toHaveBeenCalledWith('capture:groups-result', {
+      groups: [{ name: '项目 A', ids: ['c1'] }],
+      status: 'ok',
+      reason: null,
+    })
   })
 })

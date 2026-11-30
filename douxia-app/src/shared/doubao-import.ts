@@ -16,6 +16,7 @@ import * as L from './logger'
 import { normalizeConversationTitle } from './title'
 import { folderRowName, isPlausibleGroupName, rowOwnText } from './doubao-group-name'
 import { collectAttachmentsFromDom, type AttachmentCandidate } from './message-attachments'
+import type { GroupCaptureReason, GroupCaptureResult } from './group-capture'
 
 export interface RawDoubaoMessage {
   tts_content?: string
@@ -724,8 +725,20 @@ function folderAncestorOf(link: HTMLElement, section: HTMLElement): HTMLElement 
  */
 export const DEFAULT_GROUP_SCRAPE_BUDGET_MS = 32000
 
-export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise<{ name: string; ids: string[] }[]> {
+/**
+ * TODO-037: the same best-effort scrape, but with the reason it stopped. The
+ * importer uses this to tell "page not ready" / "no 项目 section" / "no chat
+ * links" / timeout / cancellation apart from a genuinely empty project list.
+ */
+export async function scrapeProjectGroupsDetailed(opts?: { budgetMs?: number }): Promise<GroupCaptureResult> {
   const groups: { name: string; ids: string[] }[] = []
+  // Default reason: the section was found but nothing could be mapped.
+  let reason: GroupCaptureReason = 'NO_CHAT_LINKS'
+  const done = (): GroupCaptureResult => ({
+    groups,
+    status: groups.length > 0 ? 'ok' : 'unavailable',
+    reason: groups.length > 0 ? null : reason,
+  })
   groupScrapeAbort = false
   const budgetMs = opts?.budgetMs ?? DEFAULT_GROUP_SCRAPE_BUDGET_MS
   const deadline = Date.now() + budgetMs
@@ -754,10 +767,14 @@ export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise
       savedScroll,
       () => groupScrapeAbort || budgetExceeded()
     )
-    if (groupScrapeAbort) return groups
+    if (groupScrapeAbort) {
+      reason = 'CANCELLED'
+      return done()
+    }
     if (!section) {
+      reason = 'NO_PROJECT_SECTION'
       L.clog("doubao-capture", '[douxia] group scrape:「项目」section not found')
-      return groups
+      return done()
     }
 
     // Folders the bulk expand missed (still collapsed inside the section).
@@ -773,12 +790,16 @@ export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise
       }
       await groupSleep(300)
     }
-    if (groupScrapeAbort) return groups
+    if (groupScrapeAbort) {
+      reason = 'CANCELLED'
+      return done()
+    }
 
     // Budget exhaustion is not an abort: map the folders that are already
     // visible — partial groups beat an empty result — and leave an anchor
     // for the next diagnosis (TODO-016).
     if (budgetExceeded()) {
+      reason = 'TIMEOUT'
       L.clogWarn(
         "doubao-capture",
         `[douxia] group scrape budget: ${budgetMs}ms exhausted — mapping the already-visible folders instead of returning nothing`
@@ -787,8 +808,9 @@ export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise
 
     const chatLinks = section.querySelectorAll('a[href*="/chat/"]')
     if (chatLinks.length === 0) {
+      reason = 'NO_CHAT_LINKS'
       L.clog("doubao-capture", '[douxia] group scrape: section has no chat links — nothing to map')
-      return groups
+      return done()
     }
 
     // Map every visible chat to its folder. Chats outside any folder stay
@@ -849,5 +871,10 @@ export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise
   }
   const total = groups.reduce((n, g) => n + g.ids.length, 0)
   L.clog("doubao-capture", `[douxia] group scrape done: ${groups.length} groups, ${total} conversations`)
-  return groups
+  return done()
+}
+
+/** Backward-compatible array view used by the CLI and existing scrape tests. */
+export async function scrapeProjectGroups(opts?: { budgetMs?: number }): Promise<{ name: string; ids: string[] }[]> {
+  return (await scrapeProjectGroupsDetailed(opts)).groups
 }

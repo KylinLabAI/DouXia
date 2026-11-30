@@ -968,6 +968,29 @@ app.on('ready', async () => {
     assertEqual(applyConversationGroupMapping('yuanbao', new Map()), 0, 'empty mapping is a no-op')
   })
 
+  test('TODO-037: re-import fills missing group values, empty capture clears nothing', () => {
+    upsertConversation({
+      vendor: 'doubao', vendor_id: 're1', title: 'No group yet',
+      messages: [{ role: 'user', content: 'hi' }]
+    })
+    upsertConversation({
+      vendor: 'doubao', vendor_id: 're2', title: 'Already grouped', group_name: 'Keep',
+      messages: [{ role: 'user', content: 'hi' }]
+    })
+    // A page-unavailable import plans no mapping: stored values stay as they are.
+    assertEqual(applyConversationGroupMapping('doubao', new Map()), 0, 'empty capture is a no-op')
+    assertEqual(getConversationByVendorId('doubao', 're1').group_name, null, 'missing group stays missing')
+    assertEqual(getConversationByVendorId('doubao', 're2').group_name, 'Keep', 'stored group untouched')
+    // After recovery, a normal re-import fills the missing value via the
+    // existing dedupe/update path — no group-only IPC needed.
+    const changed = applyConversationGroupMapping('doubao', new Map([
+      ['re1', '项目 A'], ['re2', '项目 B']
+    ]))
+    assertEqual(changed, 2, 'both rows updated on the recovered re-import')
+    assertEqual(getConversationByVendorId('doubao', 're1').group_name, '项目 A', 'missing value filled')
+    assertEqual(getConversationByVendorId('doubao', 're2').group_name, '项目 B', 'existing value updated')
+  })
+
   test('searchConversations keeps the group filter applied', () => {
     upsertConversation({
       vendor: 'yuanbao', vendor_id: 'sg1', title: 'Grouped search',

@@ -111,6 +111,12 @@ export default {
     stopImport: '停止',
     importStopping: '正在停止...',
     importCancelled: '导入已取消，已导入 {count} 条',
+    groupCaptureUnavailable: '项目分组未同步：{reason}。页面恢复后重新导入可补齐分组',
+    groupCaptureViewNotReady: '豆包页面不可用',
+    groupCaptureNoProjectSection: '未读取到「项目」分组区域',
+    groupCaptureNoChatLinks: '未读取到分组下的对话',
+    groupCaptureTimeout: '读取分组超时',
+    groupCaptureCancelled: '读取分组已取消',
     emptyTrash: '清空回收站',
     confirmEmptyTrash: '确定要彻底删除回收站中的全部对话吗？此操作不可恢复。',
     emptiedCount: '已清空回收站，共删除 {count} 条对话'
