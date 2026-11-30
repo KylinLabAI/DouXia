@@ -112,6 +112,7 @@ export default {
     importStopping: 'Stopping...',
     importCancelled: 'Import cancelled, {count} conversations imported',
     groupCaptureUnavailable: 'Project groups were not synced: {reason}. Re-import after the page recovers to fill them in',
+    groupCapturePartial: 'Project groups partially synced: {captured}/{expected} conversations matched; the remaining {missing} keep their stored group. Re-import after the page fully loads to fill them in',
     groupCaptureViewNotReady: 'the Doubao page is unavailable',
     groupCaptureNoProjectSection: 'the 项目 section could not be read',
     groupCaptureNoChatLinks: 'no conversations could be read under the groups',

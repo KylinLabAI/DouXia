@@ -15,7 +15,7 @@ import * as L from '../src/shared/logger'
 
 vi.mock('../src/shared/logger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/shared/logger')>()
-  return { ...actual, clogWarn: vi.fn() }
+  return { ...actual, clog: vi.fn(), clogWarn: vi.fn() }
 })
 
 interface FixtureConv {
@@ -249,4 +249,80 @@ describe('project section selection (TODO-031)', () => {
 
     expect(groups).toEqual([{ name: 'Late-Folder', ids: ['44444444444'] }])
   })
+})
+
+// ─── TODO-038: iterative project-folder rounds ──────────────────────────────
+//
+// The sidebar is virtualized and the hidden BrowserView renders only the
+// folders currently in view: the 2026-11-30 capture clicked 展开更多项目 once,
+// saw six of seven folders, and never rendered 文学 — so the target
+// conversation's group_name stayed NULL. The scrape now expands, sweeps the
+// scrollable containers and re-maps until two rounds add no new IDs.
+
+describe('project folder coverage rounds (TODO-038)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    vi.mocked(L.clogWarn).mockClear()
+    vi.mocked(L.clog).mockClear?.()
+  })
+
+  it('maps a hidden 文学 folder once a scroll round renders it', async () => {
+    // Virtualized-sidebar shape: the 项目 section lives inside the scroller,
+    // and the target folder enters the DOM only when the scroller reaches its
+    // window (scrollTop >= 300).
+    const scroller = document.createElement('div')
+    scroller.className = 'sidebar'
+    Object.defineProperty(scroller, 'scrollHeight', { value: 600 })
+    Object.defineProperty(scroller, 'clientHeight', { value: 200 })
+    scroller.innerHTML =
+      '<div><span>项目</span>' +
+      '<section aria-expanded="false"><div><span>Daily-Tool</span><span style="visibility: hidden">Daily-Tool</span></div>' +
+      '<a href="/chat/11111111111">Visible chat</a></section>' +
+      '</div>'
+    scroller.addEventListener('scroll', () => {
+      if (scroller.scrollTop < 300 || scroller.querySelector('#wenxue')) return
+      const late = document.createElement('div')
+      late.id = 'wenxue'
+      late.innerHTML =
+        '<section aria-expanded="false">' +
+        '<div><span>文学</span><span style="visibility: hidden">文学</span></div>' +
+        '<a href="/chat/38456215416017154">Hidden chat</a></section>'
+      // Render into the 项目 section itself — the virtualized list renders
+      // the folder inside the section, never outside it.
+      scroller.querySelector('div')!.appendChild(late)
+    })
+    document.body.appendChild(scroller)
+
+    const groups = await scrapeProjectGroups({ budgetMs: 15000 })
+
+    // RED before the fix: the one-shot scrape never rendered 文学, so the
+    // hidden conversation was mapped to nothing and its group stayed NULL.
+    expect(groups).toEqual([
+      { name: 'Daily-Tool', ids: ['11111111111'] },
+      { name: '文学', ids: ['38456215416017154'] },
+    ])
+    // The sweep moved the scroller; the scrape must put it back as found.
+    expect(scroller.scrollTop).toBe(0)
+  }, 20000)
+
+  it('stops after stable rounds instead of re-scraping forever', async () => {
+    document.body.innerHTML =
+      '<div>' +
+      '<span>项目</span>' +
+      '<section aria-expanded="false"><div><span>Alpha-Tool</span><span style="visibility: hidden">Alpha-Tool</span></div>' +
+      '<a href="/chat/33333333333">Chat in project</a></section>' +
+      '</div>'
+
+    const groups = await scrapeProjectGroups({ budgetMs: 60000 })
+
+    expect(groups).toEqual([{ name: 'Alpha-Tool', ids: ['33333333333'] }])
+    // The round log is one line per round (contract §6.2): a static sidebar
+    // must converge (map → stable → stable), not loop until the budget.
+    const roundNums = vi.mocked(L.clog).mock.calls
+      .map((c) => String(c[1]).match(/group scrape round (\d+)/)?.[1])
+      .filter((n): n is string => !!n)
+      .map(Number)
+    expect(roundNums.length).toBeGreaterThan(0)
+    expect(Math.max(...roundNums)).toBeLessThanOrEqual(5)
+  }, 20000)
 })

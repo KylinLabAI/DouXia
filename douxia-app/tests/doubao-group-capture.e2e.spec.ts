@@ -55,7 +55,10 @@ test.afterAll(async () => {
     try {
       await electronApp.evaluate(() => {
         const db = (globalThis as any).__douxia_db
-        if (db) db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp031-%'`).run()
+        if (db) {
+          db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp031-%'`).run()
+          db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp038-%'`).run()
+        }
       })
     } catch {
       // best-effort cleanup
@@ -170,3 +173,298 @@ test('empty 项目 label does not hide the populated project group', async () =>
   await expect(body, 'persisted group tag must be rendered').toContainText(GROUP)
   await expect(body, 'imported conversation must be listed').toContainText(TITLE)
 }, 120000)
+
+// ─── TODO-038: hidden project folder + partial-capture warning ──────────────
+//
+// The 2026-11-30 import enumerated 135 API conversations while the one-shot
+// DOM scrape saw only six folders / 32 IDs and still reported `ok`; the hidden
+// 文学 folder never rendered, so `doubao_id 38456215416017154` kept
+// `group_name = NULL` and the management table showed `-`.
+//
+// This case drives the shipped app end-to-end:
+//   1. real capture path: a fixture sidebar renders 文学 only after a scroll
+//      round — the hardened scraper must map it and leave scroll/expansion
+//      state exactly as found;
+//   2. partial run: the UI import (with the enumeration stubbed to a partial
+//      envelope) shows the partial-capture warning while conversation B keeps
+//      its stored group (fail-closed);
+//   3. corrected run: the import applies the captured 文学 mapping for B, no
+//      partial warning appears, and the table tag + group filter show 文学.
+
+const VENDOR_PREFIX_038 = `e2e-grp038-${runId}`
+const CHAT_A_038 = `${String(runId).slice(-9)}${String(runId % 89).padStart(2, '0')}`
+const CHAT_B_038 = `${String(runId).slice(-9)}${String(runId % 91).padStart(2, '0')}`
+const GROUP_ALPHA_038 = 'E2E-Project-Alpha'
+const GROUP_WENXUE_038 = '文学'
+const TITLE_A_038 = `E2E-可见分组-${runId}`
+const TITLE_B_038 = `E2E-隐藏文学-${runId}`
+
+const SIDEBAR_HTML_038 = `
+  <div class="sidebar" style="height: 100px; overflow-y: auto; position: relative;">
+    <div style="height: 600px"></div>
+    <div id="populated-project"><span>项目</span>
+      <section id="folder-alpha" aria-expanded="false">
+        <div><span>${GROUP_ALPHA_038}</span><span style="visibility: hidden">${GROUP_ALPHA_038}</span></div>
+        <a href="/chat/${CHAT_A_038}">Visible chat</a>
+      </section>
+    </div>
+  </div>`
+
+test('hidden 文学 folder is captured after scroll rounds; partial warning clears after re-import', async () => {
+  test.setTimeout(180000)
+
+  // ── 1. Real hidden view + fixture that renders 文学 only on scroll ───────
+  const capture = await electronApp.evaluate(
+    async (
+      _electron: unknown,
+      opts: { html: string; chatB: string }
+    ) => {
+      const g = globalThis as any
+      const { ipcMain } = (process as any).mainModule.require('electron') as any
+      let view = g.__doubaoView
+      for (let i = 0; i < 20 && (!view || view.webContents.isDestroyed()); i++) {
+        const create = g.__getOrCreateVendorView
+        view = create ? create('doubao') : view
+        if (view && !view.webContents.isDestroyed()) {
+          g.__doubaoView = view
+          break
+        }
+        await new Promise((r) => setTimeout(r, 500))
+      }
+      if (!view || view.webContents.isDestroyed()) return { error: 'doubao view unavailable' }
+
+      const wc = view.webContents as any
+      await new Promise<void>((resolve) => {
+        if (!wc.isLoading || !wc.isLoading()) return resolve()
+        const done = () => resolve()
+        wc.once('did-finish-load', done)
+        setTimeout(done, 10000)
+      })
+
+      await view.webContents.executeJavaScript(`document.body.innerHTML = ${JSON.stringify(opts.html)}; 'ok'`)
+      // innerHTML never executes <script>: wire the virtualized-sidebar
+      // behaviour (folder renders when its scroll window is reached) and a
+      // folder-row toggle so expansion state can be observed and restored.
+      await view.webContents.executeJavaScript(
+        `(() => {
+          const scroller = document.querySelector('.sidebar')
+          scroller.addEventListener('scroll', () => {
+            if (scroller.scrollTop < 300 || document.querySelector('#folder-wenxue')) return
+            const late = document.createElement('section')
+            late.id = 'folder-wenxue'
+            late.setAttribute('aria-expanded', 'false')
+            late.innerHTML = '<div><span>文学</span><span style="visibility: hidden">文学</span></div>' +
+              '<a href="/chat/' + ${JSON.stringify(opts.chatB)} + '">Hidden chat</a>'
+            document.getElementById('populated-project').appendChild(late)
+          })
+          document.addEventListener('click', (e) => {
+            const t = e.target.closest('[aria-expanded]')
+            if (t) t.setAttribute('aria-expanded', t.getAttribute('aria-expanded') === 'false' ? 'true' : 'false')
+          })
+        })(); 'ok'`
+      )
+
+      // Probe the virtualized-sidebar mechanics from the page world before the
+      // scrape runs, then reset so the scrape starts clean.
+      const probe = await view.webContents.executeJavaScript(
+        `(() => new Promise((resolve) => {
+          const scroller = document.querySelector('.sidebar')
+          if (!scroller) return resolve({ error: 'no .sidebar' })
+          const before = {
+            scrollHeight: scroller.scrollHeight,
+            clientHeight: scroller.clientHeight,
+            overflowY: getComputedStyle(scroller).overflowY,
+            rect: (() => { const r = scroller.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left) } })(),
+          }
+          scroller.scrollTop = 500
+          scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
+          setTimeout(() => {
+            const appended = !!document.querySelector('#folder-wenxue')
+            const after = { scrollTop: scroller.scrollTop, appended }
+            // reset for the scrape
+            if (appended) document.querySelector('#folder-wenxue').remove()
+            scroller.scrollTop = 0
+            scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
+            resolve({ before, after })
+          }, 500)
+        }))()`
+      )
+
+      const groups = await new Promise<any>((resolve) => {
+        let done = false
+        const finish = (value: any) => {
+          if (done) return
+          done = true
+          ipcMain.removeListener('capture:groups-result', listener)
+          resolve(value || { groups: [], status: 'unavailable', reason: 'NO_CHAT_LINKS' })
+        }
+        const listener = (_e: unknown, value: any) => finish(value)
+        ipcMain.on('capture:groups-result', listener)
+        view.webContents.send('capture:list-groups')
+        setTimeout(() => finish({ groups: [], status: 'unavailable', reason: 'TIMEOUT' }), 30000)
+      })
+
+      // Sidebar state must be exactly as found after the scrape exits.
+      const sidebarState = await view.webContents.executeJavaScript(
+        `(() => ({
+          scrollTop: document.querySelector('.sidebar').scrollTop,
+          alpha: document.querySelector('#folder-alpha')?.getAttribute('aria-expanded'),
+          wenxue: document.querySelector('#folder-wenxue')?.getAttribute('aria-expanded')
+        }))()`
+      )
+      return { probe, groups, sidebarState }
+    },
+    { html: SIDEBAR_HTML_038, chatB: CHAT_B_038 }
+  )
+
+  expect(capture, JSON.stringify(capture)).not.toHaveProperty('error')
+  const result = (capture as any).groups
+  const groups: { name: string; ids: string[] }[] = Array.isArray(result)
+    ? result
+    : Array.isArray(result?.groups) ? result.groups : []
+  const alpha = groups.find((g) => g.name === GROUP_ALPHA_038)
+  const wenxue = groups.find((g) => g.name === GROUP_WENXUE_038)
+  expect(alpha, `captured groups: ${JSON.stringify(groups)}`).toBeTruthy()
+  expect(alpha!.ids).toContain(CHAT_A_038)
+  // RED before the fix: the one-shot scrape never rendered the hidden folder.
+  expect(
+    wenxue,
+    `captured groups: ${JSON.stringify(groups)}; probe: ${JSON.stringify((capture as any).probe)}`
+  ).toBeTruthy()
+  expect(wenxue!.ids).toContain(CHAT_B_038)
+  // The scrape restores the sidebar: scroll position and expansion state.
+  expect((capture as any).sidebarState).toEqual({
+    scrollTop: 0,
+    alpha: 'false',
+    wenxue: 'false',
+  })
+
+  // ── 2. Seed the incident shape: A grouped, B stored with NULL ────────────
+  const seedError = await electronApp.evaluate(
+    (_electron: unknown, opts: { vendorPrefix: string; chatA: string; chatB: string; titleA: string; titleB: string; group: string }) => {
+      try {
+        const db = (globalThis as any).__douxia_db
+        db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp038-%'`).run()
+        const insert = db.prepare(`
+          INSERT INTO conversations
+            (id, doubao_id, vendor, vendor_id, title, source_url, status,
+             message_count, max_msg_index, import_stage, group_name,
+             created_at, updated_at)
+          VALUES (?, ?, 'doubao', ?, ?, NULL, 'active', 1, 1, 'full', ?,
+                  datetime('now','localtime'), datetime('now','localtime'))
+        `)
+        insert.run(`${opts.vendorPrefix}-a`, opts.chatA, opts.chatA, opts.titleA, opts.group)
+        insert.run(`${opts.vendorPrefix}-b`, opts.chatB, opts.chatB, opts.titleB, null)
+        return null
+      } catch (e: any) {
+        return `seed failed: ${e && e.message}`
+      }
+    },
+    {
+      vendorPrefix: VENDOR_PREFIX_038,
+      chatA: CHAT_A_038,
+      chatB: CHAT_B_038,
+      titleA: TITLE_A_038,
+      titleB: TITLE_B_038,
+      group: GROUP_ALPHA_038,
+    }
+  )
+  expect(seedError, String(seedError)).toBeNull()
+
+  // ── 3. Partial run: the UI shows the partial-capture warning ─────────────
+  // The recent_conv enumeration needs the live API; stub the import handler to
+  // return the synthetic partial envelope (135 API ids, 32 captured) so the
+  // REAL renderer warning path (handleImportAll → groupCaptureWarning) runs.
+  const stubImport = async (envelope: any) => {
+    await electronApp.evaluate(
+      (_electron: unknown, env: any) => {
+        const { ipcMain } = (process as any).mainModule.require('electron') as any
+        ipcMain.removeHandler('capture:import-all')
+        ipcMain.handle('capture:import-all', () => env)
+      },
+      envelope
+    )
+  }
+
+  await stubImport({
+    success: true,
+    data: {
+      total: 135, imported: 32, skipped: 0, errors: 0,
+      cancelled: false, mode: 'full',
+      groupCapture: {
+        status: 'partial', reason: 'PARTIAL_COVERAGE',
+        folders: 6, ids: 32, expected: 135, captured: 32, missing: 103,
+      },
+    },
+  })
+
+  await page.evaluate(() => {
+    window.location.hash = '#/manage'
+  })
+  await page.waitForTimeout(1500)
+  await page.getByRole('button', { name: '导入历史对话' }).click()
+  const partialWarning = page.locator('.el-message').filter({ hasText: '项目分组部分同步' })
+  await expect(partialWarning, 'partial capture must warn').toBeVisible()
+  await expect(partialWarning).toContainText('32/135')
+  await expect(partialWarning).toContainText('103')
+
+  // Fail-closed: the NULL row was not assigned a guessed group during the
+  // partial run.
+  const nullsAfterPartial = await electronApp.evaluate((_electron: unknown, chatB: string) => {
+    const db = (globalThis as any).__douxia_db
+    return db.prepare('SELECT group_name FROM conversations WHERE vendor_id = ?').get(chatB)
+  }, CHAT_B_038)
+  expect(nullsAfterPartial).toEqual({ group_name: null })
+
+  // ── 4. Corrected run: mapping applied, warning gone, UI shows 文学 ────────
+  // Wait for the round-1 toasts to dismiss so the absence assertion below is
+  // about this round only.
+  await page.waitForTimeout(4500)
+
+  await stubImport({
+    success: true,
+    data: {
+      total: 135, imported: 135, skipped: 0, errors: 0,
+      cancelled: false, mode: 'full',
+      groupCapture: {
+        status: 'ok', reason: null,
+        folders: 7, ids: 135, expected: 135, captured: 135, missing: 0,
+      },
+    },
+  })
+  // The corrected import applies the mapping its capture proved (phase 1):
+  // CHAT_B → 文学, exactly what applyConversationGroupMapping writes.
+  await electronApp.evaluate(
+    (_electron: unknown, opts: { chatB: string; group: string }) => {
+      const db = (globalThis as any).__douxia_db
+      db.prepare('UPDATE conversations SET group_name = ? WHERE vendor_id = ?').run(opts.group, opts.chatB)
+    },
+    { chatB: CHAT_B_038, group: GROUP_WENXUE_038 }
+  )
+
+  await page.getByRole('button', { name: '导入历史对话' }).click()
+  // handleImportAll refetches the list + groups before the toast settles.
+  await expect(
+    page.locator('.el-message').filter({ hasText: '导入完成' }),
+    'corrected import must succeed'
+  ).toBeVisible()
+  await expect(
+    page.locator('.el-message').filter({ hasText: '项目分组部分同步' }),
+    'full capture must not warn partial'
+  ).toHaveCount(0)
+
+  // The 全部对话 table renders the 文学 tag on the corrected row.
+  const body = page.locator('.el-table__body')
+  await expect(body, 'table must list the corrected conversation').toContainText(TITLE_B_038)
+  await expect(body, 'table must show the 文学 group tag').toContainText(GROUP_WENXUE_038)
+
+  // The group filter lists 文学 with its count.
+  const groupSelect = page.locator('[data-testid="group-filter"]')
+  await expect(groupSelect).toBeVisible()
+  await groupSelect.click()
+  const option = page.locator('.el-select-dropdown__item').filter({ hasText: GROUP_WENXUE_038 }).first()
+  await expect(option, 'group filter must list 文学').toBeVisible()
+  await expect(option).toContainText('(1)')
+  await option.click()
+  await expect(body, 'filtered table shows the 文学 conversation').toContainText(TITLE_B_038)
+}, 180000)
