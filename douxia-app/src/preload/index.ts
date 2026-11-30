@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+// TODO-036: the view-state contract crosses the preload boundary verbatim.
+interface VendorViewStateSnapshot {
+  vendor: string
+  state: 'loading' | 'ready' | 'failed'
+  url: string
+  errorCode?: number
+  errorDescription?: string
+}
+
 // Expose API to the renderer process (management UI)
 contextBridge.exposeInMainWorld('api', {
   // Conversations
@@ -41,6 +50,13 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.invoke('vendor:show-view', vendorName, show),
     switch: (vendorName: string) =>
       ipcRenderer.invoke('vendor:switch', vendorName),
+    viewState: (vendorName: string): Promise<VendorViewStateSnapshot> =>
+      ipcRenderer.invoke('vendor:view-state', vendorName),
+    onViewStateChanged: (callback: (snapshot: VendorViewStateSnapshot) => void) => {
+      const handler = (_e: unknown, snapshot: VendorViewStateSnapshot) => callback(snapshot)
+      ipcRenderer.on('vendor:view-state-changed', handler)
+      return () => ipcRenderer.removeListener('vendor:view-state-changed', handler)
+    },
     onSyncProgress: (callback: (data: any) => void) => {
       ipcRenderer.on('vendor:sync-delete-progress', (_e, data) => callback(data))
     }
