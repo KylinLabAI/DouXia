@@ -63,6 +63,8 @@ import { vendorViewStates } from './vendor-view-state'
 import { ensureVendorViewReady as ensureVendorViewReadyCore } from './vendor-view-ready'
 import {
   buildGroupCaptureSummary,
+  evaluateGroupCoverage,
+  MISSING_ID_SAMPLE_LIMIT,
   planGroupMapping,
   unavailableGroupCapture,
   type GroupCaptureResult,
@@ -2234,6 +2236,23 @@ export function registerIpcHandlers(): void {
       // First-wins mapping; an unavailable capture plans nothing, so no stored
       // group value is cleared (fail-closed, §8.1 degrade rule).
       const idToGroup = new Map<string, string | null>(planGroupMapping(groupCaptureResult))
+      // TODO-038: compare the captured IDs against the API conversation set
+      // BEFORE any write. A capture is only `partial` when the scrape actually
+      // mapped groups but missed some of the API conversations; an unavailable
+      // capture keeps its zero-count summary and reason text unchanged.
+      if (groupCaptureResult.status === 'ok') {
+        const coverage = evaluateGroupCoverage(
+          sidebarItems.map((s) => s.id),
+          idToGroup.keys()
+        )
+        groupCapture = buildGroupCaptureSummary(groupCaptureResult, coverage)
+        if (coverage.missing > 0) {
+          L.clogWarn(
+            "ipc",
+            `[import][checkpoint] group coverage: expected=${coverage.expected} captured=${coverage.captured} missing=${coverage.missing} (partial) — first ${Math.min(coverage.missing, MISSING_ID_SAMPLE_LIMIT)} missing ids: ${coverage.missingSample.join(', ') || '(none)'}`
+          )
+        }
+      }
       if (idToGroup.size > 0) {
         const changed = applyConversationGroupMapping('doubao', idToGroup)
         L.clog("ipc", `[import][checkpoint] groups: folders=${groupCapture.folders} ids=${idToGroup.size} rowsUpdated=${changed} :: ${groupCaptureResult.groups.map((g) => `${g.name}(${g.ids.length})`).join(', ')}`)

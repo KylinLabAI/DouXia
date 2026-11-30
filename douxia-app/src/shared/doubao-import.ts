@@ -744,8 +744,11 @@ export async function scrapeProjectGroupsDetailed(opts?: { budgetMs?: number }):
   const deadline = Date.now() + budgetMs
   const budgetExceeded = () => Date.now() >= deadline
   // Everything this scrape changes must be undone: sidebar scroll positions
-  // and the section/ folder toggles it flips open.
+  // and the section/ folder toggles it flips open. `openedByUs` (TODO-038)
+  // also holds folders it flipped open after being rendered mid-scrape —
+  // those are not in `collapsedBefore`, which was taken before they existed.
   const savedScroll = new Map<HTMLElement, number>()
+  const openedByUs = new Set<HTMLElement>()
   const noteScroll = (list: HTMLElement[]) => {
     for (const c of list) {
       if (c.isConnected && !savedScroll.has(c)) savedScroll.set(c, c.scrollTop)
@@ -777,65 +780,168 @@ export async function scrapeProjectGroupsDetailed(opts?: { budgetMs?: number }):
       return done()
     }
 
-    // Folders the bulk expand missed (still collapsed inside the section).
-    const collapsed = Array.from(
-      section.querySelectorAll<HTMLElement>('[aria-expanded="false"]')
-    ).slice(0, 30)
-    for (const el of collapsed) {
-      if (groupScrapeAbort || budgetExceeded()) break
-      try {
-        el.click()
-      } catch {
-        continue
-      }
-      await groupSleep(300)
-    }
-    if (groupScrapeAbort) {
-      reason = 'CANCELLED'
-      return done()
-    }
-
-    // Budget exhaustion is not an abort: map the folders that are already
-    // visible — partial groups beat an empty result — and leave an anchor
-    // for the next diagnosis (TODO-016).
-    if (budgetExceeded()) {
-      reason = 'TIMEOUT'
-      L.clogWarn(
-        "doubao-capture",
-        `[douxia] group scrape budget: ${budgetMs}ms exhausted — mapping the already-visible folders instead of returning nothing`
-      )
-    }
-
-    const chatLinks = section.querySelectorAll('a[href*="/chat/"]')
-    if (chatLinks.length === 0) {
-      reason = 'NO_CHAT_LINKS'
-      L.clog("doubao-capture", '[douxia] group scrape: section has no chat links — nothing to map')
-      return done()
-    }
+    // ── TODO-038: iterative expand / scroll / map rounds ──────────────────
+    // The sidebar is virtualized: only the folders currently in view exist in
+    // the DOM, so ONE expand + ONE mapping pass misses folders below the fold
+    // (the 2026-11-30 capture clicked 展开更多项目 once and still saw six of
+    // seven folders — 文学 never rendered, so its conversations stayed NULL).
+    // Each round maps what is rendered, clicks the section's 展开更多/more
+    // buttons and every collapsed child folder, then sweeps the scrollable
+    // containers — mapping at every rendered window — accumulating first-wins.
+    // The loop stops when two consecutive rounds add no new IDs, or the 32s
+    // budget / abort fires first (never the caller's 45s IPC timeout).
+    const byName = new Map<string, string[]>()
+    const seen = new Set<string>()
+    const rejected = new Set<string>()
 
     // Map every visible chat to its folder. Chats outside any folder stay
     // ungrouped, and a name that is still a scrape artifact (duplicated label,
     // sidebar chrome, a date header, or a merged container's interior count
     // "Daily-Tool 3 IndieDev-Project") is dropped — writing nothing beats
     // writing a wrong group that overwrites the real per-folder values.
-    const byName = new Map<string, string[]>()
-    const seen = new Set<string>()
-    const rejected = new Set<string>()
-    chatLinks.forEach((link) => {
-      const match = (link.getAttribute('href') || '').match(/\/chat\/(\d+)/)
-      if (!match || seen.has(match[1])) return
-      const folder = folderAncestorOf(link as HTMLElement, section)
-      if (!folder) return
-      const raw = folderRowName(folder)
-      if (!isPlausibleGroupName(raw)) {
-        rejected.add(raw || '(empty)')
-        return
+    const mapVisibleChats = (): number => {
+      let added = 0
+      section.querySelectorAll('a[href*="/chat/"]').forEach((link) => {
+        const match = (link.getAttribute('href') || '').match(/\/chat\/(\d+)/)
+        if (!match || seen.has(match[1])) return
+        const folder = folderAncestorOf(link as HTMLElement, section)
+        if (!folder) return
+        const raw = folderRowName(folder)
+        if (!isPlausibleGroupName(raw)) {
+          rejected.add(raw || '(empty)')
+          return
+        }
+        seen.add(match[1])
+        added++
+        const ids = byName.get(raw)
+        if (ids) ids.push(match[1])
+        else byName.set(raw, [match[1]])
+      })
+      return added
+    }
+
+    // 「展开更多项目」 and friends. Only button-like or more/expand-classed
+    // nodes inside the section are clicked (never chat links or their
+    // descendants — clicking those would navigate the user's page), and the
+    // round is bounded like the bulk sidebar expansion (TODO-016).
+    const expandProjectMore = async (): Promise<void> => {
+      const candidates = Array.from(
+        section.querySelectorAll<HTMLElement>(
+          'button, [role="button"], [class*="more"], [class*="expand"]'
+        )
+      )
+        .filter((el) => {
+          if (el.closest('a[href*="/chat/"]')) return false
+          const text = (el.textContent || '').trim()
+          if (!text || text.length > 30) return false
+          return /展开|更多|加载|more|load|expand/i.test(text)
+        })
+        .slice(0, 10)
+      for (const el of candidates) {
+        if (groupScrapeAbort || budgetExceeded()) return
+        try {
+          el.click()
+        } catch {
+          continue
+        }
+        await groupSleep(300)
       }
-      seen.add(match[1])
-      const ids = byName.get(raw)
-      if (ids) ids.push(match[1])
-      else byName.set(raw, [match[1]])
-    })
+    }
+
+    // Folders the bulk expand missed (still collapsed inside the section).
+    const expandCollapsedFolders = async (): Promise<void> => {
+      const collapsed = Array.from(
+        section.querySelectorAll<HTMLElement>('[aria-expanded="false"]')
+      ).slice(0, 30)
+      for (const el of collapsed) {
+        if (groupScrapeAbort || budgetExceeded()) return
+        if (el.getAttribute('aria-expanded') !== 'false') continue
+        try {
+          el.click()
+          openedByUs.add(el)
+        } catch {
+          continue
+        }
+        await groupSleep(300)
+      }
+    }
+
+    // Sweep the scrollable containers around the section (the virtualized
+    // sidebar and any section-level scroller), mapping at every rendered
+    // window so folders unrendered at one position are already captured.
+    const sweepAndMap = async (): Promise<number> => {
+      let added = 0
+      const containers = findSidebarScrollContainers().filter(
+        (c) => c.contains(section) || section.contains(c)
+      )
+      for (const container of containers) {
+        if (groupScrapeAbort || budgetExceeded()) return added
+        noteScroll([container])
+        const scrollable = container.scrollHeight - container.clientHeight
+        if (scrollable <= 20) continue
+        const step = Math.max(1, container.clientHeight * 0.6)
+        const steps = Math.min(20, Math.ceil(scrollable / step))
+        for (let i = 1; i <= steps; i++) {
+          if (groupScrapeAbort || budgetExceeded()) return added
+          container.scrollTop = scrollable * (i / steps)
+          container.dispatchEvent(new Event('scroll', { bubbles: true }))
+          await groupSleep(150)
+          added += mapVisibleChats()
+        }
+      }
+      return added
+    }
+
+    let stableRounds = 0
+    let round = 0
+    for (;;) {
+      round++
+      if (groupScrapeAbort) {
+        reason = 'CANCELLED'
+        return done()
+      }
+      await expandProjectMore()
+      await expandCollapsedFolders()
+      // An abort during the expand round discards everything: a cancelled
+      // capture plans no mapping, exactly like the pre-TODO-038 scrape.
+      if (groupScrapeAbort) {
+        reason = 'CANCELLED'
+        return done()
+      }
+      let added = mapVisibleChats()
+      added += await sweepAndMap()
+      // One line per round, not per row (contract §6.2).
+      L.clog(
+        "doubao-capture",
+        `[douxia] group scrape round ${round}: +${added} conversations (${seen.size} total, ${byName.size} folders)`
+      )
+      if (added === 0) {
+        stableRounds++
+        if (stableRounds >= 2) break
+      } else {
+        stableRounds = 0
+      }
+      if (groupScrapeAbort) {
+        reason = 'CANCELLED'
+        return done()
+      }
+      // Budget exhaustion is not an abort: the folders already mapped are kept
+      // — partial groups beat an empty result — and leave an anchor for the
+      // next diagnosis (TODO-016). An empty section is still NO_CHAT_LINKS,
+      // not a timeout: the old scrape reported the same reason when the
+      // section simply held nothing to map.
+      if (budgetExceeded()) {
+        if (section.querySelectorAll('a[href*="/chat/"]').length > 0) {
+          reason = 'TIMEOUT'
+        }
+        L.clogWarn(
+          "doubao-capture",
+          `[douxia] group scrape budget: ${budgetMs}ms exhausted — mapping the already-visible folders instead of returning nothing`
+        )
+        break
+      }
+    }
+
     // One line per scrape, not per row (contract §6.2): the raw values are the
     // evidence needed when doubao changes its folder markup again.
     if (rejected.size > 0) {
@@ -852,8 +958,9 @@ export async function scrapeProjectGroupsDetailed(opts?: { budgetMs?: number }):
   } catch (err) {
     L.clogError("doubao-capture", '[douxia] group scrape error:', err)
   } finally {
-    // Re-collapse what this scrape expanded (the nodes it saw when collapsed).
-    for (const el of collapsedBefore) {
+    // Re-collapse what this scrape expanded (the nodes it saw when collapsed,
+    // plus folders it opened itself after being rendered mid-scrape).
+    for (const el of [...collapsedBefore, ...openedByUs]) {
       if (el.isConnected && el.getAttribute('aria-expanded') === 'true') {
         try {
           el.click()
@@ -862,8 +969,9 @@ export async function scrapeProjectGroupsDetailed(opts?: { budgetMs?: number }):
         }
       }
     }
-    // findProjectSection may have scrolled containers created after the first
-    // snapshot — record those too, then restore every known position.
+    // findProjectSection and the sweep may have touched containers created or
+    // discovered after the first snapshot — record those too, then restore
+    // every known position.
     noteScroll(findSidebarScrollContainers())
     savedScroll.forEach((top, el) => {
       if (el.isConnected) el.scrollTop = top

@@ -325,6 +325,7 @@
 
 <script lang="ts">
 import * as L from "../../../shared/logger";
+import { groupCaptureWarning } from '../../../shared/group-capture'
 import { ref } from 'vue'
 
 // Module-level state: survives tab navigation but resets on app restart
@@ -663,10 +664,21 @@ async function handleImportAll() {
       if (errors > 0 && !cancelled) {
         ElMessage.warning(t('conversationList.importErrors', { count: errors }))
       }
-      // TODO-037: keep the import-count message above unchanged; only warn
-      // when the best-effort group capture could not read project groups.
+      // TODO-037/TODO-038: keep the import-count message above unchanged; warn
+      // when the best-effort group capture could not read project groups —
+      // unavailable (nothing read, reason-specific text) or partial (the
+      // importer counted captured vs expected API conversations).
       const groupCapture = result.data.groupCapture
-      if (groupCapture?.status === 'unavailable') {
+      const warning = groupCaptureWarning(groupCapture)
+      if (warning.kind === 'partial') {
+        ElMessage.warning(
+          t('conversationList.groupCapturePartial', {
+            captured: groupCapture.captured,
+            expected: groupCapture.expected,
+            missing: groupCapture.missing
+          })
+        )
+      } else if (warning.kind === 'unavailable') {
         const reasonKey: Record<string, string> = {
           VIEW_NOT_READY: 'groupCaptureViewNotReady',
           NO_PROJECT_SECTION: 'groupCaptureNoProjectSection',
@@ -674,7 +686,7 @@ async function handleImportAll() {
           TIMEOUT: 'groupCaptureTimeout',
           CANCELLED: 'groupCaptureCancelled'
         }
-        const key = reasonKey[groupCapture.reason || ''] || 'groupCaptureNoChatLinks'
+        const key = reasonKey[warning.reason || ''] || 'groupCaptureNoChatLinks'
         ElMessage.warning(
           t('conversationList.groupCaptureUnavailable', {
             reason: t(`conversationList.${key}`)
