@@ -1,5 +1,6 @@
 {
   "name": "douxia",
+  "productName": "DouXia",
   "version": "1.1.1",
   "private": true,
   "description": "豆匣 — AI对话管理桌面应用",
@@ -22,7 +23,8 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "lint": "eslint .",
     "test": "vitest run && node scripts/no-run-as-node.js node node_modules/electron/cli.js tests/db-test-runner.cjs && node scripts/no-run-as-node.js node node_modules/electron/cli.js tests/cli-test-runner.cjs",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run && npm run test:identity",
+    "test:identity": "node --test tests/app-identity.test.cjs",
     "test:db": "node scripts/no-run-as-node.js node node_modules/electron/cli.js tests/db-test-runner.cjs",
     "test:ipc": "node scripts/no-run-as-node.js node node_modules/electron/cli.js tests/ipc-test-runner.cjs",
     "test:cli": "node scripts/no-run-as-node.js node node_modules/electron/cli.js tests/cli-test-runner.cjs",

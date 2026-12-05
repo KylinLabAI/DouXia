@@ -29,6 +29,12 @@ import {
   type AuthStore,
 } from './lianxia'
 
+// TODO-039: a dev launch runs the stock Electron binary, whose default app name
+// would surface as "Electron" in the macOS Dock and menu bar. Pin the official
+// name before any path, lock or window setup; userData is still set explicitly
+// below, so this changes the visible identity only.
+app.setName('DouXia')
+
 // E2E silent mode (TODO-027): every Playwright spec injects DOUXIA_E2E=1. The
 // app then never shows or focuses a window, so automated runs do not steal the
 // desktop from the user. Production launches leave this unset and are unchanged.
