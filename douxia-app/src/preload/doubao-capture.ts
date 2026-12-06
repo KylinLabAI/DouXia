@@ -1,5 +1,5 @@
 import * as L from "../shared/logger";
-import { abortGroupScrape, DEFAULT_GROUP_SCRAPE_BUDGET_MS, scrapeCurrentConversation, scrapeProjectGroupsDetailed, scrollAndScrapeSidebar } from "../shared/doubao-import";
+import { abortGroupScrape, DEFAULT_GROUP_SCRAPE_BUDGET_MS, inspectDoubaoGroupDomReadiness, scrapeCurrentConversation, scrapeProjectGroupsDetailed, scrollAndScrapeSidebar } from "../shared/doubao-import";
 import { ipcRenderer } from 'electron'
 
 // Bridge preload logs to the main-process L0 file sink (contract §6.6).
@@ -122,6 +122,23 @@ ipcRenderer.on('capture:list-sidebar', async () => {
   } catch (err) {
     L.clogError("doubao-capture", '[douxia] sidebar scrape error:', err)
     ipcRenderer.send('capture:sidebar-result', [])
+  }
+})
+
+// TODO-040: main process polls this while a hidden view is temporarily
+// attached, so the attach/retry waits for a real sidebar render instead of a
+// fixed sleep. The probe is shared with the scraper to avoid a second contract.
+ipcRenderer.on('capture:group-dom-readiness', () => {
+  try {
+    ipcRenderer.send('capture:group-dom-readiness-result', inspectDoubaoGroupDomReadiness())
+  } catch (err) {
+    L.clogError("doubao-capture", '[douxia] group readiness probe failed:', err)
+    ipcRenderer.send('capture:group-dom-readiness-result', {
+      projectLabels: 0,
+      chatLinks: 0,
+      folderRows: 0,
+      ready: false,
+    })
   }
 })
 

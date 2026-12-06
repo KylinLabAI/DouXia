@@ -65,7 +65,7 @@ test.beforeAll(async () => {
   })
   page = await mainWindow(electronApp)
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForTimeout(2000)
+  await page.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
   await page.evaluate(() => {
     window.location.hash = '#/about'
   })

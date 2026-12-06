@@ -72,6 +72,15 @@ describe('createGroupCaptureRequest (TODO-037)', () => {
     })
   })
 
+  it('preserves DOM_NOT_READY so the main process can retry after attach', async () => {
+    const h = harness()
+    const pending = h.request()
+    h.resolver()({ groups: [], status: 'unavailable', reason: 'DOM_NOT_READY' })
+    await expect(pending).resolves.toMatchObject({
+      status: 'unavailable', reason: 'DOM_NOT_READY',
+    })
+  })
+
   it('times out a stalled scrape and aborts the in-page work', async () => {
     const h = harness()
     const result = await h.request()

@@ -95,6 +95,7 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
   const win = await app.firstWindow()
   await win.waitForLoadState('domcontentloaded')
   await win.waitForFunction(() => !!(window as any).api?.settings)
+  await win.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
   return { app, page: win }
 }
 
@@ -111,6 +112,7 @@ async function seedSettings(target: Page): Promise<void> {
 }
 
 async function openAccount(target: Page): Promise<void> {
+  await target.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
   await target.evaluate(() => {
     window.location.hash = '#/account'
   })

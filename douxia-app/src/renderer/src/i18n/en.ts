@@ -115,6 +115,7 @@ export default {
     groupCapturePartial: 'Project groups partially synced: {captured}/{expected} conversations matched; the remaining {missing} keep their stored group. Re-import after the page fully loads to fill them in',
     groupCaptureViewNotReady: 'the Doubao page is unavailable',
     groupCaptureNoProjectSection: 'the 项目 section could not be read',
+    groupCaptureDomNotReady: 'the Doubao group sidebar has not rendered yet',
     groupCaptureNoChatLinks: 'no conversations could be read under the groups',
     groupCaptureTimeout: 'reading groups timed out',
     groupCaptureCancelled: 'reading groups was cancelled',

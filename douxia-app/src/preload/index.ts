@@ -10,11 +10,11 @@ interface VendorViewStateSnapshot {
 }
 
 // TODO-037: typed import result so the renderer can explain a skipped capture.
-// TODO-038: coverage-aware — the importer compares the captured IDs against
-// the API conversation set and reports `partial` with the three counts.
+// TODO-038 / TODO-040: coverage-aware — the importer compares captured IDs
+// against group-eligible API conversations and reports `partial` with counts.
 interface GroupCaptureSummary {
   status: 'ok' | 'partial' | 'unavailable'
-  reason: 'VIEW_NOT_READY' | 'NO_PROJECT_SECTION' | 'NO_CHAT_LINKS' | 'TIMEOUT' | 'CANCELLED' | 'PARTIAL_COVERAGE' | null
+  reason: 'VIEW_NOT_READY' | 'NO_PROJECT_SECTION' | 'DOM_NOT_READY' | 'NO_CHAT_LINKS' | 'TIMEOUT' | 'CANCELLED' | 'PARTIAL_COVERAGE' | null
   folders: number
   ids: number
   expected: number

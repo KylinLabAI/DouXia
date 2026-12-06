@@ -1,0 +1,40 @@
+{
+  "status_code": 0,
+  "downlink_body": {
+    "pull_recent_conv_chain_downlink_body": {
+      "cells": [
+        {
+          "conversation": {
+            "conversation_id": "71000000000000001",
+            "name": "Grouped A",
+            "create_time": 1796500000,
+            "project_reference": {
+              "project_id": "project-a"
+            }
+          }
+        },
+        {
+          "conversation": {
+            "conversation_id": "71000000000000002",
+            "name": "Grouped B",
+            "create_time": 1796500100,
+            "project_reference": {
+              "project_id": "project-b"
+            }
+          }
+        },
+        {
+          "conversation": {
+            "conversation_id": "71000000000000003",
+            "name": "Ungrouped",
+            "create_time": 1796500200,
+            "project_reference": {
+              "project_id": ""
+            }
+          }
+        }
+      ],
+      "has_more": false
+    }
+  }
+}

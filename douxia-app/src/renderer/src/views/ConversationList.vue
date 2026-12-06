@@ -682,6 +682,7 @@ async function handleImportAll() {
         const reasonKey: Record<string, string> = {
           VIEW_NOT_READY: 'groupCaptureViewNotReady',
           NO_PROJECT_SECTION: 'groupCaptureNoProjectSection',
+          DOM_NOT_READY: 'groupCaptureDomNotReady',
           NO_CHAT_LINKS: 'groupCaptureNoChatLinks',
           TIMEOUT: 'groupCaptureTimeout',
           CANCELLED: 'groupCaptureCancelled'

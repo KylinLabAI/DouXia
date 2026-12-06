@@ -468,3 +468,133 @@ test('hidden 文学 folder is captured after scroll rounds; partial warning clea
   await option.click()
   await expect(body, 'filtered table shows the 文学 conversation').toContainText(TITLE_B_038)
 }, 180000)
+
+// ─── TODO-040: hidden view → bounded attach retry → pending repair ─────────
+const VENDOR_PREFIX_040 = `e2e-grp040-${runId}`
+const CHAT_040 = `${String(runId).slice(-9)}${String(runId % 83).padStart(2, '0')}`
+const GROUP_040 = 'E2E-Project-Readiness'
+const TITLE_040 = `E2E-隐藏页面分组-${runId}`
+const EMPTY_HEADER_040 = '<div><span>项目</span></div>'
+const POPULATED_040 = `
+  <div><span>项目</span>
+    <section aria-expanded="false">
+      <div><span>${GROUP_040}</span><span style="visibility: hidden">${GROUP_040}</span></div>
+      <a href="/chat/${CHAT_040}">Chat in project</a>
+    </section>
+  </div>`
+
+test('hidden Doubao view repairs stored groups after an explicit attach', async () => {
+  test.setTimeout(180000)
+
+  const seedError = await electronApp.evaluate(
+    (_electron: unknown, opts: { vendorPrefix: string; chatId: string; title: string }) => {
+      try {
+        const db = (globalThis as any).__douxia_db
+        db.prepare(`DELETE FROM conversations WHERE id LIKE ?`).run(`${opts.vendorPrefix}-%`)
+        db.prepare(`
+          INSERT INTO conversations
+            (id, doubao_id, vendor, vendor_id, title, source_url, status,
+             message_count, max_msg_index, import_stage, group_name,
+             created_at, updated_at)
+          VALUES (?, ?, 'doubao', ?, ?, NULL, 'active', 1, 1, 'full', NULL,
+                  datetime('now','localtime'), datetime('now','localtime'))
+        `).run(`${opts.vendorPrefix}-row`, opts.chatId, opts.chatId, opts.title)
+        return null
+      } catch (e: any) {
+        return `seed failed: ${e && e.message}`
+      }
+    },
+    { vendorPrefix: VENDOR_PREFIX_040, chatId: CHAT_040, title: TITLE_040 }
+  )
+  expect(seedError, String(seedError)).toBeNull()
+
+  const retryState = await electronApp.evaluate(
+    async (_electron: unknown, opts: { empty: string; populated: string }) => {
+      const g = globalThis as any
+      const mainWindow = g.__mainWindow
+      let view = g.__doubaoView
+      if (!view || view.webContents.isDestroyed()) {
+        const create = g.__getOrCreateVendorView
+        view = create ? create('doubao') : view
+      }
+      if (!mainWindow || !view || view.webContents.isDestroyed()) return { error: 'doubao view unavailable' }
+      if (typeof g.__douxiaCaptureDoubaoGroupsWithAttachRetry !== 'function') {
+        return { error: 'attach retry hook unavailable' }
+      }
+      g.__doubaoView = view
+      try { mainWindow.removeBrowserView(view) } catch { /* already hidden */ }
+      await view.webContents.executeJavaScript(`document.body.innerHTML = ${JSON.stringify(opts.empty)}; 'ok'`)
+      const boundsBefore = view.getBounds()
+      setTimeout(() => {
+        view.webContents
+          .executeJavaScript(`document.body.innerHTML = ${JSON.stringify(opts.populated)}; 'ok'`)
+          .catch(() => { /* app may have closed */ })
+      }, 600)
+      const result = await g.__douxiaCaptureDoubaoGroupsWithAttachRetry(view, mainWindow, 20000)
+      return {
+        result,
+        hidden: !mainWindow.getBrowserViews().includes(view),
+        boundsBefore,
+        boundsAfter: view.getBounds(),
+      }
+    },
+    { empty: EMPTY_HEADER_040, populated: POPULATED_040 }
+  )
+  expect(retryState, JSON.stringify(retryState)).not.toHaveProperty('error')
+  expect((retryState as any).result.status).toBe('ok')
+  expect((retryState as any).hidden).toBe(true)
+  expect((retryState as any).boundsAfter).toEqual((retryState as any).boundsBefore)
+
+  const prepared = await electronApp.evaluate(
+    async (
+      _electron: unknown,
+      opts: { chatId: string; empty: string; populated: string }
+    ) => {
+      const g = globalThis as any
+      const mainWindow = g.__mainWindow
+      const view = g.__doubaoView
+      if (!mainWindow || !view || view.webContents.isDestroyed()) return { error: 'doubao view unavailable' }
+      try { mainWindow.removeBrowserView(view) } catch { /* already hidden */ }
+      await view.webContents.executeJavaScript(`document.body.innerHTML = ${JSON.stringify(opts.empty)}; 'ok'`)
+      if (typeof g.__douxiaSetPendingDoubaoGroupSync !== 'function') {
+        return { error: 'pending group sync hook unavailable' }
+      }
+      g.__douxiaSetPendingDoubaoGroupSync([opts.chatId], 'DOM_NOT_READY')
+      // Simulate the sidebar rendering only once the hidden view is attached.
+      setTimeout(() => {
+        view.webContents
+          .executeJavaScript(`document.body.innerHTML = ${JSON.stringify(opts.populated)}; 'ok'`)
+          .catch(() => { /* app may have closed */ })
+      }, 800)
+      return { hidden: !mainWindow.getBrowserViews().includes(view) }
+    },
+    { chatId: CHAT_040, empty: EMPTY_HEADER_040, populated: POPULATED_040 }
+  )
+  expect(prepared, JSON.stringify(prepared)).not.toHaveProperty('error')
+  expect((prepared as any).hidden).toBe(true)
+
+  const shown = await page.evaluate(async () => {
+    return await (window as any).api.vendor.showView('doubao', true)
+  })
+  expect(shown, JSON.stringify(shown)).toMatchObject({ success: true })
+
+  await expect
+    .poll(async () => {
+      return await electronApp.evaluate((_electron: unknown, chatId: string) => {
+        const db = (globalThis as any).__douxia_db
+        return db.prepare('SELECT group_name FROM conversations WHERE vendor_id = ?').get(chatId)
+      }, CHAT_040)
+    }, { timeout: 25000, message: 'pending group repair must update the stored row' })
+    .toEqual({ group_name: GROUP_040 })
+
+  const viewState = await electronApp.evaluate(() => {
+    const g = globalThis as any
+    const view = g.__doubaoView
+    return {
+      attached: g.__mainWindow.getBrowserViews().includes(view),
+      bounds: view.getBounds(),
+    }
+  })
+  expect(viewState.attached).toBe(true)
+  expect(viewState.bounds.width).toBeGreaterThan(0)
+}, 180000)

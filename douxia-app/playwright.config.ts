@@ -37,6 +37,8 @@ export default defineConfig({
     'settings-skill-sync.e2e.spec.ts',
     'settings-tabs.e2e.spec.ts',
     'about-version.e2e.spec.ts',
+    'boot-navigation.e2e.spec.ts',
+    'boot-active-vendor.e2e.spec.ts',
     'account-status.e2e.spec.ts',
     'activated-license-restart.e2e.spec.ts',
   ],

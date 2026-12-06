@@ -305,6 +305,10 @@ watch(
 
 onMounted(async () => {
   L.clog("renderer", '[App] onMounted start, window.api keys:', window.api ? Object.keys(window.api).join(',') : 'MISSING')
+  // The initial '/' redirect is async; snapshot only after it settles so it is
+  // not mistaken for a user navigation during the startup vendor switch.
+  await router.isReady()
+  const bootRoute = router.currentRoute.value.fullPath
   try {
     const result = await window.api.vendor.list()
     if (result.success && result.data) {
@@ -333,7 +337,13 @@ onMounted(async () => {
     if (!startupResult.success) {
       L.clogError("renderer", '[App] startup switch failed:', startupResult)
     }
-    router.push(`/vendor/${activeVendor.value}`)
+    // The switch is async. Do not overwrite a route the user (or an E2E spec)
+    // selected while the startup chain was still running.
+    if (router.currentRoute.value.fullPath === bootRoute) {
+      router.push(`/vendor/${activeVendor.value}`)
+    } else {
+      L.clog("renderer", '[App] startup navigation preserved:', router.currentRoute.value.fullPath)
+    }
   }
 
   try {
@@ -345,6 +355,7 @@ onMounted(async () => {
 
   // Load tags for sidebar tree
   tagStore.fetchTags()
+  document.documentElement.dataset.douxiaBooted = '1'
 })
 </script>
 

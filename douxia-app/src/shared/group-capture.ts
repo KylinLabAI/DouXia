@@ -7,16 +7,17 @@
  *
  * TODO-038 — coverage-aware summaries: the scrape itself still reports only
  * `ok`/`unavailable` (it cannot know the API-side conversation set), but the
- * importer compares the captured IDs against the API ID list and the summary
- * gains `expected`/`captured`/`missing` counts plus an explicit `partial`
- * status with reason `PARTIAL_COVERAGE`, so a 32-of-135 capture is no longer
- * indistinguishable from a complete one.
+ * importer compares the captured IDs against the group-eligible API ID set and
+ * the summary gains `expected`/`captured`/`missing` counts plus an explicit
+ * `partial` status with reason `PARTIAL_COVERAGE`, so a 32-of-135 capture is no
+ * longer indistinguishable from a complete one.
  */
 export type GroupCaptureStatus = 'ok' | 'partial' | 'unavailable'
 
 export type GroupCaptureReason =
   | 'VIEW_NOT_READY'
   | 'NO_PROJECT_SECTION'
+  | 'DOM_NOT_READY'
   | 'NO_CHAT_LINKS'
   | 'TIMEOUT'
   | 'CANCELLED'
@@ -30,7 +31,7 @@ export interface GroupCaptureGroup {
 export interface GroupCaptureResult {
   groups: GroupCaptureGroup[]
   status: GroupCaptureStatus
-  /** null for a successful capture; one of the five reasons otherwise. */
+  /** null for a successful capture; one of the defined reasons otherwise. */
   reason: GroupCaptureReason | null
 }
 
@@ -39,9 +40,9 @@ export interface GroupCaptureSummary {
   reason: GroupCaptureReason | null
   folders: number
   ids: number
-  /** API conversation count the capture was compared against (0 when unknown). */
+  /** Group-eligible API conversation count compared with the capture (0 when unknown). */
   expected: number
-  /** Distinct IDs the capture mapped to a folder (0 when unknown). */
+  /** Eligible IDs the capture actually mapped to a folder (0 when unknown). */
   captured: number
   /** expected − captured (0 when unknown). */
   missing: number
@@ -59,9 +60,12 @@ export interface GroupCoverage {
 }
 
 /**
- * TODO-038 — compare the API conversation ID set against the IDs the group
- * capture actually mapped. Both inputs are deduplicated first-wins so repeated
- * API rows or double-captured IDs cannot inflate the counts.
+ * TODO-038 / TODO-040 — compare the group-eligible API conversation ID set
+ * against the IDs the group capture actually mapped. Both inputs are
+ * deduplicated first-wins so repeated API rows or double-captured IDs cannot
+ * inflate the counts. A captured ID outside the eligible set is ignored here:
+ * coverage answers "how many grouped conversations did we read?", not "how
+ * many links did the DOM contain?".
  */
 export function evaluateGroupCoverage(
   expectedIds: Iterable<string>,
@@ -73,14 +77,16 @@ export function evaluateGroupCoverage(
   }
   const seen = new Set<string>()
   const missing: string[] = []
+  let captured = 0
   for (const id of expectedIds) {
     if (!id || seen.has(id)) continue
     seen.add(id)
-    if (!capturedSet.has(id)) missing.push(id)
+    if (capturedSet.has(id)) captured++
+    else missing.push(id)
   }
   return {
     expected: seen.size,
-    captured: capturedSet.size,
+    captured,
     missing: missing.length,
     missingSample: missing.slice(0, MISSING_ID_SAMPLE_LIMIT),
   }

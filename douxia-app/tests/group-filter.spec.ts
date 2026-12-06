@@ -44,7 +44,7 @@ test.beforeAll(async () => {
   })
   page = await electronApp.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForTimeout(2000)
+  await page.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
 })
 
 test.afterAll(async () => {
@@ -143,7 +143,7 @@ test('group capture: group_name persists, list filters by group in UI', async ()
   // Reload wipes the store (so filterGroup is empty), then re-enter the list.
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForTimeout(2000)
+  await page.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
   await page.evaluate(() => {
     window.location.hash = '#/manage'
   })
