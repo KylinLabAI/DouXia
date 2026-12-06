@@ -25,7 +25,7 @@ const read = (rel: string): string => readFileSync(join(APP_ROOT, rel), 'utf8')
 describe('group-capture contract (TODO-037)', () => {
   it('reports every unavailable reason with zero folders/ids and zero coverage', () => {
     const reasons: GroupCaptureReason[] = [
-      'VIEW_NOT_READY', 'NO_PROJECT_SECTION', 'NO_CHAT_LINKS', 'TIMEOUT', 'CANCELLED',
+      'VIEW_NOT_READY', 'NO_PROJECT_SECTION', 'DOM_NOT_READY', 'NO_CHAT_LINKS', 'TIMEOUT', 'CANCELLED',
     ]
     for (const reason of reasons) {
       const result = unavailableGroupCapture(reason)
@@ -125,7 +125,7 @@ describe('TODO-038 coverage evaluation', () => {
     )
     expect(coverage).toEqual({
       expected: 2,
-      captured: 2,
+      captured: 1,
       missing: 1,
       missingSample: ['a2'],
     })
@@ -265,6 +265,7 @@ describe('TODO-037 import-path wiring', () => {
     expect(zh).toContain('groupCaptureUnavailable')
     expect(zh).toContain('groupCaptureViewNotReady')
     expect(zh).toContain('groupCaptureNoProjectSection')
+    expect(zh).toContain('groupCaptureDomNotReady')
     expect(zh).toContain('groupCaptureTimeout')
     expect(zh).toContain('groupCaptureCancelled')
   })
@@ -291,6 +292,7 @@ describe('TODO-037 import-path wiring', () => {
     expect(list).toContain("warning.kind === 'unavailable'")
     expect(zh).toContain('groupCapturePartial')
     expect(read('src/renderer/src/i18n/en.ts')).toContain('groupCapturePartial')
+    expect(read('src/renderer/src/i18n/en.ts')).toContain('groupCaptureDomNotReady')
     expect(preloadBridge).toContain("'partial'")
     expect(preloadBridge).toContain('expected: number')
   })

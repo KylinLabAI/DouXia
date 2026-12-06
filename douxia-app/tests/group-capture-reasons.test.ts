@@ -33,9 +33,15 @@ describe('scrapeProjectGroupsDetailed reasons (TODO-037)', () => {
     expect(result.groups).toEqual([])
   })
 
-  it('reports NO_CHAT_LINKS when the section exists but holds no conversations', async () => {
+  it('reports DOM_NOT_READY when the section is an empty 项目 header', async () => {
     document.body.innerHTML = '<div><span>项目</span></div>'
     const result = await scrapeProjectGroupsDetailed({ budgetMs: 1000 })
+    expect(result).toMatchObject({ status: 'unavailable', reason: 'DOM_NOT_READY' })
+  })
+
+  it('reports NO_CHAT_LINKS when a rendered section holds no conversations', async () => {
+    document.body.innerHTML = '<div><span>项目</span><section aria-expanded="false"><div><span>Empty-Folder</span></div></section></div>'
+    const result = await scrapeProjectGroupsDetailed({ budgetMs: 0 })
     expect(result).toMatchObject({ status: 'unavailable', reason: 'NO_CHAT_LINKS' })
   })
 

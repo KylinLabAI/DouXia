@@ -1,5 +1,5 @@
 import * as L from "../shared/logger";
-import { normalizeConversationTitle, extractTitleAndCreateTime } from "../shared/doubao-import";
+import { normalizeConversationTitle, extractTitleAndCreateTime, extractDoubaoProjectId } from "../shared/doubao-import";
 import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments"
 import { materializeAttachments } from "./attachments"
 import { ipcMain, BrowserView, BrowserWindow, app, dialog, shell } from 'electron'
@@ -70,6 +70,12 @@ import {
   type GroupCaptureResult,
 } from '../shared/group-capture'
 import { createGroupCaptureRequest } from './group-capture-request'
+import {
+  clearPendingDoubaoGroupSyncIfCovered,
+  getPendingDoubaoGroupSync,
+  setPendingDoubaoGroupSync,
+  takePendingGroupSyncAttempt,
+} from './doubao-group-sync'
 import {
   classifyConversations,
   summarizeConversation,
@@ -831,6 +837,7 @@ export function registerIpcHandlers(): void {
       mainWindow.addBrowserView(view)
       mainWindow.setTopBrowserView(view)
       L.clog("ipc", `[ipc] vendor:show-view ${vendorName} show=true, url=${view.webContents.getURL()}`)
+      if (vendorName === 'doubao') void retryPendingDoubaoGroupSync()
     } else {
       const vendorViews = (global as any).__vendorViews as Map<string, BrowserView> | undefined
       const view = vendorViews?.get(vendorName)
@@ -898,6 +905,7 @@ export function registerIpcHandlers(): void {
       mainWindow.addBrowserView(view)
       mainWindow.setTopBrowserView(view)
       L.clog("ipc", `[ipc] vendor:switch added ${vendorName}, url=${view.webContents.getURL()}, destroyed=${view.webContents.isDestroyed()}, attached=${mainWindow.getBrowserViews().length}`)
+      if (vendorName === 'doubao') void retryPendingDoubaoGroupSync()
 
       // Save as active vendor
       setSetting('active_vendor', vendorName)
@@ -1743,15 +1751,23 @@ export function registerIpcHandlers(): void {
     }
   }
 
+  interface DoubaoEnumeratedConversation {
+    id: string
+    title: string
+    created_at?: string
+    updated_at?: string
+    projectId: string
+  }
+
   async function fetchDoubaoConversationList(
     view: BrowserView,
     opts?: { localTitles?: Map<string, string> }
-  ): Promise<{ id: string; title: string; created_at?: string; updated_at?: string }[]> {
+  ): Promise<DoubaoEnumeratedConversation[]> {
     const fmt = formatDoubaoTime
 
     try {
       if (importCancelled) return []
-      const allConvs: { id: string; title: string; _create: string; _update: string }[] = []
+      const allConvs: (DoubaoEnumeratedConversation & { _create: string; _update: string })[] = []
       const seenIds = new Set<string>()
       let convVersion = 0
       let direction = 3
@@ -1814,7 +1830,8 @@ export function registerIpcHandlers(): void {
           id: cid,
           title: conv.name || conv.summary || conv.chat_title || conv.conv_name || conv.title || '',
           _create: conv.create_time || conv.created_at || '',
-          _update: lastTime || conv.update_time || conv.updated_at || ''
+          _update: lastTime || conv.update_time || conv.updated_at || '',
+          projectId: extractDoubaoProjectId(conv)
         })
         return 1
       }
@@ -1909,7 +1926,8 @@ export function registerIpcHandlers(): void {
           id: c.id,
           title: c.title,
           created_at: fmt(c._create) || '',
-          updated_at: fmt(c._update) || ''
+          updated_at: fmt(c._update) || '',
+          projectId: c.projectId
         }))
         const dumpPath = join(os.tmpdir(), `douxia-recent_conv-${Date.now()}.json`)
         writeFileSync(dumpPath, JSON.stringify(debug, null, 2))
@@ -1953,7 +1971,8 @@ export function registerIpcHandlers(): void {
         id: c.id,
         title: c.title || '',
         created_at: fmt(c._create) || '',
-        updated_at: fmt(c._update) || ''
+        updated_at: fmt(c._update) || '',
+        projectId: c.projectId || ''
       }))
     } catch {
       return []
@@ -2098,6 +2117,146 @@ export function registerIpcHandlers(): void {
     })()
   }
 
+  interface BrowserViewSnapshot {
+    view: BrowserView
+    bounds: ReturnType<BrowserView['getBounds']>
+  }
+
+  function snapshotBrowserViews(mainWindow: BrowserWindow): {
+    views: BrowserViewSnapshot[]
+    top: BrowserView | null
+  } {
+    const views = mainWindow.getBrowserViews()
+    return {
+      views: views.map((view) => ({ view, bounds: view.getBounds() })),
+      top: views.length > 0 ? views[views.length - 1] : null,
+    }
+  }
+
+  function restoreBrowserViews(
+    mainWindow: BrowserWindow,
+    snapshot: { views: BrowserViewSnapshot[]; top: BrowserView | null }
+  ): void {
+    for (const view of mainWindow.getBrowserViews()) {
+      try { mainWindow.removeBrowserView(view) } catch { /* view already gone */ }
+    }
+    for (const { view, bounds } of snapshot.views) {
+      if (view.webContents.isDestroyed()) continue
+      try {
+        mainWindow.addBrowserView(view)
+        view.setBounds(bounds)
+      } catch (err) {
+        L.clogWarn('ipc', '[import] group capture view restore failed:', err)
+      }
+    }
+    if (snapshot.top && !snapshot.top.webContents.isDestroyed()) {
+      try { mainWindow.setTopBrowserView(snapshot.top) } catch { /* best effort */ }
+    }
+  }
+
+  function attachDoubaoViewForCapture(mainWindow: BrowserWindow, view: BrowserView): void {
+    const [width, height] = mainWindow.getContentSize()
+    const bounds = {
+      x: 180,
+      y: 48,
+      width: Math.max(1, width - 180),
+      height: Math.max(1, height - 48),
+    }
+    if (!mainWindow.getBrowserViews().includes(view)) mainWindow.addBrowserView(view)
+    view.setBounds(bounds)
+    mainWindow.setTopBrowserView(view)
+  }
+
+  function waitForDoubaoGroupDomReadiness(view: BrowserView, timeoutMs: number): Promise<boolean> {
+    return new Promise((resolveReady) => {
+      let settled = false
+      const resultChannel = 'capture:group-dom-readiness-result'
+      const finish = (ready: boolean): void => {
+        if (settled) return
+        settled = true
+        clearInterval(pollTimer)
+        clearTimeout(timer)
+        ipcMain.removeListener(resultChannel, listener)
+        resolveReady(ready)
+      }
+      const listener = (_e: unknown, payload: { ready?: boolean }): void => {
+        if (payload && payload.ready) finish(true)
+      }
+      const sendProbe = (): void => {
+        if (view.webContents.isDestroyed()) return finish(false)
+        try { view.webContents.send('capture:group-dom-readiness') } catch { finish(false) }
+      }
+      const pollTimer = setInterval(sendProbe, 400)
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      ipcMain.on(resultChannel, listener)
+      sendProbe()
+    })
+  }
+
+  async function captureDoubaoGroupsWithAttachRetry(
+    view: BrowserView,
+    mainWindow: BrowserWindow,
+    timeoutMs: number
+  ): Promise<GroupCaptureResult> {
+    let result = await requestVendorGroups(view, timeoutMs)
+    if (result.reason !== 'DOM_NOT_READY') return result
+
+    const snapshot = snapshotBrowserViews(mainWindow)
+    const wasAttached = snapshot.views.some((item) => item.view === view)
+    const boundsBefore = view.getBounds()
+    L.clog('ipc', '[import] group capture DOM not ready — attaching Doubao view for one bounded retry')
+    try {
+      attachDoubaoViewForCapture(mainWindow, view)
+      const ready = await waitForDoubaoGroupDomReadiness(view, 6000)
+      L.clog('ipc', `[import] group capture readiness after attach: ready=${ready}`)
+      if (ready) result = await requestVendorGroups(view, timeoutMs)
+    } catch (err) {
+      L.clogError('ipc', '[import] group capture attach retry failed:', err)
+    } finally {
+      restoreBrowserViews(mainWindow, snapshot)
+      // A hidden view was not in the snapshot, so restore its bounds explicitly.
+      if (!wasAttached && !view.webContents.isDestroyed()) view.setBounds(boundsBefore)
+    }
+    return result
+  }
+
+  async function retryPendingDoubaoGroupSync(): Promise<void> {
+    const attempt = takePendingGroupSyncAttempt()
+    if (!attempt) return
+    const view = (global as any).__doubaoView as BrowserView | null
+    const mainWindow = (global as any).__mainWindow as BrowserWindow | null
+    if (!view || !mainWindow || view.webContents.isDestroyed()) {
+      L.clogWarn('ipc', `[import] pending group repair skipped: view unavailable (attempt ${attempt.attempts})`)
+      return
+    }
+
+    const result = await captureDoubaoGroupsWithAttachRetry(view, mainWindow, 45000)
+    const mapping = planGroupMapping(result)
+    if (mapping.size === 0) {
+      L.clogWarn('ipc', `[import] pending group repair unavailable: ${result.reason ?? 'no ids'} (attempt ${attempt.attempts})`)
+      return
+    }
+
+    const pendingMapping = new Map<string, string | null>()
+    for (const id of attempt.conversationIds) {
+      const name = mapping.get(id)
+      if (name) pendingMapping.set(id, name)
+    }
+    if (pendingMapping.size > 0) {
+      const changed = applyConversationGroupMapping('doubao', pendingMapping)
+      L.clog('ipc', `[import] pending group repair: ids=${pendingMapping.size} rowsUpdated=${changed} (attempt ${attempt.attempts})`)
+    }
+    if (clearPendingDoubaoGroupSyncIfCovered(mapping.keys())) {
+      L.clog('ipc', `[import] pending group repair cleared: all eligible ids captured`)
+    }
+  }
+
+  if (process.env.DOUXIA_E2E === '1') {
+    ;(global as any).__douxiaSetPendingDoubaoGroupSync = setPendingDoubaoGroupSync
+    ;(global as any).__douxiaGetPendingDoubaoGroupSync = getPendingDoubaoGroupSync
+    ;(global as any).__douxiaCaptureDoubaoGroupsWithAttachRetry = captureDoubaoGroupsWithAttachRetry
+  }
+
   ipcMain.handle('capture:cancel-import', async () => {
     // Enumeration now runs in the main process (fetchDoubaoConversationList), so a
     // single module flag is enough — there is no in-page loop to mirror into.
@@ -2126,6 +2285,7 @@ export function registerIpcHandlers(): void {
     const doubaoView = (global as any).__doubaoView as BrowserView | null
     const mainWindow = (global as any).__mainWindow as BrowserWindow | null
     if (!doubaoView) return fail('VIEW_NOT_READY', 'Doubao view not ready')
+    if (!mainWindow) return fail('VIEW_NOT_READY', 'Main window not ready')
 
     try {
       // Surface an initial progress event so the UI progress bar + Stop button
@@ -2152,7 +2312,7 @@ export function registerIpcHandlers(): void {
       // cookies. No visible rendering is required; the DOM sidebar scrape that used
       // to run as a fallback is removed — this API list is the sole source.
       L.debug("ipc", '[import] Enumerating conversations via recent_conv API...')
-      const apiConversations: { id: string; title: string; created_at?: string; updated_at?: string }[] =
+      const apiConversations: DoubaoEnumeratedConversation[] =
         await fetchDoubaoConversationList(doubaoView, { localTitles: getLocalTitleMap() })
       L.debug("ipc", `[import] recent_conv API returned ${apiConversations.length} conversations`)
       L.clog("ipc", `[import][checkpoint] api-list: count=${apiConversations.length} withUpdatedAt=${apiConversations.filter((c) => c.updated_at).length} withTitle=${apiConversations.filter((c) => c.title).length}`)
@@ -2175,6 +2335,11 @@ export function registerIpcHandlers(): void {
       // Fiber extraction required the view on-screen (UI switch) and slow scrolling;
       // both are removed.
       const sidebarItems = apiConversations
+      const groupEligibleIds = sidebarItems.filter((s) => s.projectId).map((s) => s.id)
+      L.clog(
+        'ipc',
+        `[import][checkpoint] group scope: apiCount=${apiConversations.length} groupEligibleCount=${groupEligibleIds.length}`
+      )
 
       // Normalize scraped titles: doubao sidebar anchors can repeat the
       // conversation name N times in their textContent ("NameNameName"),
@@ -2193,8 +2358,9 @@ export function registerIpcHandlers(): void {
         const mergedDump = join(os.tmpdir(), `douxia-import-merged-${Date.now()}.json`)
         writeFileSync(mergedDump, JSON.stringify({
           capturedAt: new Date().toISOString(),
-          sidebarItems: sidebarItems.map((s: any) => ({ id: s.id, title: s.title, updated_at: s.updated_at, created_at: s.created_at })),
-          apiCount: apiConversations.length
+          sidebarItems: sidebarItems.map((s: any) => ({ id: s.id, title: s.title, updated_at: s.updated_at, created_at: s.created_at, projectId: s.projectId })),
+          apiCount: apiConversations.length,
+          groupEligibleCount: groupEligibleIds.length
         }, null, 2))
         L.trace("ipc", `[import] dumped merged import state -> ${mergedDump}`)
       } catch { /* ignore */ }
@@ -2216,11 +2382,11 @@ export function registerIpcHandlers(): void {
         })
       }
 
-      // ═══ TODO-002: capture the platform's「项目」group membership ═══
-      // Best-effort DOM scrape (see requestVendorGroups): resolves [] on
-      // timeout/changed DOM, and only ids actually found are touched — a
-      // conversation whose group cannot be determined keeps its stored value.
-      const groupCaptureResult = await requestVendorGroups(doubaoView, 45000)
+      // ═══ TODO-002 / TODO-040: capture the platform's「项目」membership ═══
+      // Best-effort DOM scrape with one bounded attach retry for DOM_NOT_READY.
+      // Only ids actually found are touched — a conversation whose group cannot
+      // be determined keeps its stored value.
+      const groupCaptureResult = await captureDoubaoGroupsWithAttachRetry(doubaoView, mainWindow, 45000)
       groupCapture = buildGroupCaptureSummary(groupCaptureResult)
       L.clog(
         "ipc",
@@ -2236,26 +2402,37 @@ export function registerIpcHandlers(): void {
       // First-wins mapping; an unavailable capture plans nothing, so no stored
       // group value is cleared (fail-closed, §8.1 degrade rule).
       const idToGroup = new Map<string, string | null>(planGroupMapping(groupCaptureResult))
-      // TODO-038: compare the captured IDs against the API conversation set
-      // BEFORE any write. A capture is only `partial` when the scrape actually
-      // mapped groups but missed some of the API conversations; an unavailable
-      // capture keeps its zero-count summary and reason text unchanged.
+      // TODO-040: coverage compares only group-eligible API conversations;
+      // ungrouped conversations are not reported as missing groups.
       if (groupCaptureResult.status === 'ok') {
-        const coverage = evaluateGroupCoverage(
-          sidebarItems.map((s) => s.id),
-          idToGroup.keys()
-        )
+        const coverage = evaluateGroupCoverage(groupEligibleIds, idToGroup.keys())
         groupCapture = buildGroupCaptureSummary(groupCaptureResult, coverage)
+        L.clog(
+          'ipc',
+          `[import][checkpoint] group coverage: apiCount=${apiConversations.length} groupEligibleCount=${coverage.expected} capturedCount=${coverage.captured} missingCount=${coverage.missing}`
+        )
         if (coverage.missing > 0) {
           L.clogWarn(
             "ipc",
             `[import][checkpoint] group coverage: expected=${coverage.expected} captured=${coverage.captured} missing=${coverage.missing} (partial) — first ${Math.min(coverage.missing, MISSING_ID_SAMPLE_LIMIT)} missing ids: ${coverage.missingSample.join(', ') || '(none)'}`
           )
         }
+      } else {
+        L.clog(
+          'ipc',
+          `[import][checkpoint] group coverage unavailable: apiCount=${apiConversations.length} groupEligibleCount=${groupEligibleIds.length} capturedCount=0 missingCount=0 reason=${groupCapture.reason ?? 'none'}`
+        )
       }
       if (idToGroup.size > 0) {
         const changed = applyConversationGroupMapping('doubao', idToGroup)
+        clearPendingDoubaoGroupSyncIfCovered(idToGroup.keys())
         L.clog("ipc", `[import][checkpoint] groups: folders=${groupCapture.folders} ids=${idToGroup.size} rowsUpdated=${changed} :: ${groupCaptureResult.groups.map((g) => `${g.name}(${g.ids.length})`).join(', ')}`)
+      } else if (groupEligibleIds.length > 0) {
+        const pending = setPendingDoubaoGroupSync(groupEligibleIds, groupCapture.reason)
+        L.clogWarn(
+          'ipc',
+          `[import] groups: none captured (${groupCapture.reason ?? 'no ids'}) — pending repair for ${pending?.conversationIds.length ?? 0} group-eligible ids; stored group values left untouched`
+        )
       } else {
         L.clog("ipc", `[import] groups: none captured (${groupCapture.reason ?? 'no ids'}) — stored group values left untouched`)
       }

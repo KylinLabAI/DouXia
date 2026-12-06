@@ -110,6 +110,17 @@ export function resolveImportTitle(existingTitle: string, newTitle: string): str
   return newTitle
 }
 
+/**
+ * TODO-040 — read the project membership carried by the `recent_conv` API.
+ * A conversation without a project has an empty ID; that is group-eligible=false,
+ * not a missing group to report as part of coverage.
+ */
+export function extractDoubaoProjectId(conversation: unknown): string {
+  const ref = (conversation as { project_reference?: unknown } | null)?.project_reference
+  const id = (ref as { project_id?: unknown } | null)?.project_id
+  return typeof id === 'string' ? id.trim() : id == null ? '' : String(id).trim()
+}
+
 // ─── Page-side extraction (moved verbatim from src/preload/doubao-capture.ts) ───
 //
 // These run against `document` / `window`, so they are only *called* from a
@@ -617,6 +628,51 @@ function isProjectSectionLabel(text: string): boolean {
   return PROJECT_SECTION_LABELS.some((label) => t === label || new RegExp(`^${label}\\s*\\d{1,4}$`).test(t))
 }
 
+export interface DoubaoGroupDomReadiness {
+  projectLabels: number
+  chatLinks: number
+  folderRows: number
+  scrollContainers: number
+  ready: boolean
+}
+
+/**
+ * TODO-040 — the page-load state alone is not enough: a hidden Doubao view can
+ * expose an empty `项目` header while the virtualized sidebar renders no rows.
+ * That shape is DOM_NOT_READY. A rendered folder row — or a real scrollable
+ * sidebar shell that can reveal one on the bounded rescan — proves the sidebar
+ * exists; if it still has no chat links the scrape can report NO_CHAT_LINKS.
+ */
+export function inspectDoubaoGroupDomReadiness(): DoubaoGroupDomReadiness {
+  const labelCandidates = Array.from(
+    document.querySelectorAll<HTMLElement>('div, span, p, h1, h2, h3, button, a')
+  ).filter((el) => isProjectSectionLabel(el.textContent || ''))
+    .filter((el) => el.getBoundingClientRect().left < 400)
+    // A wrapper and its label both match; count the innermost label once.
+    .filter((el) => !Array.from(el.children).some((child) => isProjectSectionLabel(child.textContent || '')))
+
+  const sections = new Set<HTMLElement>()
+  for (const el of labelCandidates) {
+    if (el.parentElement) sections.add(el.parentElement)
+  }
+
+  let chatLinks = 0
+  let folderRows = 0
+  for (const section of sections) {
+    chatLinks += section.querySelectorAll('a[href*="/chat/"]').length
+    folderRows += section.querySelectorAll('[aria-expanded]').length
+  }
+  const scrollContainers = findSidebarScrollContainers().length
+
+  return {
+    projectLabels: labelCandidates.length,
+    chatLinks,
+    folderRows,
+    scrollContainers,
+    ready: labelCandidates.length > 0 && (chatLinks > 0 || folderRows > 0 || scrollContainers > 0),
+  }
+}
+
 // Stop button (capture:cancel-import → capture:groups-abort): the group
 // scrape runs long (expand clicks + sleeps) and must wind down promptly
 // instead of clicking around in the user's sidebar after the import stopped.
@@ -657,11 +713,19 @@ async function findProjectSection(
 
   const hasChatLinks = (section: HTMLElement): boolean =>
     section.querySelectorAll('a[href*="/chat/"]').length > 0
+  const hasRenderedRows = (section: HTMLElement): boolean =>
+    section.querySelectorAll('[aria-expanded]').length > 0
+  const hasRenderableShell = (): boolean => findSidebarScrollContainers().length > 0
 
   const query = (): HTMLElement | null => {
     const sections = candidates()
     if (sections.length === 0) return null
-    return sections.find(hasChatLinks) ?? sections[0]
+    // TODO-040: never fall back to an empty header in a hidden view. A real
+    // scrollable sidebar shell, however, can render its rows on the bounded
+    // rescan below — selecting it keeps NO_CHAT_LINKS distinct from NO_PROJECT_SECTION.
+    return sections.find(hasChatLinks)
+      ?? sections.find(hasRenderedRows)
+      ?? (hasRenderableShell() ? sections[0] : null)
   }
 
   // At most four passes (one immediate + three bounded rescans). The deadline
@@ -669,7 +733,7 @@ async function findProjectSection(
   for (let attempt = 0; attempt < 4; attempt++) {
     if (shouldStop()) return query()
     const found = query()
-    if (found && hasChatLinks(found)) return found
+    if (found && (hasChatLinks(found) || hasRenderedRows(found))) return found
 
     for (const container of findSidebarScrollContainers()) {
       if (scrollSnapshot && !scrollSnapshot.has(container)) {
@@ -739,6 +803,23 @@ export async function scrapeProjectGroupsDetailed(opts?: { budgetMs?: number }):
     status: groups.length > 0 ? 'ok' : 'unavailable',
     reason: groups.length > 0 ? null : reason,
   })
+
+  // TODO-040: prove the sidebar rendered before spending the scrape budget on
+  // an empty shell. An empty `项目` header is not "a section with no chats".
+  const readiness = inspectDoubaoGroupDomReadiness()
+  L.clog(
+    'doubao-capture',
+    `[douxia] group scrape readiness: labels=${readiness.projectLabels} links=${readiness.chatLinks} folders=${readiness.folderRows} ready=${readiness.ready}`
+  )
+  if (readiness.projectLabels === 0 && readiness.chatLinks === 0) {
+    reason = 'NO_PROJECT_SECTION'
+    return done()
+  }
+  if (!readiness.ready) {
+    reason = 'DOM_NOT_READY'
+    return done()
+  }
+
   groupScrapeAbort = false
   const budgetMs = opts?.budgetMs ?? DEFAULT_GROUP_SCRAPE_BUDGET_MS
   const deadline = Date.now() + budgetMs

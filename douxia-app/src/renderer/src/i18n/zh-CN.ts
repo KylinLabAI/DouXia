@@ -115,6 +115,7 @@ export default {
     groupCapturePartial: '项目分组部分同步：读取到 {captured}/{expected} 个对话的分组，其余 {missing} 个对话保持原分组。页面完全加载后重新导入可补齐',
     groupCaptureViewNotReady: '豆包页面不可用',
     groupCaptureNoProjectSection: '未读取到「项目」分组区域',
+    groupCaptureDomNotReady: '豆包分组侧边栏尚未渲染',
     groupCaptureNoChatLinks: '未读取到分组下的对话',
     groupCaptureTimeout: '读取分组超时',
     groupCaptureCancelled: '读取分组已取消',
