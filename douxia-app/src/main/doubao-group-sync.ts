@@ -7,6 +7,18 @@ import type { GroupCaptureReason } from '../shared/group-capture'
 
 export const MAX_PENDING_GROUP_SYNC_ATTEMPTS = 3
 
+/**
+ * A detached Doubao view can keep a scrollable sidebar shell while rendering
+ * zero chat links, so the scrape reports NO_CHAT_LINKS instead of
+ * DOM_NOT_READY. Attaching is still the right repair for that hidden shape.
+ */
+export function shouldAttachDoubaoViewForRetry(
+  reason: GroupCaptureReason | null,
+  viewAttached: boolean
+): boolean {
+  return reason === 'DOM_NOT_READY' || (!viewAttached && reason === 'NO_CHAT_LINKS')
+}
+
 export interface PendingDoubaoGroupSync {
   conversationIds: string[]
   attempts: number

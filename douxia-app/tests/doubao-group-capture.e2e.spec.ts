@@ -56,8 +56,10 @@ test.afterAll(async () => {
       await electronApp.evaluate(() => {
         const db = (globalThis as any).__douxia_db
         if (db) {
-          db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp031-%'`).run()
-          db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp038-%'`).run()
+        db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp031-%'`).run()
+        db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp038-%'`).run()
+        db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp040-%'`).run()
+        db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp040b-%'`).run()
         }
       })
     } catch {
@@ -597,4 +599,88 @@ test('hidden Doubao view repairs stored groups after an explicit attach', async 
   })
   expect(viewState.attached).toBe(true)
   expect(viewState.bounds.width).toBeGreaterThan(0)
+}, 180000)
+
+// ─── regression: hidden scroll shell reports NO_CHAT_LINKS ─────────────────
+// The navigate-then-import flow hides the Doubao view before group capture.
+// A detached view can keep a scrollable「项目」shell with zero chat links:
+// readiness says ready=true, the scrape says NO_CHAT_LINKS, and TODO-040 used
+// to return without attaching. The view must be attached and recaptured.
+const CHAT_040B = `${String(runId).slice(-9)}${String(runId % 79).padStart(2, '0')}`
+const GROUP_040B = 'E2E-Project-HiddenShell'
+const EMPTY_SHELL_040B = `
+  <div class="sidebar" style="height: 100px; overflow-y: auto; position: relative;">
+    <div style="height: 600px"></div>
+    <div><span>项目</span></div>
+  </div>`
+const POPULATED_040B = `
+  <div class="sidebar" style="height: 100px; overflow-y: auto; position: relative;">
+    <div><span>项目</span>
+      <section aria-expanded="false">
+        <div><span>${GROUP_040B}</span><span style="visibility: hidden">${GROUP_040B}</span></div>
+        <a href="/chat/${CHAT_040B}">Chat in project</a>
+      </section>
+    </div>
+  </div>`
+
+test('hidden scroll shell with NO_CHAT_LINKS is attached and recaptured', async () => {
+  test.setTimeout(180000)
+
+  const retryState = await electronApp.evaluate(
+    async (_electron: unknown, opts: { empty: string; populated: string }) => {
+      const g = globalThis as any
+      const mainWindow = g.__mainWindow
+      let view = g.__doubaoView
+      if (!view || view.webContents.isDestroyed()) {
+        const create = g.__getOrCreateVendorView
+        view = create ? create('doubao') : view
+      }
+      if (!mainWindow || !view || view.webContents.isDestroyed()) return { error: 'doubao view unavailable' }
+      if (typeof g.__douxiaCaptureDoubaoGroupsWithAttachRetry !== 'function') {
+        return { error: 'attach retry hook unavailable' }
+      }
+      g.__doubaoView = view
+      try { mainWindow.removeBrowserView(view) } catch { /* already hidden */ }
+      await view.webContents.executeJavaScript(`document.body.innerHTML = ${JSON.stringify(opts.empty)}; 'ok'`)
+      const boundsBefore = view.getBounds()
+      // Let the first scrape finish against the empty shell; the project folder
+      // renders only once the retry actually attaches the view.
+      let renderOnAttach: ReturnType<typeof setInterval> | null = null
+      let renderWatchdog: ReturnType<typeof setTimeout> | null = null
+      renderOnAttach = setInterval(() => {
+        if (!mainWindow.getBrowserViews().includes(view)) return
+        if (renderOnAttach) clearInterval(renderOnAttach)
+        if (renderWatchdog) clearTimeout(renderWatchdog)
+        view.webContents
+          .executeJavaScript(`document.body.innerHTML = ${JSON.stringify(opts.populated)}; 'ok'`)
+          .catch(() => { /* app may have closed */ })
+      }, 100)
+      renderWatchdog = setTimeout(() => {
+        if (renderOnAttach) clearInterval(renderOnAttach)
+      }, 15000)
+      let result: any
+      try {
+        result = await g.__douxiaCaptureDoubaoGroupsWithAttachRetry(view, mainWindow, 20000)
+      } finally {
+        if (renderOnAttach) clearInterval(renderOnAttach)
+        if (renderWatchdog) clearTimeout(renderWatchdog)
+      }
+      return {
+        result,
+        hidden: !mainWindow.getBrowserViews().includes(view),
+        boundsBefore,
+        boundsAfter: view.getBounds(),
+      }
+    },
+    { empty: EMPTY_SHELL_040B, populated: POPULATED_040B }
+  )
+
+  expect(retryState, JSON.stringify(retryState)).not.toHaveProperty('error')
+  const result = (retryState as any).result
+  expect(result.status, JSON.stringify(result)).toBe('ok')
+  const match = result.groups.find((g: { name: string }) => g.name === GROUP_040B)
+  expect(match, JSON.stringify(result.groups)).toBeTruthy()
+  expect(match.ids).toContain(CHAT_040B)
+  expect((retryState as any).hidden).toBe(true)
+  expect((retryState as any).boundsAfter).toEqual((retryState as any).boundsBefore)
 }, 180000)
