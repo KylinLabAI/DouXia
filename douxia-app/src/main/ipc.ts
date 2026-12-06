@@ -74,6 +74,7 @@ import {
   clearPendingDoubaoGroupSyncIfCovered,
   getPendingDoubaoGroupSync,
   setPendingDoubaoGroupSync,
+  shouldAttachDoubaoViewForRetry,
   takePendingGroupSyncAttempt,
 } from './doubao-group-sync'
 import {
@@ -2199,12 +2200,14 @@ export function registerIpcHandlers(): void {
     timeoutMs: number
   ): Promise<GroupCaptureResult> {
     let result = await requestVendorGroups(view, timeoutMs)
-    if (result.reason !== 'DOM_NOT_READY') return result
+    const viewAttached = mainWindow.getBrowserViews().includes(view)
+    if (!shouldAttachDoubaoViewForRetry(result.reason, viewAttached)) return result
+    const hidden = !viewAttached
 
     const snapshot = snapshotBrowserViews(mainWindow)
     const wasAttached = snapshot.views.some((item) => item.view === view)
     const boundsBefore = view.getBounds()
-    L.clog('ipc', '[import] group capture DOM not ready — attaching Doubao view for one bounded retry')
+    L.clog('ipc', `[import] group capture ${result.reason ?? 'none'} on ${hidden ? 'hidden' : 'attached'} view — attaching Doubao view for one bounded retry`)
     try {
       attachDoubaoViewForCapture(mainWindow, view)
       const ready = await waitForDoubaoGroupDomReadiness(view, 6000)
@@ -2382,8 +2385,9 @@ export function registerIpcHandlers(): void {
         })
       }
 
-      // ═══ TODO-002 / TODO-040: capture the platform's「项目」membership ═══
-      // Best-effort DOM scrape with one bounded attach retry for DOM_NOT_READY.
+      // ═══ TODO-002 / TODO-040 / TODO-041: capture the platform's「项目」membership ═══
+      // Best-effort DOM scrape with one bounded attach retry for DOM_NOT_READY
+      // or NO_CHAT_LINKS on a detached view.
       // Only ids actually found are touched — a conversation whose group cannot
       // be determined keeps its stored value.
       const groupCaptureResult = await captureDoubaoGroupsWithAttachRetry(doubaoView, mainWindow, 45000)

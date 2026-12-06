@@ -19,6 +19,7 @@ import {
   clearPendingDoubaoGroupSyncIfCovered,
   getPendingDoubaoGroupSync,
   setPendingDoubaoGroupSync,
+  shouldAttachDoubaoViewForRetry,
   takePendingGroupSyncAttempt,
 } from '../src/main/doubao-group-sync'
 
@@ -145,5 +146,33 @@ describe('TODO-040 pending group sync', () => {
     expect(takePendingGroupSyncAttempt()?.attempts).toBe(3)
     expect(takePendingGroupSyncAttempt()).toBeNull()
     expect(getPendingDoubaoGroupSync()).toBeNull()
+  })
+})
+
+describe('hidden Doubao view attach decision', () => {
+  it('retries DOM_NOT_READY whether the view is attached or hidden', () => {
+    expect(shouldAttachDoubaoViewForRetry('DOM_NOT_READY', true)).toBe(true)
+    expect(shouldAttachDoubaoViewForRetry('DOM_NOT_READY', false)).toBe(true)
+  })
+
+  it('retries NO_CHAT_LINKS only for a hidden view', () => {
+    expect(shouldAttachDoubaoViewForRetry('NO_CHAT_LINKS', false)).toBe(true)
+    expect(shouldAttachDoubaoViewForRetry('NO_CHAT_LINKS', true)).toBe(false)
+  })
+
+  it('does not attach for a successful capture or any other reason', () => {
+    const otherReasons = [
+      'VIEW_NOT_READY',
+      'NO_PROJECT_SECTION',
+      'TIMEOUT',
+      'CANCELLED',
+      'PARTIAL_COVERAGE',
+    ] as const
+    expect(shouldAttachDoubaoViewForRetry(null, false)).toBe(false)
+    expect(shouldAttachDoubaoViewForRetry(null, true)).toBe(false)
+    for (const reason of otherReasons) {
+      expect(shouldAttachDoubaoViewForRetry(reason, false)).toBe(false)
+      expect(shouldAttachDoubaoViewForRetry(reason, true)).toBe(false)
+    }
   })
 })
