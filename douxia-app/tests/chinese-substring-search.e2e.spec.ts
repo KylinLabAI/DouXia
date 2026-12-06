@@ -38,7 +38,7 @@ test.beforeAll(async () => {
   })
   page = await electronApp.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForTimeout(2000)
+  await page.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
 })
 
 test.afterAll(async () => {

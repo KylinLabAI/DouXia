@@ -42,7 +42,7 @@ test.beforeAll(async () => {
   })
   page = await electronApp.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForTimeout(2000)
+  await page.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
   await page.waitForFunction(() => !!(window as any).api?.settings)
   previousTab = await page.evaluate((key) => localStorage.getItem(key), TAB_KEY)
   // A dev machine may sit on any group — start from the first one.
@@ -132,7 +132,7 @@ test('the active group survives a window reload', async () => {
   // come back from persistence, not from the app's first-group default.
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForTimeout(1000)
+  await page.waitForFunction(() => document.documentElement.dataset.douxiaBooted === '1', null, { timeout: 15000 })
   await page.evaluate(() => {
     window.location.hash = '#/settings'
   })
