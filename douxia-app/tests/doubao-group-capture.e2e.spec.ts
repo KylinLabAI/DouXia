@@ -60,6 +60,7 @@ test.afterAll(async () => {
         db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp038-%'`).run()
         db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp040-%'`).run()
         db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp040b-%'`).run()
+        db.prepare(`DELETE FROM conversations WHERE id LIKE 'e2e-grp041-%'`).run()
         }
       })
     } catch {
@@ -175,6 +176,158 @@ test('empty 项目 label does not hide the populated project group', async () =>
   await expect(body, 'persisted group tag must be rendered').toContainText(GROUP)
   await expect(body, 'imported conversation must be listed').toContainText(TITLE)
 }, 120000)
+
+// ─── TODO-041: plain import must persist the API project name ───────────────
+// The user's acceptance flow is a normal history import with no visit to the
+//「项目」page. recent_conv provides project_reference.project_id; this case
+// stubs only the network transport and drives the shipped import handler,
+// proving the project list API supplies the real name while the DOM has none.
+const VENDOR_PREFIX_PLAIN = `e2e-grp041-${runId}`
+const CHAT_PLAIN = `${String(runId).slice(-9)}${String(runId % 73).padStart(2, '0')}`
+const PROJECT_ID_PLAIN = `project-${runId}`
+const GROUP_PLAIN = 'E2E-Plain-Import-Project'
+const TITLE_PLAIN = `E2E-普通导入分组-${runId}`
+
+test('plain import without visiting 项目 persists the API project name', async () => {
+  test.setTimeout(180000)
+
+  const setup = await electronApp.evaluate(
+    async (_electron: unknown, opts: { vendorPrefix: string; chatId: string; projectId: string; group: string; title: string }) => {
+      const g = globalThis as any
+      let view = g.__doubaoView
+      if (!view || view.webContents.isDestroyed()) {
+        const create = g.__getOrCreateVendorView
+        view = create ? create('doubao') : view
+      }
+      if (!view || view.webContents.isDestroyed()) return { error: 'doubao view unavailable' }
+      g.__doubaoView = view
+
+      const wc = view.webContents as any
+      const originalGetURL = wc.getURL.bind(wc)
+      wc.getURL = () => 'https://www.doubao.com/chat/'
+      g.__plainImportFetchRestore = () => { wc.getURL = originalGetURL }
+      await wc.executeJavaScript(`document.body.replaceChildren(); 'ok'`)
+
+      const originalFetch = globalThis.fetch
+      const calls: { url: string; cmd: unknown }[] = []
+      const jsonResponse = (data: unknown) => ({
+        ok: true,
+        status: 200,
+        json: async () => data,
+      }) as Response
+      globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+        const url = String(input)
+        let cmd: unknown = null
+        try { cmd = JSON.parse(String(init?.body || '{}')).cmd } catch { /* ignore */ }
+        calls.push({ url, cmd })
+        if (url.includes('/im/project/list')) {
+          return jsonResponse({
+            status_code: 0,
+            downlink_body: {
+              list_projects_downlink_body: {
+                projects: [{ project_id: opts.projectId, name: opts.group, status: 1 }],
+                has_more: false,
+              },
+            },
+          })
+        }
+        if (url.includes('/im/chain/recent_conv')) {
+          return jsonResponse({
+            status_code: 0,
+            downlink_body: {
+              pull_recent_conv_chain_downlink_body: {
+                cells: [{
+                  conversation: {
+                    conversation_id: opts.chatId,
+                    name: opts.title,
+                    create_time: 1796500000,
+                    update_time: 1796500100,
+                    project_reference: { project_id: opts.projectId },
+                  },
+                }],
+                has_more: false,
+              },
+            },
+          })
+        }
+        if (url.includes('/im/chain/single')) {
+          return jsonResponse({
+            status_code: 0,
+            downlink_body: { pull_singe_chain_downlink_body: { messages: [] } },
+          })
+        }
+        return originalFetch(input as RequestInfo, init)
+      }) as typeof fetch
+
+      g.__plainImportFetchCalls = calls
+      g.__plainImportFetchRestore = () => {
+        globalThis.fetch = originalFetch
+        wc.getURL = originalGetURL
+      }
+
+      try {
+        const db = g.__douxia_db
+        db.prepare(`DELETE FROM conversations WHERE id LIKE ?`).run(`${opts.vendorPrefix}-%`)
+        db.prepare(`
+          INSERT INTO conversations
+            (id, doubao_id, vendor, vendor_id, title, source_url, status,
+             message_count, max_msg_index, import_stage, group_name,
+             created_at, updated_at)
+          VALUES (?, ?, 'doubao', ?, ?, NULL, 'active', 1, 1, 'full', NULL,
+                  datetime('now','localtime'), datetime('now','localtime'))
+        `).run(`${opts.vendorPrefix}-row`, opts.chatId, opts.chatId, opts.title)
+        return { seeded: true }
+      } catch (e: any) {
+        return { error: `seed failed: ${e && e.message}` }
+      }
+    },
+    {
+      vendorPrefix: VENDOR_PREFIX_PLAIN,
+      chatId: CHAT_PLAIN,
+      projectId: PROJECT_ID_PLAIN,
+      group: GROUP_PLAIN,
+      title: TITLE_PLAIN,
+    }
+  )
+
+  try {
+    expect(setup, JSON.stringify(setup)).toMatchObject({ seeded: true })
+    await page.evaluate(() => {
+      window.location.hash = '#/manage'
+    })
+    await page.waitForTimeout(1000)
+    await page.getByRole('button', { name: '导入历史对话' }).click()
+    await expect(
+      page.locator('.el-message').filter({ hasText: '导入完成' }),
+      'plain import must complete'
+    ).toBeVisible({ timeout: 30000 })
+
+    await expect
+      .poll(async () => {
+        return await electronApp.evaluate((_electron: unknown, chatId: string) => {
+          const db = (globalThis as any).__douxia_db
+          return db.prepare('SELECT group_name FROM conversations WHERE vendor_id = ?').get(chatId)
+        }, CHAT_PLAIN)
+      }, { timeout: 15000, message: 'plain import must store the API project name' })
+      .toEqual({ group_name: GROUP_PLAIN })
+
+    const calls = await electronApp.evaluate(() => (globalThis as any).__plainImportFetchCalls || [])
+    expect(
+      calls.some((call: { url: string; cmd: unknown }) => call.url.includes('/im/project/list') && call.cmd === 4605),
+      `project list request missing: ${JSON.stringify(calls)}`
+    ).toBe(true)
+
+    await expect(
+      page.locator('.el-table__body'),
+      'Knowledge list must show the project name'
+    ).toContainText(GROUP_PLAIN)
+  } finally {
+    await electronApp.evaluate(() => {
+      const restore = (globalThis as any).__plainImportFetchRestore
+      if (typeof restore === 'function') restore()
+    })
+  }
+}, 180000)
 
 // ─── TODO-038: hidden project folder + partial-capture warning ──────────────
 //

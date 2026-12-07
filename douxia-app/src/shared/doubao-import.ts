@@ -16,7 +16,7 @@ import * as L from './logger'
 import { normalizeConversationTitle } from './title'
 import { folderRowName, isPlausibleGroupName, rowOwnText } from './doubao-group-name'
 import { collectAttachmentsFromDom, type AttachmentCandidate } from './message-attachments'
-import type { GroupCaptureReason, GroupCaptureResult } from './group-capture'
+import { unavailableGroupCapture, type GroupCaptureReason, type GroupCaptureResult } from './group-capture'
 
 export interface RawDoubaoMessage {
   tts_content?: string
@@ -119,6 +119,129 @@ export function extractDoubaoProjectId(conversation: unknown): string {
   const ref = (conversation as { project_reference?: unknown } | null)?.project_reference
   const id = (ref as { project_id?: unknown } | null)?.project_id
   return typeof id === 'string' ? id.trim() : id == null ? '' : String(id).trim()
+}
+
+export interface DoubaoProjectRecord {
+  id: string
+  name: string
+}
+
+export interface DoubaoProjectListPage {
+  projects: DoubaoProjectRecord[]
+  hasMore: boolean
+  nextCursor: string | null
+}
+
+/**
+ * Parse one `/im/project/list` (cmd 4605) response. Only active projects carry
+ * a usable id → name mapping. An invalid page throws so the importer keeps its
+ * DOM scrape fallback instead of planning a partial mapping.
+ */
+export function parseDoubaoProjectListPage(response: unknown): DoubaoProjectListPage {
+  const body = (response as { downlink_body?: { list_projects_downlink_body?: unknown } } | null)
+    ?.downlink_body?.list_projects_downlink_body as {
+      projects?: unknown
+      has_more?: unknown
+      hasMore?: unknown
+      next_cursor?: unknown
+      nextCursor?: unknown
+      cursor?: unknown
+    } | undefined
+  if (!body || !Array.isArray(body.projects)) {
+    throw new Error('Doubao project list page is invalid')
+  }
+  const rawProjects = body.projects as Record<string, unknown>[]
+  const projects: DoubaoProjectRecord[] = []
+  for (const project of rawProjects) {
+    if (project?.status !== 1 && project?.status !== '1') continue
+    const id = project.project_id ?? project.projectId
+    const name = typeof project.name === 'string' ? project.name.trim() : ''
+    if ((id == null || String(id).trim() === '') || !name) continue
+    projects.push({ id: String(id).trim(), name })
+  }
+  const hasMoreValue = body.has_more ?? body.hasMore
+  const hasMore = hasMoreValue === true
+    || hasMoreValue === 1
+    || (typeof hasMoreValue === 'string' && ['true', '1'].includes(hasMoreValue.trim().toLowerCase()))
+    // A full page without the flag has the same shape as recent_conv's older
+    // response: keep paginating instead of silently dropping later projects.
+    || (hasMoreValue == null && rawProjects.length >= 100)
+  const rawCursor = body.next_cursor ?? body.nextCursor ?? body.cursor
+  const nextCursor = rawCursor == null ? null : String(rawCursor).trim() || null
+  return { projects, hasMore, nextCursor }
+}
+
+/**
+ * TODO-041 — map `recent_conv.project_reference.project_id` to the platform's
+ * project name without requiring the user to open the「项目」page first.
+ * Conversations without a project stay out of the result.
+ */
+export function buildDoubaoProjectGroupResult(
+  projects: Iterable<DoubaoProjectRecord>,
+  conversations: Iterable<{ id: string; projectId: string }>
+): GroupCaptureResult {
+  const nameById = new Map<string, string>()
+  for (const project of projects) {
+    if (project.id && project.name && !nameById.has(project.id)) {
+      nameById.set(project.id, project.name)
+    }
+  }
+
+  const idsByName = new Map<string, string[]>()
+  const seenConversationIds = new Set<string>()
+  for (const conversation of conversations) {
+    const id = String(conversation?.id || '').trim()
+    if (!id || seenConversationIds.has(id)) continue
+    const name = nameById.get(String(conversation?.projectId || '').trim())
+    if (!name) continue
+    seenConversationIds.add(id)
+    const ids = idsByName.get(name)
+    if (ids) ids.push(id)
+    else idsByName.set(name, [id])
+  }
+
+  const groups = Array.from(idsByName, ([name, ids]) => ({ name, ids }))
+  return {
+    groups,
+    status: groups.length > 0 ? 'ok' : 'unavailable',
+    reason: groups.length > 0 ? null : 'NO_PROJECT_SECTION',
+  }
+}
+
+/**
+ * Merge independent group captures with API project names first and DOM scrape
+ * names as a gap filler. First-wins id mapping keeps a stale DOM row from
+ * overwriting the authoritative API name. When nothing was captured, the DOM
+ * reason is preferred so an actionable readiness failure is not hidden behind
+ * an API-only reason.
+ */
+export function mergeDoubaoGroupCaptureResults(
+  ...sources: GroupCaptureResult[]
+): GroupCaptureResult {
+  const nameById = new Map<string, string>()
+  for (const source of sources) {
+    if (source.status !== 'ok') continue
+    for (const group of source.groups) {
+      if (!group?.name) continue
+      for (const id of group.ids) {
+        if (id && !nameById.has(id)) nameById.set(id, group.name)
+      }
+    }
+  }
+
+  const idsByName = new Map<string, string[]>()
+  for (const [id, name] of nameById) {
+    const ids = idsByName.get(name)
+    if (ids) ids.push(id)
+    else idsByName.set(name, [id])
+  }
+  const groups = Array.from(idsByName, ([name, ids]) => ({ name, ids }))
+  if (groups.length > 0) return { groups, status: 'ok', reason: null }
+
+  for (let i = sources.length - 1; i >= 0; i--) {
+    if (sources[i].reason) return unavailableGroupCapture(sources[i].reason!)
+  }
+  return unavailableGroupCapture('NO_CHAT_LINKS')
 }
 
 // ─── Page-side extraction (moved verbatim from src/preload/doubao-capture.ts) ───
