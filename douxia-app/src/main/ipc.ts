@@ -2200,12 +2200,14 @@ export function registerIpcHandlers(): void {
     timeoutMs: number
   ): Promise<GroupCaptureResult> {
     let result = await requestVendorGroups(view, timeoutMs)
-    const viewAttached = mainWindow.getBrowserViews().includes(view)
-    if (!shouldAttachDoubaoViewForRetry(result.reason, viewAttached)) return result
-    const hidden = !viewAttached
-
+    // Use one snapshot for both the retry decision and the restore target.
+    // Checking attachment separately could race with a late view attach and
+    // leave a hidden view attached after restore.
     const snapshot = snapshotBrowserViews(mainWindow)
     const wasAttached = snapshot.views.some((item) => item.view === view)
+    if (!shouldAttachDoubaoViewForRetry(result.reason, wasAttached)) return result
+    const hidden = !wasAttached
+
     const boundsBefore = view.getBounds()
     L.clog('ipc', `[import] group capture ${result.reason ?? 'none'} on ${hidden ? 'hidden' : 'attached'} view — attaching Doubao view for one bounded retry`)
     try {
