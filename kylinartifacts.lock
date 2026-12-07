@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "locked_at": "2026-11-09T09:49:16Z",
+  "locked_at": "2026-12-07T22:17:45Z",
   "dependencies": [
     {
       "product": "kylinmask",
@@ -18,6 +18,13 @@
           "sha256": "eeacf06e06f74df752853e600f4fd107ba2b2fb1acdba54e415a122eada61c2b",
           "slots": [
             "darwin-x64",
+            "ts-any"
+          ]
+        },
+        "windows-x64": {
+          "sha256": "f97818f094f53c201957c6a0f0e77c0baa1e7cf95a4d8a864aeba6ff712e8492",
+          "slots": [
+            "windows-x64",
             "ts-any"
           ]
         }
@@ -45,6 +52,13 @@
         "ts-any": {
           "sha256": "b176d1a54dc37a213920b985e325ae64d63e1028955bfff7d323356bdb063448",
           "slots": [
+            "ts-any"
+          ]
+        },
+        "windows-x64": {
+          "sha256": "8174952e2cc33b7ffd10261c1f4c45827cb44223a90809cf9e6479887be25892",
+          "slots": [
+            "windows-x64",
             "ts-any"
           ]
         }
