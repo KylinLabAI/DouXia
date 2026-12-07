@@ -53,7 +53,7 @@ test.beforeAll(async () => {
   // directly would make Electron treat out/ as the app path, and
   // app.getVersion() would fall back to Electron's own version.
   electronApp = await electron.launch({
-    args: ['.'],
+    args: ['--no-sandbox', '.'],
     cwd: APP_ROOT,
     chromiumSandbox: false,
     timeout: 60000,

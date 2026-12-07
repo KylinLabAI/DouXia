@@ -7,7 +7,7 @@ let page: Page
 
 test.beforeAll(async () => {
   electronApp = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js')],
+    args: ['--no-sandbox', join(__dirname, '../out/main/index.js')],
     chromiumSandbox: false,
     timeout: 60000,
     env: {

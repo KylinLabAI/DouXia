@@ -36,7 +36,7 @@ test.beforeAll(async () => {
   writeFileSync(join(noteDir, '01-overview.md'), '# Overview\n\n子文档正文。\n', 'utf-8')
 
   electronApp = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js')],
+    args: ['--no-sandbox', join(__dirname, '../out/main/index.js')],
     chromiumSandbox: false,
     timeout: 60000,
     env: {
