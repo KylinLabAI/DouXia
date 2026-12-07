@@ -257,6 +257,18 @@ describe('TODO-037 import-path wiring', () => {
     expect(preloadBridge).toContain('GroupCaptureSummary')
   })
 
+  it('uses the Doubao project list API for plain imports and keeps the DOM fallback', () => {
+    expect(ipc).toContain('/im/project/list?${DOUBAO_QUERY_STR}')
+    expect(ipc).toContain('cmd: 4605')
+    expect(ipc).toContain('buildDoubaoProjectGroupResult')
+    expect(ipc).toContain('mergeDoubaoGroupCaptureResults')
+    expect(ipc).toContain('captureDoubaoGroupsWithAttachRetry(doubaoView, mainWindow, 45000)')
+    const cancelBeforeDom = ipc.indexOf('Cancelled during project list; skipping group capture')
+    const domCapture = ipc.indexOf('captureDoubaoGroupsWithAttachRetry(doubaoView, mainWindow, 45000)')
+    expect(cancelBeforeDom).toBeGreaterThan(-1)
+    expect(cancelBeforeDom).toBeLessThan(domCapture)
+  })
+
   it('warns on unavailable capture without changing the import-count copy', () => {
     // TODO-038: the status branch moved into the pure groupCaptureWarning
     // mapping; the unavailable reason keys are unchanged.

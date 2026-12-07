@@ -9,8 +9,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  buildDoubaoProjectGroupResult,
   extractDoubaoProjectId,
   inspectDoubaoGroupDomReadiness,
+  mergeDoubaoGroupCaptureResults,
+  parseDoubaoProjectListPage,
   scrapeProjectGroupsDetailed,
 } from '../src/shared/doubao-import'
 import { evaluateGroupCoverage } from '../src/shared/group-capture'
@@ -61,6 +64,123 @@ describe('TODO-040 API project membership', () => {
       missing: 1,
       missingSample: ['b'],
     })
+  })
+})
+
+describe('TODO-041 plain-import project names', () => {
+  const projectListResponse = {
+    status_code: 0,
+    downlink_body: {
+      list_projects_downlink_body: {
+        projects: [
+          { project_id: 'project-a', name: '文学', status: 1 },
+          { project_id: 'project-b', name: 'IndieDev', status: 1 },
+          { project_id: 'project-hidden', name: 'Hidden', status: 0 },
+          { project_id: 'project-empty', name: '', status: 1 },
+        ],
+        has_more: false,
+        next_cursor: '',
+      },
+    },
+  }
+
+  it('parses only active named projects from the cmd 4605 response', () => {
+    expect(parseDoubaoProjectListPage(projectListResponse)).toEqual({
+      projects: [
+        { id: 'project-a', name: '文学' },
+        { id: 'project-b', name: 'IndieDev' },
+      ],
+      hasMore: false,
+      nextCursor: null,
+    })
+  })
+
+  it('accepts Doubao has_more/cursor variants instead of truncating after page one', () => {
+    expect(parseDoubaoProjectListPage({
+      status_code: '0',
+      downlink_body: {
+        list_projects_downlink_body: {
+          projects: [{ project_id: 42, name: 'Variant', status: '1' }],
+          has_more: 'true',
+          nextCursor: 7,
+        },
+      },
+    })).toEqual({
+      projects: [{ id: '42', name: 'Variant' }],
+      hasMore: true,
+      nextCursor: '7',
+    })
+    expect(parseDoubaoProjectListPage({
+      downlink_body: {
+        list_projects_downlink_body: { projects: [], has_more: 1, cursor: 'next-page' },
+      },
+    })).toEqual({ projects: [], hasMore: true, nextCursor: 'next-page' })
+  })
+
+  it('keeps paginating when a full project page omits has_more', () => {
+    const parsed = parseDoubaoProjectListPage({
+      downlink_body: {
+        list_projects_downlink_body: {
+          projects: Array.from({ length: 100 }, (_, i) => ({
+            project_id: `project-${i}`, name: `Project ${i}`, status: i === 0 ? 0 : 1,
+          })),
+          next_cursor: 'page-2',
+        },
+      },
+    })
+    expect(parsed.hasMore).toBe(true)
+    expect(parsed.nextCursor).toBe('page-2')
+    expect(parsed.projects).toHaveLength(99)
+  })
+
+  it('maps recent_conv project ids to real names without any DOM scrape', () => {
+    const conversations = cells.map((cell: any) => ({
+      id: cell.conversation.conversation_id,
+      projectId: extractDoubaoProjectId(cell.conversation),
+    }))
+    const result = buildDoubaoProjectGroupResult(
+      parseDoubaoProjectListPage(projectListResponse).projects,
+      conversations
+    )
+    expect(result).toEqual({
+      status: 'ok',
+      reason: null,
+      groups: [
+        { name: '文学', ids: ['71000000000000001'] },
+        { name: 'IndieDev', ids: ['71000000000000002'] },
+      ],
+    })
+  })
+
+  it('merges API names first and lets the DOM scrape fill only gaps', () => {
+    const apiResult = buildDoubaoProjectGroupResult(
+      [{ id: 'project-a', name: '文学' }],
+      [{ id: '71000000000000001', projectId: 'project-a' }]
+    )
+    const domResult = {
+      status: 'ok' as const,
+      reason: null,
+      groups: [
+        { name: 'Stale-Dom-Name', ids: ['71000000000000001'] },
+        { name: 'DOM-Only', ids: ['71000000000000002'] },
+      ],
+    }
+    expect(mergeDoubaoGroupCaptureResults(apiResult, domResult)).toEqual({
+      status: 'ok',
+      reason: null,
+      groups: [
+        { name: '文学', ids: ['71000000000000001'] },
+        { name: 'DOM-Only', ids: ['71000000000000002'] },
+      ],
+    })
+  })
+
+  it('keeps the DOM failure reason when the API list is unavailable', () => {
+    const result = mergeDoubaoGroupCaptureResults(
+      { status: 'unavailable', reason: 'NO_PROJECT_SECTION', groups: [] },
+      { status: 'unavailable', reason: 'DOM_NOT_READY', groups: [] }
+    )
+    expect(result).toMatchObject({ status: 'unavailable', reason: 'DOM_NOT_READY' })
   })
 })
 

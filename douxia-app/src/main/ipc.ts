@@ -1,5 +1,13 @@
 import * as L from "../shared/logger";
-import { normalizeConversationTitle, extractTitleAndCreateTime, extractDoubaoProjectId } from "../shared/doubao-import";
+import {
+  normalizeConversationTitle,
+  extractTitleAndCreateTime,
+  extractDoubaoProjectId,
+  parseDoubaoProjectListPage,
+  buildDoubaoProjectGroupResult,
+  mergeDoubaoGroupCaptureResults,
+  type DoubaoProjectRecord,
+} from "../shared/doubao-import";
 import { collectAttachmentsFromMessageContent, type AttachmentCandidate } from "../shared/message-attachments"
 import { materializeAttachments } from "./attachments"
 import { ipcMain, BrowserView, BrowserWindow, app, dialog, shell } from 'electron'
@@ -1685,6 +1693,53 @@ export function registerIpcHandlers(): void {
     }
   }
 
+  /**
+   * TODO-041 — read Doubao's own project list (same IM protocol as the
+   * conversation enumeration) so a plain import can persist project names
+   * without asking the user to open the「项目」sidebar first.
+   */
+  async function fetchDoubaoProjectGroups(view: BrowserView): Promise<DoubaoProjectRecord[]> {
+    const projects: DoubaoProjectRecord[] = []
+    const seenProjects = new Set<string>()
+    const seenCursors = new Set<string>()
+    let cursor: string | null = null
+
+    for (let page = 0; page < 50; page++) {
+      if (importCancelled) break
+      const uplink: Record<string, unknown> = {
+        limit: 100,
+        include_invisible_projects: false,
+        sort_type: 1,
+        group_conversation_filter_param: { exclude_archive: true },
+      }
+      if (cursor) uplink.cursor = cursor
+      const data = await doubaoApiFetch(view, `/im/project/list?${DOUBAO_QUERY_STR}`, {
+        cmd: 4605,
+        uplink_body: { list_projects_uplink_body: uplink },
+        sequence_id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('' + Date.now() + Math.random()),
+        channel: 2,
+        version: '1'
+      })
+      if (data.status_code != null && Number(data.status_code) !== 0) {
+        throw new Error(`Doubao project list failed: ${data.status_code}`)
+      }
+      if (importCancelled) break
+      const parsed = parseDoubaoProjectListPage(data)
+      for (const project of parsed.projects) {
+        if (seenProjects.has(project.id)) continue
+        seenProjects.add(project.id)
+        projects.push(project)
+      }
+      if (!parsed.hasMore) break
+      if (!parsed.nextCursor || seenCursors.has(parsed.nextCursor)) {
+        throw new Error('Doubao project list pagination did not advance')
+      }
+      seenCursors.add(parsed.nextCursor)
+      cursor = parsed.nextCursor
+    }
+    return projects
+  }
+
   async function fetchDoubaoFirstMessage(
     view: BrowserView,
     id: string
@@ -2388,11 +2443,36 @@ export function registerIpcHandlers(): void {
       }
 
       // ═══ TODO-002 / TODO-040 / TODO-041: capture the platform's「项目」membership ═══
+      // The project list API is the primary source: it carries the real project
+      // name for every `project_reference.project_id` seen in recent_conv, so
+      // plain import works without visiting the「项目」page. The DOM scrape is
+      // still attempted as a fallback for projects absent from that response.
+      let apiGroupCaptureResult: GroupCaptureResult = unavailableGroupCapture('NO_PROJECT_SECTION')
+      try {
+        const projects = await fetchDoubaoProjectGroups(doubaoView)
+        apiGroupCaptureResult = buildDoubaoProjectGroupResult(projects, sidebarItems)
+        L.clog(
+          'ipc',
+          `[import][checkpoint] project list: projects=${projects.length} mappedGroups=${apiGroupCaptureResult.groups.length}`
+        )
+      } catch (err) {
+        L.clogWarn('ipc', `[import] project list unavailable; keeping DOM group fallback: ${String(err)}`)
+      }
+      if (importCancelled) {
+        L.clog("ipc", '[import] Cancelled during project list; skipping group capture')
+        groupCapture = buildGroupCaptureSummary(unavailableGroupCapture('CANCELLED'))
+        return ok({
+          total: sidebarItems.length, imported: 0, skipped: 0, errors: 0,
+          cancelled: true, mode: importMode, groupCapture,
+        })
+      }
+
       // Best-effort DOM scrape with one bounded attach retry for DOM_NOT_READY
       // or NO_CHAT_LINKS on a detached view.
       // Only ids actually found are touched — a conversation whose group cannot
       // be determined keeps its stored value.
-      const groupCaptureResult = await captureDoubaoGroupsWithAttachRetry(doubaoView, mainWindow, 45000)
+      const domGroupCaptureResult = await captureDoubaoGroupsWithAttachRetry(doubaoView, mainWindow, 45000)
+      const groupCaptureResult = mergeDoubaoGroupCaptureResults(apiGroupCaptureResult, domGroupCaptureResult)
       groupCapture = buildGroupCaptureSummary(groupCaptureResult)
       L.clog(
         "ipc",
