@@ -67,7 +67,7 @@ test.beforeAll(async () => {
   git(['push', '-u', 'origin', 'HEAD'], repoDir)
 
   electronApp = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js')],
+    args: ['--no-sandbox', join(__dirname, '../out/main/index.js')],
     chromiumSandbox: false,
     timeout: 60000,
     env: {

@@ -80,7 +80,7 @@ require(process.env.DOUXIA_E2E_MAIN)
 
 async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
-    args: [wrapperPath],
+    args: ['--no-sandbox', wrapperPath],
     chromiumSandbox: false,
     timeout: 60000,
     env: {

@@ -36,7 +36,7 @@ const SIDEBAR_HTML = `
 
 test.beforeAll(async () => {
   electronApp = await electron.launch({
-    args: [join(__dirname, '../out/main/index.js')],
+    args: ['--no-sandbox', join(__dirname, '../out/main/index.js')],
     chromiumSandbox: false,
     timeout: 60000,
     env: {
@@ -250,7 +250,7 @@ test('hidden 文学 folder is captured after scroll rounds; partial warning clea
       await view.webContents.executeJavaScript(
         `(() => {
           const scroller = document.querySelector('.sidebar')
-          scroller.addEventListener('scroll', () => {
+          const revealWenxue = () => {
             if (scroller.scrollTop < 300 || document.querySelector('#folder-wenxue')) return
             const late = document.createElement('section')
             late.id = 'folder-wenxue'
@@ -258,7 +258,11 @@ test('hidden 文学 folder is captured after scroll rounds; partial warning clea
             late.innerHTML = '<div><span>文学</span><span style="visibility: hidden">文学</span></div>' +
               '<a href="/chat/' + ${JSON.stringify(opts.chatB)} + '">Hidden chat</a>'
             document.getElementById('populated-project').appendChild(late)
-          })
+          }
+          scroller.addEventListener('scroll', revealWenxue)
+          // Scroll events can be coalesced while the full suite runs; poll as
+          // a fallback so the virtualized folder is deterministic.
+          setInterval(revealWenxue, 50)
           document.addEventListener('click', (e) => {
             const t = e.target.closest('[aria-expanded]')
             if (t) t.setAttribute('aria-expanded', t.getAttribute('aria-expanded') === 'false' ? 'true' : 'false')
