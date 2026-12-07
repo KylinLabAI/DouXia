@@ -126,9 +126,15 @@ top-level `test/` tree. Keep the peer suites `unit/`, `integration/`, `e2e/`,
 as the suite map and one runner entry per suite. A missing suite is valid only
 with a written reason in `test/README.md`. Do NOT create or keep a second
 top-level `tests/` tree beside `test/`, even when a language's native tooling
-discovers cases there — route discovery through the single build entry instead.
+discovers cases there — route discovery through the repo's single build/test
+entrypoint documented in PART 2. If PART 2 declares no entry yet, flag the gap
+and do not invent a second `tests/` tree.
 Passing `check_test_layout.py` is not sufficient proof when a top-level `tests/`
 exists; the canonical tree and its suite map are the contract.
+
+This rule supersedes any `native-convention exception` in the referenced
+guideline for source repos; aligning the checker and guideline is a separate
+follow-up.
 
 Reference: `repo-skeleton-creator` Test Automation Layout;
 `KylinLab.OPC.Engineering/guidelines/test-folder-compliance.md`.
