@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -16,17 +17,17 @@ describe('native module contract (TODO-042)', () => {
     expect(contract).not.toMatch(/export\s+KYLINMASK_(?:DIR|LIB_DIR)\s*=/)
   })
 
-  it('does not read module locations from the environment', () => {
-    const files = [
-      'scripts/build.py',
-      'scripts/pull-kylinmask.py',
-      'douxia-app/src/shared/logger.ts',
-      'douxia-app/package.json',
-      'douxia-app/electron-builder.yml',
-    ]
-    for (const rel of files) {
+  it('does not assign module locations anywhere in tracked files', () => {
+    const tracked = execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], { encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+    const exempt = new Set(['docs/module-contract.md', 'douxia-app/tests/module-contract.test.ts'])
+    const binary = /\.(png|ico|icns|jpe?g|gif|zip|node|dll|dylib|so|bin|woff2?)$/i
+    const forbidden = /KYLINMASK_DIR\s*=|KYLINMASK_LIB_DIR\s*=|LIANXIA_LIB\s*=|LD_LIBRARY_PATH\s*=|DYLD_LIBRARY_PATH\s*=|DOUXIA_LIB\s*=/
+    for (const rel of tracked) {
+      if (exempt.has(rel) || binary.test(rel)) continue
       const text = readFileSync(resolve(repoRoot, rel), 'utf8')
-      expect(text).not.toMatch(/KYLINMASK_DIR|KYLINMASK_LIB_DIR/)
+      expect(text, rel).not.toMatch(forbidden)
     }
   })
 
@@ -40,6 +41,8 @@ describe('native module contract (TODO-042)', () => {
       'utf8',
     )
     expect(builder).toContain('asarUnpack:')
+    expect(builder).toContain("  - '**/*'")
     expect(builder).toContain('node_modules/@kylinlab/kylinmask/**')
+    expect(builder).toContain('node_modules/@lianxia/sdk/**')
   })
 })

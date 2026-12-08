@@ -14,6 +14,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { chmod, cp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -51,4 +52,25 @@ if (result.error) {
   console.error(`Error: failed to run ${working}: ${result.error.message}`);
   process.exit(1);
 }
-process.exit(result.status === null ? 1 : result.status);
+if (result.status !== 0) process.exit(result.status === null ? 1 : result.status);
+
+// npm must never resolve a file: dependency into the shared read-only store.
+// Materialize an app-owned real copy before dependency installation, and strip
+// the SDK's own devDependencies so npm does not write into it either.
+const appRoot = path.join(HERE, '..', 'douxia-app');
+const source = path.join(appRoot, 'vendor', 'lianxia', 'ts');
+const target = path.join(appRoot, 'vendor', 'lianxia-app');
+await cp(source, target, {
+  recursive: true,
+  force: true,
+  dereference: true,
+  filter: (entry) => !entry.split(path.sep).includes('node_modules'),
+});
+const packagePath = path.join(target, 'package.json');
+await chmod(packagePath, 0o644);
+const pkg = JSON.parse(await readFile(packagePath, 'utf8'));
+delete pkg.devDependencies;
+delete pkg.scripts;
+await writeFile(packagePath, `${JSON.stringify(pkg, null, 2)}\n`);
+console.log('[pull-lianxia] app-owned dependency copy ready at vendor/lianxia-app');
+process.exit(0);

@@ -11,15 +11,13 @@
  * package. `koffi` is declared as a direct app dependency and is hoisted to the
  * app's node_modules, so it resolves from there.
  *
- * The SDK is deliberately **not** an npm dependency: declaring it made npm
- * try to install `koffi` inside the read-only link target
- * (`vendor/lianxia/ts/node_modules` => EACCES) on this host, and declaring it
- * as a workspace failed the same way (workspace deps land in the workspace dir).
- * `install-links=true` is not an option either: it packs `@kylinlab/kylinmask`
- * too and breaks its gyp include paths, which only resolve through the store
- * link. The store link therefore stays the version of record
- * (kylinartifacts.json + kylinartifacts.lock), and this step materializes it
- * into node_modules after install.
+ * The SDK is declared as `file:vendor/lianxia-app`, an app-owned real copy
+ * created by scripts/pull-lianxia.mjs before npm installs dependencies. npm must
+ * never resolve that file: dependency into the shared read-only store link.
+ * `install-links=true` is not used: it packs `@kylinlab/kylinmask` too and
+ * breaks its gyp include paths, which only resolve through its own store link.
+ * kylinartifacts.json + kylinartifacts.lock stay the version of record; this
+ * step merges the verified platform core into the installed package copy.
  *
  * No SDK bytes are committed — this is uncommitted node_modules state, and
  * re-running is idempotent.

@@ -11,6 +11,8 @@ protocols:
 directories:
   buildResources: build
 files:
+  - '**/*'
+  - 'node_modules/@lianxia/sdk/**'
   - '!**/.vscode/*'
   - '!src/*'
   - '!electron.vite.config.*'
@@ -22,6 +24,7 @@ asar: true
 asarUnpack:
   - 'node_modules/better-sqlite3/**'
   - 'node_modules/@kylinlab/kylinmask/**'
+  - 'node_modules/@lianxia/sdk/**'
 win:
   executableName: douxia
   icon: resources/icon.ico

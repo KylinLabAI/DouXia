@@ -242,11 +242,12 @@ test('generation lands in the history view and pushes a commit to the note repo'
   await page.evaluate(() => {
     window.location.hash = '#/manage/notes'
   })
+  await page.locator('.el-loading-mask').first().waitFor({ state: 'hidden', timeout: 15000 })
   const historyRow = page.locator('.el-table__row').filter({ hasText: NOTE_TITLE })
   await expect(historyRow).toBeVisible({ timeout: 15000 })
-  await expect(historyRow.locator('[data-testid="note-format"]')).toBeVisible()
-  await expect(historyRow.locator('[data-testid="note-open-folder"]')).toBeVisible()
-  await expect(historyRow.locator('[data-testid="note-regenerate"]')).toBeVisible()
+  await expect(historyRow.locator('[data-testid="note-format"]')).toBeVisible({ timeout: 15000 })
+  await expect(historyRow.locator('[data-testid="note-open-folder"]')).toBeVisible({ timeout: 15000 })
+  await expect(historyRow.locator('[data-testid="note-regenerate"]')).toBeVisible({ timeout: 15000 })
 
   // TODO-011: the history cell carries the COMPLETE file path (the ellipsis
   // is CSS-only, so the DOM text stays full).

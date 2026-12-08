@@ -9,7 +9,7 @@
  * pin that loop, the validation of renderer-submitted solutions, and the
  * bridge's promise wiring + parked delivery.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
@@ -64,8 +64,16 @@ function makeRequest(answers: Array<Record<string, unknown> | null>): SliderRequ
   return wrapped as SliderRequest & { calls: number }
 }
 
+let SliderRequiredError: typeof import('@lianxia/sdk').SliderRequiredError
+
+beforeAll(async () => {
+  // Load the native SDK binding once before the timed flows. A dynamic import
+  // inside each escalation made the first `vi.waitFor` timing-sensitive under
+  // a fully loaded unit-test worker.
+  ;({ SliderRequiredError } = await import('@lianxia/sdk'))
+})
+
 async function escalateWith(challenge: unknown): Promise<never> {
-  const { SliderRequiredError } = await import('@lianxia/sdk')
   throw new SliderRequiredError(challenge as never)
 }
 
@@ -184,6 +192,9 @@ describe('withSliderChallenge — escalation loop', () => {
 describe('slider-bridge — promise wiring and parked delivery', () => {
   beforeEach(() => {
     resetPendingSliderChallenge()
+    // The bridge keeps its resolver/displayed challenge at module scope; a
+    // failed test must not leak that pending flow into the next one.
+    cancelSlider()
   })
 
   interface FakeWindow {
