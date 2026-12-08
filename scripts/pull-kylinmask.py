@@ -15,8 +15,9 @@ it never calls `kyart pull --out` / curl / git-clone by hand:
   python scripts/pull-kylinmask.py --frozen  # CI: strict, lock-pinned
 
 It leaves the resolved SDK linked at `douxia-app/vendor/kylinmask` (A': the store's
-`link` recorded in kylinartifacts.json) and prints the KYLINMASK_DIR env contract
-the wrapper build (binding.gyp) and loader read.
+`link` recorded in kylinartifacts.json) and prints the installed path. The wrapper
+build (binding.gyp) and loader resolve the core relative to that package; no
+module-location environment variable is required.
 
 Verification (sha256, fail-closed) is built into kyart — we never re-implement it.
 """
@@ -121,11 +122,6 @@ def ensure_manifest(repo_root, product, version):
     log("declared %s@%s in %s" % (product, version, path))
 
 
-def env_var_for(product):
-    """KYLINMASK_DIR-style contract name from a product slug."""
-    return (product.replace("-", "").upper() + "_DIR")
-
-
 def _dereference_link(link_dir):
     """Replace a Windows junction/symlink with a real copy in the workspace.
 
@@ -202,9 +198,9 @@ def main():
 
     _dereference_link(Path(LINK_DIR))
 
-    # The KYLINMASK_DIR env contract is RETIRED: binding.gyp resolves the core
-    # from the assembled version root (../lib/<slug>) and KYLINMASK_LIB_DIR is the
-    # explicit override, so propagating a path into the environment is obsolete.
+    # No module-location env contract is propagated: binding.gyp resolves the
+    # core from the assembled version root (../lib/<slug>) relative to the TS
+    # package. See docs/module-contract.md.
     link = Path(LINK_DIR)
     log("binary ready at %s (TS binding at %s/ts)" % (link, link))
     return 0

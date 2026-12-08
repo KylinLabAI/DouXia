@@ -301,9 +301,9 @@ def _consume_kylin_sdk():
 
     The wrapper at douxia-app/vendor/kylinmask is a link to the store's VERSION
     directory and consumes the core declared in kylinartifacts.json; it must NOT be
-    hand-copied. No env contract is exported: binding.gyp resolves the core from the
-    assembled version root (../lib/<slug>), and KYLINMASK_LIB_DIR is the explicit
-    override, so the old KYLINMASK_DIR contract is retired."""
+    hand-copied. No module-location env is exported: binding.gyp resolves the core
+    from the assembled version root (../lib/<slug>), as recorded in
+    docs/module-contract.md."""
     if DRY_RUN:
         log("  [dry-run] would consume KylinMask SDK via kyart install")
         return
@@ -315,7 +315,7 @@ def _consume_kylin_sdk():
                           capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         fail("scripts/pull-kylinmask.py failed:\n" + (proc.stderr or proc.stdout))
-    # No env contract to propagate: KYLINMASK_DIR is retired (see the docstring).
+    # No module-location env contract to propagate; see docs/module-contract.md.
 
 
 def _bake_lianxia_defaults():
