@@ -63,17 +63,12 @@ jobs:
       - name: Install xvfb (Linux e2e gate)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb
-      # Pull the KylinMask native core (kyart install --frozen) and export
-      # KYLINMASK_DIR so the @kylinlab/kylinmask addon's node-gyp build (triggered
-      # by `npm ci` below) can locate the linked binary. Consume-kylin-sdk skill.
-      # --frozen replays the committed kylinartifacts.lock (lock-pinned, drift
-      # fails). Full --strict per-runner needs the pull script to pass --strict
-      # through to kyart; until then, macOS strictly replays via the woodpecker
-      # ci-macos pipeline.
+      # Pull the KylinMask native core (kyart install --frozen). The linked
+      # package's node-gyp build resolves its core from the app-owned bundle;
+      # no module-location environment variable is exported. --frozen replays
+      # the committed kylinartifacts.lock (lock-pinned, drift fails).
       - name: Consume KylinMask SDK (kyart install --frozen)
-        run: |
-          python scripts/pull-kylinmask.py --frozen | tee /tmp/pull-kylinmask.txt
-          echo "KYLINMASK_DIR=$(grep -m1 'KYLINMASK_DIR=' /tmp/pull-kylinmask.txt | cut -d= -f2)" >> "$GITHUB_ENV"
+        run: python scripts/pull-kylinmask.py --frozen
       # Restore the @lianxia/sdk store link from the same committed lock before
       # npm ci (its preinstall would otherwise run a non-frozen resolve).
       - name: Consume LianXia SDK (kyart install --frozen)

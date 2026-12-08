@@ -33,12 +33,12 @@ describe('LianXia SDK store link', () => {
     expect(dep.platforms['ts-any'].sha256).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it('keeps the SDK out of npm package.json (it is materialized, not npm-installed)', () => {
-    // npm created the linked package's own deps inside the read-only link target
-    // (EACCES) when the SDK was declared; the store link stays the version of
-    // record and node_modules is filled by scripts/materialize-lianxia.mjs.
+  it('declares the app-owned SDK copy so installers include it', () => {
+    // scripts/pull-lianxia.mjs materializes vendor/lianxia-app as a real,
+    // writable directory before npm install; the shared store link is never
+    // the file: dependency target.
     const pkg = readJson('douxia-app/package.json')
-    expect(pkg.dependencies['@lianxia/sdk']).toBeUndefined()
+    expect(pkg.dependencies['@lianxia/sdk']).toBe('file:vendor/lianxia-app')
     expect(pkg.workspaces).toBeUndefined()
     // koffi is the SDK's only runtime dependency; the materialized SDK resolves
     // it from the app's node_modules.
@@ -95,8 +95,8 @@ describe('materializeSdk (behavioural)', () => {
 
 describe('main build keeps @lianxia/sdk external (TODO-019)', () => {
   /**
-   * The SDK is not an npm dependency (materialize design), so
-   * externalizeDepsPlugin() will not externalize it — if the main build config
+   * The SDK is a local file: dependency whose package copy must stay external
+   * at runtime; externalizeDepsPlugin() is not enough here — if the main build config
    * did not name it, the SDK would be bundled inline and Rollup's commonjs
    * plugin would abort on the SDK's dynamic require("node:child_process"),
    * killing device identity and every LianXia flow with it. The config must

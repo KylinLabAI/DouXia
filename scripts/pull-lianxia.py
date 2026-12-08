@@ -6,9 +6,10 @@ pulls the `lianxia` artifact (platform `ts-any`, the TypeScript npm binding) int
 the machine-local, content-addressed store and symlinks
 `douxia-app/vendor/lianxia` to it. The npm package root is
 `douxia-app/vendor/lianxia/ts`.
-The SDK is intentionally not an npm dependency (declaring it makes npm install
-its deps inside the read-only link target); `postinstall` materializes it into
-`node_modules/@lianxia/sdk` — see scripts/materialize-lianxia.mjs.
+npm installs the app-owned copy prepared by scripts/pull-lianxia.mjs
+(`file:vendor/lianxia-app`), never the shared store link; `postinstall`
+replaces it with the store-derived real package — see
+scripts/materialize-lianxia.mjs.
 Verification (sha256, fail-closed) is built into kyart — this script only invokes
 it, never re-implements it.
 

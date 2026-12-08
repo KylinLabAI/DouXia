@@ -95,8 +95,6 @@ ASSET_NAME_RE = re.compile(
 PLATFORM_RE = re.compile(r"^any|(?:darwin|windows|linux|ios|android|ohos)-(?:x64|arm64)$")
 PRODUCT_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
-ENVVAR = PRODUCT.upper().replace("-", "_") + "_LIB"
-
 
 def log(msg):
     print(msg, flush=True)
@@ -763,7 +761,6 @@ def cmd_build(args):
     log("build %s %s (%s)" % (PRODUCT, platform_slug, args.config))
     for lang in langs:
         run_step(lang, "build", root, platform_slug, args.config, version)
-    log("%s=%s" % (ENVVAR, root / "lib"))
     return 0
 
 
