@@ -143,30 +143,143 @@ app.on('ready', async () => {
     assertEqual(result.data.key_b, 'val_b', 'key_b')
   })
 
-  await test('settings:set-ai-credential merges per-provider creds; get-ai-status reports configured', async () => {
-    const r1 = await invokeHandler('settings:set-ai-credential', 'deepseek', 'sk-d-1', '')
-    assertEqual(r1.success, true, 'set success')
-    const r2 = await invokeHandler('settings:set-ai-credential', 'openai', 'sk-o-2', 'https://oa.example.com/v1')
-    assertEqual(r2.success, true, 'set success 2')
-    const status = await invokeHandler('settings:get-ai-status')
-    assertEqual(status.success, true, 'status success')
-    assertEqual(status.data.deepseek.configured, true, 'deepseek configured')
-    assertEqual(status.data.openai.configured, true, 'openai configured')
-    assertEqual(status.data.anthropic.configured, false, 'anthropic unconfigured')
-    // empty key CLEARS the existing key (per Issue A: '' = clear, null = keep)
-    const r3 = await invokeHandler('settings:set-ai-credential', 'deepseek', '', 'https://new.example.com')
-    assertEqual(r3.success, true, 'set success 3')
-    const status2 = await invokeHandler('settings:get-ai-status')
-    assertEqual(status2.data.deepseek.configured, false, 'deepseek not configured after empty key cleared')
-    const saved = JSON.parse(getSetting('ai_credentials'))
-    assertEqual(saved.deepseek.baseUrl, 'https://new.example.com', 'baseUrl updated')
-    assertEqual(saved.deepseek.apiKey, '', 'apiKey cleared by empty save')
+  // --- AI profile handlers (TODO-043) ---
+  console.log('\n--- AI profile handlers ---')
+
+  // Stand-in zhixia binary (never a real CLI/model): records argv/stdin to a
+  // JSON file and exits per FAKE_MODE. The app resolves it through the strict
+  // DOUXIA_ZHIXIA_CLI override; production resolves zhixia by name on PATH.
+  const FAKE_DIR = fs.mkdtempSync(path.join(osMod.tmpdir(), 'douxia-ipc-zhixia-'))
+  const FAKE_BIN = path.join(FAKE_DIR, 'zhixia-standin.mjs')
+  const FAKE_RECORD = path.join(FAKE_DIR, 'record.json')
+  fs.writeFileSync(
+    FAKE_BIN,
+    `#!/usr/bin/env node
+import { readFileSync, appendFileSync } from 'fs'
+const args = process.argv.slice(2)
+let input = ''
+try { input = readFileSync(0, 'utf8') } catch { input = '' }
+if (process.env.FAKE_RECORD_FILE) appendFileSync(process.env.FAKE_RECORD_FILE, JSON.stringify({ argv: args, stdin: input }) + '\\n')
+const mode = process.env.FAKE_MODE || 'ok'
+if (args.includes('--list-tools')) {
+  console.log(JSON.stringify([{ tool: 'zhixia', available: true, compatible: true, version: 'ipc', reason: '' }]))
+  process.exit(0)
+}
+if (args.includes('--secret-set')) process.exit(mode === 'secretfail' ? 1 : 0)
+if (args.includes('--prompt-stdin')) {
+  if (mode === 'timeout') process.exit(124)
+  console.log(JSON.stringify({ schema_version: 1, type: 'result', status: 'ok', turns: 1 }))
+  process.exit(0)
+}
+process.exit(0)
+`,
+    'utf8'
+  )
+  fs.chmodSync(FAKE_BIN, 0o755)
+  process.env.DOUXIA_ZHIXIA_CLI = FAKE_BIN
+  process.env.FAKE_RECORD_FILE = FAKE_RECORD
+
+  const readFakeRecords = () => {
+    try {
+      return fs.readFileSync(FAKE_RECORD, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    } catch {
+      return []
+    }
+  }
+
+  await test('settings:get-ai-profiles seeds a profile from the legacy setup and stages its key', async () => {
+    // Legacy single-provider setup with a stored key.
+    setSetting('ai_provider', 'deepseek')
+    setSetting('ai_credentials', JSON.stringify({ deepseek: { apiKey: 'sk-legacy-ipc-1', baseUrl: 'https://ds.example.com/v1', model: 'ds-custom' } }))
+
+    const r = await invokeHandler('settings:get-ai-profiles')
+    assertEqual(r.success, true, 'profiles success')
+    assertEqual(r.data.profiles.length, 1, 'one profile seeded')
+    assertEqual(r.data.profiles[0].name, '默认', 'default profile name')
+    assertEqual(r.data.profiles[0].agent, 'zhixia', 'built-in agent')
+    assertEqual(r.data.profiles[0].useByok, true, 'built-in is BYOK')
+    assertEqual(r.data.profiles[0].hasKey, true, 'key staged')
+    assertEqual(r.data.activeProfile, '默认', 'active profile set')
+
+    // The key traveled through stdin to --secret-set, never argv, and no API
+    // key remains in DouXia's settings database after successful migration.
+    const rec = readFakeRecords().find((x) => x.argv.includes('--secret-set'))
+    if (!rec) throw new Error('--secret-set was not invoked through the CLI')
+    if (rec.argv.join(' ').includes('sk-legacy-ipc-1')) throw new Error('secret leaked into argv')
+    if (rec.stdin !== 'sk-legacy-ipc-1') throw new Error('secret was not delivered via stdin')
+    if (getSetting('ai_credentials') !== null) throw new Error('ai_credentials should be deleted after successful migration')
+    if (JSON.stringify(r.data).includes('sk-legacy-ipc-1')) throw new Error('secret leaked into the IPC response')
   })
 
-  await test('settings:test-ai with a non-existent deepseek key FAILS (per-provider isolation)', async () => {
-    const r = await invokeHandler('settings:test-ai', 'deepseek', 'sk-this-is-fake-not-real-key', '')
-    assertEqual(r.success, true, 'handler returns ok')
-    assertEqual(r.data.success, false, 'fake key must report connection failure')
+  await test('settings:save-ai-profile validates capability fields and stages a new key', async () => {
+    // First, migrate so the profile store exists.
+    await invokeHandler('settings:get-ai-profiles')
+    const { deleteSetting } = require('../src/main/database')
+    deleteSetting('ai_profiles')
+    deleteSetting('ai_active_profile')
+
+    // Built-in zhixia without a key is invalid (fresh store, no staged key).
+    const r1 = await invokeHandler('settings:save-ai-profile', { name: 'A', agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://x', model: 'm' }, null)
+    assertEqual(r1.success, false, 'builtin without key rejected')
+    if (!r1.error.message.includes('API Key')) throw new Error('actionable message expected')
+
+    // With a draft key it saves and stages through the CLI.
+    const r2 = await invokeHandler('settings:save-ai-profile', { name: 'A', agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://x', model: 'm' }, 'sk-draft-9')
+    assertEqual(r2.success, true, 'save with draft key')
+    assertEqual(r2.data.profiles[0].hasKey, true, 'hasKey marker set')
+    const rec = readFakeRecords().filter((x) => x.argv.includes('--secret-set')).pop()
+    if (rec.stdin !== 'sk-draft-9') throw new Error('draft key not staged via stdin')
+
+    // A second built-in profile with a NEW key must be refused until the
+    // caller confirms the per-agent keystore overwrite (review R1 #1).
+    const r2b = await invokeHandler('settings:save-ai-profile', { name: 'C', agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://x', model: 'm' }, 'sk-draft-10')
+    assertEqual(r2b.success, false, 'overwrite without confirm refused')
+    assertEqual(r2b.error.code, 'AI_PROFILE_KEY_OVERWRITE', 'overwrite confirm code')
+    const r2c = await invokeHandler('settings:save-ai-profile', { name: 'C', agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://x', model: 'm' }, 'sk-draft-10', true)
+    assertEqual(r2c.success, true, 'overwrite with confirm ok')
+    if (r2c.data.profiles.find((p) => p.name === 'C').hasKey !== true) throw new Error('confirmed profile should carry hasKey')
+
+    // Model-only external profile needs no key fields at all.
+    const r3 = await invokeHandler('settings:save-ai-profile', { name: 'B', agent: 'claude', useByok: false, provider: '', baseUrl: '', model: 'opus' }, null)
+    assertEqual(r3.success, true, 'model-only external saves without key')
+
+    // Switch and delete maintain the active pointer.
+    const r4 = await invokeHandler('settings:switch-ai-profile', 'B')
+    assertEqual(r4.success, true, 'switch ok')
+    assertEqual(r4.data.activeProfile, 'B', 'active switched')
+    const r5 = await invokeHandler('settings:delete-ai-profile', 'B')
+    assertEqual(r5.success, true, 'delete ok')
+    const r5b = await invokeHandler('settings:delete-ai-profile', 'C')
+    assertEqual(r5b.success, true, 'delete C ok')
+    assertEqual(r5b.data.activeProfile, 'A', 'active falls back to first remaining')
+    if (r5b.data.profiles.length !== 1) throw new Error('one profile should remain')
+  })
+
+  await test('settings:test-ai-connection runs a real one-turn probe through the CLI', async () => {
+    const r = await invokeHandler('settings:test-ai-connection', { agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://x', model: 'm' }, 'sk-draft-test')
+    assertEqual(r.success, true, 'handler ok')
+    assertEqual(r.data.success, true, 'probe verdict success (stand-in emits a successful turn)')
+    const rec = readFakeRecords().filter((x) => x.argv.includes('--prompt-stdin')).pop()
+    if (!rec) throw new Error('probe did not spawn the CLI')
+    if (rec.argv.join(' ').includes('Hi')) throw new Error('prompt must travel via stdin, never argv')
+    if (rec.stdin !== 'Hi') throw new Error('probe prompt not delivered via stdin')
+    if (!rec.argv.includes('--model-source')) throw new Error('BYOK probe should carry --model-source external')
+    if (!rec.argv.includes('--output-format')) throw new Error('built-in probe should request stream-json')
+    // The verdict copy stays fixed; diagnostics never cross the bridge.
+    if (!r.data.message) throw new Error('fixed copy expected')
+  })
+
+  await test('settings:zhixia-discover returns agents; a failed probe maps to a fixed message', async () => {
+    const r = await invokeHandler('settings:zhixia-discover')
+    assertEqual(r.success, true, 'discover ok')
+    assertEqual(r.data.ok, true, 'discovery ok')
+    if (r.data.agents.length < 1) throw new Error('agent list from stand-in expected')
+
+    process.env.FAKE_MODE = 'timeout'
+    const r2 = await invokeHandler('settings:test-ai-connection', { agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://x', model: 'm' })
+    assertEqual(r2.data.success, false, 'timeout probe fails')
+    if (!r2.data.message.includes('超时')) throw new Error('timeout message expected')
+    process.env.FAKE_MODE = undefined
   })
 
   // --- Vendor handlers ---

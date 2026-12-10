@@ -90,13 +90,16 @@ import {
   summarizeConversation,
   suggestCleanup,
   extractKnowledge,
-  testConnection,
-  clusterTopics,
-  getProviderDefaultBaseUrl,
-  getProviderDefaultModel,
-  getAiCredentialsMap,
-  AiProvider
+  clusterTopics
 } from './ai-engine'
+import {
+  ensureAiProfilesMigrated,
+  getAiProfiles,
+  saveAiProfile,
+  switchAiProfile,
+  deleteAiProfile
+} from './ai-profiles'
+import { listZhixiaAgents, listZhixiaModels, probeConnection } from './zhixia'
 import {
   exportMarkdown,
   exportHtml,
@@ -4423,84 +4426,98 @@ export function registerIpcHandlers(): void {
     return ok(getSecretStorageHealth())
   })
 
-  ipcMain.handle('settings:test-ai', async (_e, provider: string, apiKey: string, baseUrl: string, model?: string) => {
+  // ─── AI profiles (TODO-043) ────────────────────────────────────────────────
+  // The settings AI configuration is profile-based: a named profile selects a
+  // ZhiXia agent and carries model / BYOK / provider / base URL. API keys are
+  // staged into KylinKeystore via `zhixia --secret-set` — the renderer only
+  // ever sees `hasKey`, never a key value. No raw provider HTTP path exists
+  // here; connection testing is a real one-turn agent probe.
+
+  // First access seeds one profile from the legacy single-provider setup and
+  // stages its key into KylinKeystore (fail-closed: on failure the old
+  // `ai_provider` / `ai_credentials` config is left fully intact).
+  ipcMain.handle('settings:get-ai-profiles', async () => {
     try {
-      const result = await testConnection(provider as any, apiKey, baseUrl, model)
-      return ok(result)
+      const migration = await ensureAiProfilesMigrated()
+      if (!migration.ok) {
+        return fail('AI_MIGRATION_FAILED', migration.error || 'AI 配置迁移失败')
+      }
+      return ok(getAiProfiles())
+    } catch (err: any) {
+      return fail('DB_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('settings:save-ai-profile', async (_e, draft: any, draftKey: string | null, confirmKeyOverwrite?: boolean) => {
+    try {
+      const result = await saveAiProfile(draft, draftKey, { confirmKeyOverwrite: !!confirmKeyOverwrite })
+      if (!result.ok) {
+        const code = result.needsKeyOverwriteConfirm ? 'AI_PROFILE_KEY_OVERWRITE' : 'AI_PROFILE_INVALID'
+        return fail(code, result.error || '保存失败')
+      }
+      return ok(getAiProfiles())
     } catch (err: any) {
       return fail('AI_ERROR', err.message)
     }
   })
 
-  ipcMain.handle('settings:get-provider-defaults', async () => {
-    const providers: AiProvider[] = ['doubao', 'qwen', 'deepseek', 'openai', 'anthropic']
-    const result = providers.map((p) => ({
-      provider: p,
-      defaultBaseUrl: getProviderDefaultBaseUrl(p),
-      defaultModel: getProviderDefaultModel(p)
-    }))
-    return ok(result)
-  })
-
-  // Build a non-secret preview of an API key: show the first 2 and last 2 chars,
-  // mask everything in between (e.g. "gh*******************9x"). Reveals only a tiny
-  // fraction of the key so the user can recognise which key is configured.
-  function maskApiKeyPreview(key: string): string {
-    if (!key) return ''
-    const n = key.length
-    if (n <= 2) return key
-    if (n <= 4) return key[0] + '*'.repeat(n - 2) + key[n - 1]
-    return key.slice(0, 2) + '*'.repeat(n - 4) + key.slice(-2)
-  }
-
-  // Per-provider AI credential status — returns whether each provider has a stored
-  // key (never the key itself), a masked preview of it, the base URL, and the model
-  // to show in the fields (non-secret: the stored override if the user set one,
-  // otherwise the provider default, so the fields always display the effective
-  // value and can be rewritten).
-  ipcMain.handle('settings:get-ai-status', async () => {
+  ipcMain.handle('settings:switch-ai-profile', async (_e, name: string) => {
     try {
-      const map = getAiCredentialsMap()
-      const providers: AiProvider[] = ['doubao', 'qwen', 'deepseek', 'openai', 'anthropic']
-      const status: Record<string, { configured: boolean; baseUrl: string; model: string; maskedKey: string }> = {}
-      for (const p of providers) {
-        const storedKey = (map[p] && map[p].apiKey) || ''
-        status[p] = {
-          configured: !!storedKey,
-          baseUrl: (map[p] && map[p].baseUrl) || getProviderDefaultBaseUrl(p),
-          model: (map[p] && map[p].model) || getProviderDefaultModel(p),
-          maskedKey: maskApiKeyPreview(storedKey)
-        }
-      }
-      return ok(status)
+      const result = switchAiProfile(name)
+      if (!result.ok) return fail('AI_PROFILE_INVALID', result.error || '切换失败')
+      return ok(getAiProfiles())
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
     }
   })
 
-  // Merge a single provider's credentials into the stored map.
-  // apiKey:
-  //   null  → keep the existing stored key (the masked field was untouched)
-  //   ''    → clear the stored key (user emptied the field)
-  //   other → set the stored key to this value
-  // baseUrl: empty values preserve what is already stored (so an untouched Base
-  //   URL doesn't clobber the saved value).
-  // model: empty means "use the provider default" — so clearing the field reverts
-  //   to the default model rather than keeping a stale custom one.
-  ipcMain.handle('settings:set-ai-credential', async (_e, provider: string, apiKey: string | null, baseUrl: string, model?: string) => {
+  ipcMain.handle('settings:delete-ai-profile', async (_e, name: string) => {
     try {
-      const map = getAiCredentialsMap()
-      const cur = map[provider] || { apiKey: '', baseUrl: '', model: '' }
-      if (apiKey !== null && apiKey !== undefined) {
-        cur.apiKey = apiKey
-      }
-      if (baseUrl && baseUrl.trim() !== '') cur.baseUrl = baseUrl.trim()
-      cur.model = (model && model.trim() !== '') ? model.trim() : ''
-      map[provider] = cur
-      setSetting('ai_credentials', JSON.stringify(map))
-      return ok(null)
+      const result = deleteAiProfile(name)
+      if (!result.ok) return fail('AI_PROFILE_INVALID', result.error || '删除失败')
+      return ok(getAiProfiles())
     } catch (err: any) {
       return fail('DB_ERROR', err.message)
+    }
+  })
+
+  // ZhiXia agent discovery for the settings UI. A discovery failure is
+  // returned explicitly (ok:false + reason) — never a cached empty list —
+  // so the UI can show "unavailable" instead of "no agents".
+  ipcMain.handle('settings:zhixia-discover', async () => {
+    try {
+      return ok(await listZhixiaAgents())
+    } catch (err: any) {
+      return fail('AI_ERROR', err.message)
+    }
+  })
+
+  ipcMain.handle('settings:zhixia-models', async (_e, agent: string) => {
+    try {
+      return ok(await listZhixiaModels(agent))
+    } catch (err: any) {
+      return fail('AI_ERROR', err.message)
+    }
+  })
+
+  // Connection test = real one-turn agent probe. `--check-auth` alone is
+  // never treated as the verdict; the renderer receives only
+  // `{ success, message }` with fixed copy — diagnostics stay in the log.
+  ipcMain.handle('settings:test-ai-connection', async (_e, draft: any, draftKey?: string) => {
+    try {
+      const result = await probeConnection(
+        {
+          agent: draft.agent,
+          useByok: draft.useByok,
+          provider: draft.provider,
+          baseUrl: draft.baseUrl,
+          model: draft.model
+        },
+        draftKey
+      )
+      return ok(result)
+    } catch (err: any) {
+      return fail('AI_ERROR', err.message)
     }
   })
 

@@ -86,7 +86,9 @@ const logLevels = [
 ]
 
 async function saveCaptureSettings() {
-  await settingsStore.saveSettings()
+  // TODO-043: the AI configuration is profile-based now (SettingsAi.vue); the
+  // general tab only persists its own capture toggle.
+  await window.api.settings.set('auto_capture', settingsStore.autoCapture.toString())
   ElMessage.success(t('settings.captureSaved'))
 }
 

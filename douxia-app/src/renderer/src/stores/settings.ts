@@ -1,18 +1,48 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-// Holds the masked preview currently shown in the API Key field. Used as the
-// "keep existing key" sentinel: if the field still equals this on save, the user
-// didn't change it, so we keep the stored key (otherwise we set/clear it).
-let maskedKeySentinel = ''
+// AI profile draft shape edited by the settings UI. The API key lives in
+// KylinKeystore — the renderer only ever holds `hasKey` markers and an
+// unsaved draft key that exists solely for the current save/test action.
+export interface AiProfileDraft {
+  name: string
+  agent: string
+  useByok: boolean
+  provider: string
+  baseUrl: string
+  model: string
+}
+
+export interface AiProfileRow extends AiProfileDraft {
+  hasKey: boolean
+}
+
+export interface DiscoveredAgent {
+  tool: string
+  available: boolean
+  compatible: boolean
+  version: string
+  reason: string
+}
 
 export const useSettingsStore = defineStore('settings', () => {
-  const aiProvider = ref<string>('deepseek')
-  const aiStatus = ref<Record<string, { configured: boolean; baseUrl: string; model: string; maskedKey: string }>>({}) // 各提供方是否已配置 key + 默认/已存 baseUrl/model
-  const activeApiKey = ref<string>('') // 当前提供方 API Key（编辑字段，已配置显示掩码）
-  const activeBaseUrl = ref<string>('') // 当前提供方 Base URL（留空表示沿用已存值/默认值）
-  const activeModel = ref<string>('') // 当前提供方 Model（留空表示沿用默认值）
-  const providerDefaults = ref<Record<string, { defaultBaseUrl: string; defaultModel: string }>>({}) // 提供方默认 Base URL / Model（用于占位提示）
+  // ─── AI profiles (TODO-043) ────────────────────────────────────────────
+  const profiles = ref<AiProfileRow[]>([])
+  const activeProfile = ref<string | null>(null)
+  const migrationError = ref<string>('')
+  // ZhiXia discovery: agents for the agent picker; failure is surfaced as
+  // unavailable/unknown — never an empty list pretending "no agents".
+  const discovery = ref<{ ok: boolean; agents: DiscoveredAgent[]; reason: string }>({ ok: false, agents: [], reason: '' })
+  const discoveryLoading = ref(false)
+  // Draft being edited. Empty name = new profile (created on save).
+  const draft = ref<AiProfileDraft>({ name: '', agent: '', useByok: false, provider: 'openai-compatible', baseUrl: '', model: '' })
+  // Unsaved draft key (test/save only — never persisted by the renderer).
+  const draftKey = ref<string>('')
+  // When true, saving keeps the already-staged key instead of the typed one.
+  const keepStoredKey = ref(false)
+  const savingAi = ref(false)
+  const testingAi = ref(false)
+
   const autoCapture = ref<boolean>(false)
   const loading = ref(false)
 
@@ -23,17 +53,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const noteGitAutoPush = ref<boolean>(false)
   const noteSubdirByTopic = ref<boolean>(true)
 
-  // Reflect the active provider's state into the editable fields: show the API Key
-  // field as a mask when configured (real key is never held in the renderer), and
-  // always show the base URL and model (stored override, else the provider default).
-  function syncActiveField() {
-    const s = aiStatus.value[aiProvider.value]
-    // Show a masked preview (first 2 + last 2 chars) of the configured key so the
-    // user can recognise it, instead of a hardcoded "********".
-    maskedKeySentinel = (s && s.configured && s.maskedKey) ? s.maskedKey : ''
-    activeApiKey.value = maskedKeySentinel
-    activeBaseUrl.value = (s && s.baseUrl) || ''
-    activeModel.value = (s && s.model) || providerDefaults.value[aiProvider.value]?.defaultModel || ''
+  function applyProfiles(data: { profiles: AiProfileRow[]; activeProfile: string | null }) {
+    profiles.value = data.profiles || []
+    activeProfile.value = data.activeProfile
   }
 
   async function loadSettings() {
@@ -41,19 +63,19 @@ export const useSettingsStore = defineStore('settings', () => {
     try {
       const result = await window.api.settings.getAll()
       if (result.success) {
-        const s = result.data
-        aiProvider.value = s.ai_provider || 'deepseek'
-        autoCapture.value = s.auto_capture === 'true'
+        autoCapture.value = result.data.auto_capture === 'true'
       }
-      const defaults = await window.api.settings.getProviderDefaults()
-      if (defaults.success) {
-        const arr = (defaults.data as { provider: string; defaultBaseUrl: string; defaultModel: string }[]) || []
-        const map: Record<string, { defaultBaseUrl: string; defaultModel: string }> = {}
-        for (const d of arr) map[d.provider] = { defaultBaseUrl: d.defaultBaseUrl, defaultModel: d.defaultModel }
-        providerDefaults.value = map
+      // First load runs the fail-closed profile migration in the main process.
+      const ai = await window.api.settings.getAiProfiles()
+      if (ai.success) {
+        migrationError.value = ''
+        applyProfiles(ai.data)
+        const current = profiles.value.find((p) => p.name === activeProfile.value)
+        if (current) loadProfileIntoDraft(current)
+      } else {
+        migrationError.value = ai.error?.message || 'AI 配置迁移失败'
       }
-      const status = await window.api.settings.getAiStatus()
-      if (status.success) aiStatus.value = status.data || {}
+      await refreshDiscovery()
     } finally {
       loading.value = false
     }
@@ -65,30 +87,148 @@ export const useSettingsStore = defineStore('settings', () => {
     } catch {
       // keep the default note_* refs
     }
-    syncActiveField()
   }
 
-  async function saveSettings() {
-    await window.api.settings.set('ai_provider', aiProvider.value)
-    // MASK means "keep the existing saved key" (field untouched). An empty
-    // (non-mask) value means the user cleared it → clear the stored key.
-    // Anything else overwrites it. Base URL is only updated when non-empty.
-    // Model: empty means "use the provider default" and explicitly clears any
-    // stored custom model so the field reverts to the default.
-    const key = activeApiKey.value === maskedKeySentinel ? null : activeApiKey.value.trim()
-    const url = activeBaseUrl.value.trim()
-    const model = activeModel.value.trim()
-    await window.api.settings.setAiCredential(aiProvider.value, key, url, model)
-    await window.api.settings.set('auto_capture', autoCapture.value.toString())
-    const status = await window.api.settings.getAiStatus()
-    if (status.success) aiStatus.value = status.data || {}
-    // Revert the editable field to the mask so the typed plaintext is not retained.
-    syncActiveField()
+  async function refreshDiscovery() {
+    discoveryLoading.value = true
+    try {
+      const res = await window.api.settings.zhixiaDiscover()
+      if (res.success && res.data?.ok) {
+        discovery.value = { ok: true, agents: res.data.agents || [], reason: '' }
+      } else {
+        const reason = res.data?.reason || res.error?.message || ''
+        discovery.value = { ok: false, agents: [], reason }
+      }
+    } finally {
+      discoveryLoading.value = false
+    }
   }
 
-  async function testAiConnection() {
-    const key = activeApiKey.value === maskedKeySentinel ? '' : activeApiKey.value
-    return await window.api.settings.testAi(aiProvider.value, key, activeBaseUrl.value, activeModel.value)
+  async function refreshModels(agent: string): Promise<{ ok: boolean; models: string[]; reason: string }> {
+    if (!agent) return { ok: false, models: [], reason: '' }
+    const res = await window.api.settings.zhixiaModels(agent)
+    if (res.success && res.data?.ok) {
+      return { ok: true, models: res.data.models || [], reason: '' }
+    }
+    return { ok: false, models: [], reason: res.data?.reason || res.error?.message || '' }
+  }
+
+  /** Load an existing profile into the editable draft (key stays stored). */
+  function loadProfileIntoDraft(p: AiProfileRow) {
+    draft.value = { name: p.name, agent: p.agent, useByok: p.useByok, provider: p.provider || 'openai-compatible', baseUrl: p.baseUrl, model: p.model }
+    draftKey.value = ''
+    keepStoredKey.value = p.hasKey
+  }
+
+  function startNewProfile() {
+    draft.value = { name: '', agent: '', useByok: false, provider: 'openai-compatible', baseUrl: '', model: '' }
+    draftKey.value = ''
+    keepStoredKey.value = false
+  }
+
+  /** Whether a key is usable for save/test: a typed draft key or an
+   * already-staged key (marker only — the value never reaches the renderer). */
+  function hasUsableKey(): boolean {
+    return !!draftKey.value.trim() || keepStoredKey.value
+  }
+
+  async function saveAiProfile(confirmKeyOverwrite = false): Promise<{ success: boolean; message?: string; needsKeyOverwriteConfirm?: boolean }> {
+    savingAi.value = true
+    try {
+      const res = await window.api.settings.saveAiProfile(
+        {
+          name: draft.value.name,
+          agent: draft.value.agent,
+          useByok: draft.value.useByok,
+          provider: draft.value.provider,
+          baseUrl: draft.value.baseUrl,
+          model: draft.value.model
+        },
+        draftKey.value.trim() || null,
+        confirmKeyOverwrite
+      )
+      if (!res.success) {
+        return {
+          success: false,
+          needsKeyOverwriteConfirm: res.error?.code === 'AI_PROFILE_KEY_OVERWRITE',
+          message: res.error?.message || '保存失败'
+        }
+      }
+      applyProfiles(res.data)
+      const saved = profiles.value.find((p) => p.name === draft.value.name.trim())
+      if (saved) loadProfileIntoDraft(saved)
+      return { success: true }
+    } finally {
+      savingAi.value = false
+    }
+  }
+
+  async function saveAiProfileAs(newName: string, confirmKeyOverwrite = false): Promise<{ success: boolean; message?: string; needsKeyOverwriteConfirm?: boolean }> {
+    savingAi.value = true
+    try {
+      const res = await window.api.settings.saveAiProfile(
+        {
+          name: newName,
+          agent: draft.value.agent,
+          useByok: draft.value.useByok,
+          provider: draft.value.provider,
+          baseUrl: draft.value.baseUrl,
+          model: draft.value.model
+        },
+        draftKey.value.trim() || null,
+        confirmKeyOverwrite
+      )
+      if (!res.success) {
+        return {
+          success: false,
+          needsKeyOverwriteConfirm: res.error?.code === 'AI_PROFILE_KEY_OVERWRITE',
+          message: res.error?.message || '保存失败'
+        }
+      }
+      applyProfiles(res.data)
+      const saved = profiles.value.find((p) => p.name === newName.trim())
+      if (saved) loadProfileIntoDraft(saved)
+      return { success: true }
+    } finally {
+      savingAi.value = false
+    }
+  }
+
+  async function activateProfile(name: string): Promise<{ success: boolean; message?: string }> {
+    const res = await window.api.settings.switchAiProfile(name)
+    if (!res.success) return { success: false, message: res.error?.message || '切换失败' }
+    applyProfiles(res.data)
+    return { success: true }
+  }
+
+  async function removeProfile(name: string): Promise<{ success: boolean; message?: string }> {
+    const res = await window.api.settings.deleteAiProfile(name)
+    if (!res.success) return { success: false, message: res.error?.message || '删除失败' }
+    applyProfiles(res.data)
+    if (draft.value.name === name) startNewProfile()
+    return { success: true }
+  }
+
+  async function testAiConnection(): Promise<{ success: boolean; message: string }> {
+    testingAi.value = true
+    try {
+      const res = await window.api.settings.testAiConnection(
+        {
+          agent: draft.value.agent,
+          useByok: draft.value.useByok,
+          provider: draft.value.provider,
+          baseUrl: draft.value.baseUrl,
+          model: draft.value.model
+        },
+        draftKey.value.trim() || undefined
+      )
+      // The IPC wrapper returns { success, data: { success, message } }.
+      // `res.success` is the transport flag; the actual verdict lives in `res.data`.
+      const result = res && res.data ? res.data : res
+      return { success: !!result?.success, message: result?.message || '' }
+    } finally {
+      testingAi.value = false
+    }
   }
 
   async function loadNoteSettings() {
@@ -112,18 +252,17 @@ export const useSettingsStore = defineStore('settings', () => {
     })
   }
 
-  function setActiveProvider(provider: string) {
-    aiProvider.value = provider
-    syncActiveField()
-  }
-
   return {
-    aiProvider,
-    aiStatus,
-    activeApiKey,
-    activeBaseUrl,
-    activeModel,
-    providerDefaults,
+    profiles,
+    activeProfile,
+    migrationError,
+    discovery,
+    discoveryLoading,
+    draft,
+    draftKey,
+    keepStoredKey,
+    savingAi,
+    testingAi,
     autoCapture,
     loading,
     noteLocalFolder,
@@ -132,10 +271,17 @@ export const useSettingsStore = defineStore('settings', () => {
     noteGitAutoPush,
     noteSubdirByTopic,
     loadSettings,
-    saveSettings,
+    refreshDiscovery,
+    refreshModels,
+    loadProfileIntoDraft,
+    startNewProfile,
+    hasUsableKey,
+    saveAiProfile,
+    saveAiProfileAs,
+    activateProfile,
+    removeProfile,
     testAiConnection,
     loadNoteSettings,
-    saveNoteSettings,
-    setActiveProvider
+    saveNoteSettings
   }
 })
