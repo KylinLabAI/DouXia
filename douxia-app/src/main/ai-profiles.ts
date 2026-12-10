@@ -4,7 +4,8 @@
  * A profile captures one complete AI setup: the selected ZhiXia agent, the
  * model, whether BYOK is enabled, and (for BYOK) the provider + base URL.
  * The API key itself is NEVER stored here — `hasKey` only records that a key
- * was staged into KylinKeystore via `zhixia --secret-set <agent>`. DouXia's
+ * was staged into KylinKeystore via `zhixia --secret-set <agent>` (the built-in
+ * agent uses DouXia's own `--profile douxia` namespace). DouXia's
  * plaintext/credential-map storage is retired by migration: after successful
  * staging the key is removed from DouXia's settings database entirely.
  *
@@ -205,8 +206,9 @@ export interface SaveResult {
  * KylinKeystore FIRST; a staging failure persists nothing (fail-closed).
  * `draftKey === null` means "use the agent's already-staged key".
  *
- * Keystore entries are scoped to the AGENT (`zhixia.<tool>`), not the profile:
- * a key staged for an agent serves every profile of that agent and survives
+ * Keystore entries are scoped to the AGENT, not the UI profile: the built-in
+ * agent uses `zhixia.zhixia.douxia`, external agents use `zhixia.<tool>`.
+ * A key staged for an agent serves every profile of that agent and survives
  * save-as under a new name (review R1 #2). Conversely, saving a new key
  * overwrites that single per-agent entry — other profiles of the same agent
  * will silently start using it — so that destructive side effect requires the

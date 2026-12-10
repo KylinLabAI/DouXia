@@ -11,6 +11,8 @@
  *    BEFORE any spawn (fatal, no partial child work).
  *  - Credentials are staged into KylinKeystore via `--secret-set <agent>` with
  *    the value on stdin — never in argv, never in logs, never in DouXia config.
+ *    The built-in agent uses DouXia's own CLI profile so staging, probes and
+ *    runs share one slot independently of the CLI's default profile.
  *  - An unsaved draft key is the documented test-only exception: injected as a
  *    child-process env var (`ZHIXIA_API_KEY`), never persisted, logged only as
  *    a `hasDraftKey` boolean.
@@ -33,6 +35,17 @@ import { debug as L_debug, error as L_error, info as L_info, warn as L_warn } fr
 
 /** Aligned with ZhiXia `core.MaxPromptBytes` — enforced before any spawn. */
 export const MAX_PROMPT_BYTES = 10 << 20
+
+/**
+ * DouXia-owned built-in CLI profile. The CLI derives the keystore entry from
+ * this name (`zhixia.zhixia.douxia`), so staging, probes and task runs all use
+ * the same slot regardless of the CLI file's default profile. DouXia never
+ * sets this as the default and never removes it.
+ */
+export const DOUXIA_ZHIXIA_PROFILE = 'douxia'
+const BUILTIN_ZHIXIA_AGENT = 'zhixia'
+/** Neutral endpoint for `profile add`; the real endpoint is passed per run. */
+const DOUXIA_PROFILE_PLACEHOLDER_BASE_URL = 'https://example.com'
 
 /**
  * Fixed outer grace on top of the inner `--timeout` (D-6): the inner timeout is
@@ -366,8 +379,14 @@ export async function listZhixiaModels(agent: string): Promise<ModelsResult> {
  * (a wrong/failed staging would attribute usage to the wrong credentials).
  */
 export async function stageZhixiaSecret(agent: string, key: string): Promise<void> {
-  L_info('zhixia', `[zhixia] staging secret for agent`, { agent, hasKey: true })
-  const { code, stderrTail } = await runZhixia(['--secret-set', agent], {
+  const args = ['--secret-set', agent]
+  if (agent === BUILTIN_ZHIXIA_AGENT) args.push('--profile', DOUXIA_ZHIXIA_PROFILE)
+  L_info('zhixia', `[zhixia] staging secret for agent`, {
+    agent,
+    profile: agent === BUILTIN_ZHIXIA_AGENT ? DOUXIA_ZHIXIA_PROFILE : '',
+    hasKey: true
+  })
+  const { code, stderrTail } = await runZhixia(args, {
     input: key,
     timeoutSecs: 30,
     purpose: 'secret-set'
@@ -384,6 +403,9 @@ export async function stageZhixiaSecret(agent: string, key: string): Promise<voi
 // ─── stream-json event parsing ───────────────────────────────────────────────
 
 export const SUPPORTED_SCHEMA_VERSION = 1
+
+/** ZhiXia emits `COMPLETED`; `ok` is kept only for older host stand-ins. */
+const SUCCESS_RESULT_STATUSES = new Set(['COMPLETED', 'ok'])
 
 export interface StreamEvents {
   assistantText: string
@@ -458,6 +480,56 @@ export interface ProbeProfile {
   model?: string
 }
 
+/** Provider used both for the explicit run flag and for profile preparation —
+ * the CLI forbids changing a profile's provider at run time. */
+function zhixiaProvider(profile: ProbeProfile): string {
+  const provider = profile.provider?.trim()
+  return provider ? provider : 'openai-compatible'
+}
+
+/** The profile URL is only a placeholder, never a usable endpoint. */
+function hasBuiltinEndpoint(profile: ProbeProfile): boolean {
+  return profile.agent !== BUILTIN_ZHIXIA_AGENT || !!(profile.useByok && profile.baseUrl && profile.baseUrl.trim() !== '')
+}
+
+/** Serialize profile-add calls without caching readiness — an out-of-band
+ * profile change must be repaired on the next run, not after a restart. */
+let douxiaProfileReady: Promise<void> = Promise.resolve()
+
+async function addDouxiaZhixiaProfile(provider: string): Promise<void> {
+  const args = [
+    'profile', 'add',
+    '--name', DOUXIA_ZHIXIA_PROFILE,
+    '--provider', provider,
+    '--base-url', DOUXIA_PROFILE_PLACEHOLDER_BASE_URL
+  ]
+  L_debug('zhixia', '[zhixia] preparing DouXia CLI profile', { profile: DOUXIA_ZHIXIA_PROFILE, provider })
+  const { code, stderrTail } = await runZhixia(args, {
+    timeoutSecs: DISCOVERY_TIMEOUT_SECS,
+    purpose: 'profile-add'
+  })
+  if (code !== 0) {
+    L_error('zhixia', '[zhixia] profile-add failed', { profile: DOUXIA_ZHIXIA_PROFILE, provider, code })
+    throw new ZhixiaError(
+      'config',
+      `准备 DouXia 专用 ZhiXia profile 失败 (exit ${code})${stderrTail ? `: ${stderrTail.slice(0, 200)}` : ''}`
+    )
+  }
+}
+
+/**
+ * Ensure DouXia's own CLI profile exists with the provider this run needs.
+ * This only upserts one named entry; it never touches the CLI default or
+ * another app's profile. The endpoint here is a neutral placeholder — the
+ * user's real endpoint is passed explicitly per run, and no credential ever
+ * enters this command.
+ */
+function ensureDouxiaZhixiaProfile(provider: string): Promise<void> {
+  douxiaProfileReady = douxiaProfileReady.catch(() => undefined).then(() => addDouxiaZhixiaProfile(provider))
+  douxiaProfileReady.catch(() => undefined) // consume the rejection; the caller still gets it
+  return douxiaProfileReady
+}
+
 /** Strip `user:pass@` from a URL before it enters argv (URLs are not secrets,
  * but userinfo must never leak into process lists). */
 export function scrubUserinfo(url: string): string {
@@ -488,8 +560,9 @@ function buildAgentArgs(profile: ProbeProfile, workDir: string, timeoutSecs: num
     args.push('--model-source', 'external', '--base-url', scrubUserinfo(profile.baseUrl!.trim()))
   }
   if (profile.model && profile.model.trim() !== '') args.push('--model', profile.model.trim())
-  if (profile.agent === 'zhixia') {
-    args.push('--provider', profile.provider || 'openai-compatible', '--max-turns', '1', '--max-tool-calls', '0', '--output-format', 'stream-json')
+  if (profile.agent === BUILTIN_ZHIXIA_AGENT) {
+    args.push('--profile', DOUXIA_ZHIXIA_PROFILE)
+    args.push('--provider', zhixiaProvider(profile), '--max-turns', '1', '--max-tool-calls', '0', '--output-format', 'stream-json')
   }
   return args
 }
@@ -501,13 +574,18 @@ function buildAgentArgs(profile: ProbeProfile, workDir: string, timeoutSecs: num
  * diagnostics stay in the structured log.
  */
 export async function probeConnection(profile: ProbeProfile, draftKey?: string): Promise<{ success: boolean; message: string }> {
+  if (!hasBuiltinEndpoint(profile)) {
+    L_warn('zhixia', '[zhixia] connection probe skipped: missing base URL', { agent: profile.agent })
+    return { success: false, message: '连接失败: 请检查模型 / provider / Base URL / API Key 配置' }
+  }
+  if (profile.agent === BUILTIN_ZHIXIA_AGENT) await ensureDouxiaZhixiaProfile(zhixiaProvider(profile))
   const workDir = mkdtempSync(join(tmpdir(), 'douxia-zhixia-probe-'))
   const args = buildAgentArgs(profile, workDir, PROBE_TIMEOUT_SECS)
 
   L_info('zhixia', '[zhixia] connection probe start', {
     agent: profile.agent,
     useByok: profile.useByok,
-    provider: profile.provider || '',
+    provider: zhixiaProvider(profile),
     hasDraftKey: !!draftKey,
     hasBaseUrl: !!(profile.useByok && profile.baseUrl && profile.baseUrl.trim() !== '')
   })
@@ -521,7 +599,7 @@ export async function probeConnection(profile: ProbeProfile, draftKey?: string):
     })
     const events = parseStreamEvents(stdout)
 
-    if (code === 0 && !events.terminalError && (!events.resultStatus || events.resultStatus === 'ok')) {
+    if (code === 0 && !events.terminalError && (!events.resultStatus || SUCCESS_RESULT_STATUSES.has(events.resultStatus))) {
       L_info('zhixia', '[zhixia] connection probe ok', { agent: profile.agent, resultStatus: events.resultStatus ?? '' })
       return { success: true, message: '连接成功' }
     }
@@ -530,6 +608,7 @@ export async function probeConnection(profile: ProbeProfile, draftKey?: string):
     L_warn('zhixia', '[zhixia] connection probe failed', {
       agent: profile.agent,
       code,
+      resultStatus: events.resultStatus ?? '',
       errorCode: events.errorCode ?? '',
       errorSummary: (events.errorSummary ?? '').slice(0, 200),
       stderrTail: stderrTail.slice(0, 200)
@@ -562,6 +641,11 @@ export async function runAgentTurn(
   opts: { timeoutSecs?: number } = {}
 ): Promise<{ text: string; exitCode: number }> {
   assertPromptSize(prompt)
+  if (!hasBuiltinEndpoint(profile)) {
+    L_warn('zhixia', '[zhixia] agent turn skipped: missing base URL', { agent: profile.agent })
+    throw new ZhixiaError('config', 'AI 任务失败：请检查 Base URL 与凭据配置')
+  }
+  if (profile.agent === BUILTIN_ZHIXIA_AGENT) await ensureDouxiaZhixiaProfile(zhixiaProvider(profile))
   const workDir = mkdtempSync(join(tmpdir(), 'douxia-zhixia-run-'))
   const args = buildAgentArgs(profile, workDir, opts.timeoutSecs ?? 120)
   L_debug('zhixia', '[zhixia] agent turn start', {

@@ -793,6 +793,18 @@ app.on('ready', async () => {
     if (health.decryptFailed !== false) throw new Error('decryptFailed should be false')
   })
 
+  test('secret health ignores a stale decrypt failure once the last secret row is retired', () => {
+    // Reproduce startup order: getAllSettings() touches a legacy ciphertext
+    // before the AI-profile migration deletes ai_credentials in the same process.
+    const { decryptSecret } = require('../src/main/secretStore')
+    getDb().prepare("INSERT INTO settings (key, value) VALUES ('ai_credentials', ?)").run('enc::not-a-valid-ciphertext')
+    decryptSecret('enc::not-a-valid-ciphertext')
+    if (getSecretStorageHealth().decryptFailed !== true) throw new Error('legacy ciphertext should mark decrypt failure while still stored')
+    getDb().prepare("DELETE FROM settings WHERE key = 'ai_credentials'").run()
+    const health = getSecretStorageHealth()
+    if (health.decryptFailed !== false) throw new Error('stale decrypt failure should not warn after the secret row is retired')
+  })
+
   console.log('\n--- getDbStats ---')
 
   test('returns counts', () => {

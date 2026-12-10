@@ -227,6 +227,9 @@ process.exit(0)
     if (!rec) throw new Error('--secret-set was not invoked through the CLI')
     if (rec.argv.join(' ').includes('sk-legacy-ipc-1')) throw new Error('secret leaked into argv')
     if (rec.stdin !== 'sk-legacy-ipc-1') throw new Error('secret was not delivered via stdin')
+    if (!rec.argv.includes('--profile') || !rec.argv.includes('douxia')) {
+      throw new Error('migrated key must be staged into DouXia\'s own CLI profile')
+    }
     if (getSetting('ai_credentials') !== null) throw new Error('ai_credentials should be deleted after successful migration')
     if (JSON.stringify(r.data).includes('sk-legacy-ipc-1')) throw new Error('secret leaked into the IPC response')
   })
@@ -285,6 +288,15 @@ process.exit(0)
     if (rec.stdin !== 'Hi') throw new Error('probe prompt not delivered via stdin')
     if (!rec.argv.includes('--model-source')) throw new Error('BYOK probe should carry --model-source external')
     if (!rec.argv.includes('--output-format')) throw new Error('built-in probe should request stream-json')
+    if (!rec.argv.includes('--profile') || !rec.argv.includes('douxia')) {
+      throw new Error('probe must read the key from DouXia\'s own CLI profile')
+    }
+    const profileAdd = readFakeRecords().find((x) => x.argv[0] === 'profile' && x.argv[1] === 'add')
+    if (!profileAdd) throw new Error('DouXia CLI profile was not prepared for the probe')
+    if (!profileAdd.argv.includes('douxia')) throw new Error('profile add targeted the wrong name')
+    if (readFakeRecords().some((x) => x.argv.includes('set-default') || x.argv[1] === 'remove')) {
+      throw new Error('DouXia must not change or remove another CLI profile')
+    }
     // The verdict copy stays fixed; diagnostics never cross the bridge.
     if (!r.data.message) throw new Error('fixed copy expected')
   })

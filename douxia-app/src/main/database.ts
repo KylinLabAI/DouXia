@@ -1288,9 +1288,18 @@ function maskSecret(plain: string): string {
  * Surface secret-storage health to the renderer so it can warn the user when
  * encryption is inactive (plaintext at rest) or a saved secret is unrecoverable.
  * See code-review #1/#2/#5.
+ *
+ * `decryptFailed` is process-wide and sticky, but it can be set by a legacy
+ * secret that the AI-profile migration then retires in the same startup. Health
+ * describes the CURRENT saved keys: once no secret rows remain, there is no
+ * saved key for the user to re-enter.
  */
 export function getSecretStorageHealth(): { encryptionActive: boolean; decryptFailed: boolean } {
-  return getSecretStorageStatus()
+  const status = getSecretStorageStatus()
+  if (!status.decryptFailed) return status
+  const rows = db().prepare('SELECT key FROM settings').all() as { key: string }[]
+  const hasSavedSecret = rows.some((row) => isSecretKey(row.key))
+  return { ...status, decryptFailed: hasSavedSecret }
 }
 
 /**

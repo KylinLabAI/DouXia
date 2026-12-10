@@ -4429,8 +4429,9 @@ export function registerIpcHandlers(): void {
   // ─── AI profiles (TODO-043) ────────────────────────────────────────────────
   // The settings AI configuration is profile-based: a named profile selects a
   // ZhiXia agent and carries model / BYOK / provider / base URL. API keys are
-  // staged into KylinKeystore via `zhixia --secret-set` — the renderer only
-  // ever sees `hasKey`, never a key value. No raw provider HTTP path exists
+  // staged into KylinKeystore via `zhixia --secret-set` (built-in agent uses
+  // DouXia's own CLI profile) — the renderer only ever sees `hasKey`, never a
+  // key value. No raw provider HTTP path exists
   // here; connection testing is a real one-turn agent probe.
 
   // First access seeds one profile from the legacy single-provider setup and

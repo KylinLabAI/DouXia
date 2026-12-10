@@ -26,7 +26,8 @@ import {
   runAgentTurn,
   scrubUserinfo,
   ZhixiaError,
-  MAX_PROMPT_BYTES
+  MAX_PROMPT_BYTES,
+  DOUXIA_ZHIXIA_PROFILE
 } from '../src/main/zhixia'
 
 // ─── Stand-in zhixia binary ──────────────────────────────────────────────────
@@ -96,6 +97,12 @@ if (args.includes('--prompt-stdin')) {
     console.log(JSON.stringify({ schema_version: 1, type: 'result', status: 'error', turns: 1 }))
     console.log(JSON.stringify({ schema_version: 1, type: 'error', error_code: 'PROVIDER_AUTH', summary: 'bad key' }))
     process.exit(1)
+  }
+  if (mode === 'completed') {
+    console.log(JSON.stringify({ schema_version: 1, type: 'run_start', run_id: 'r' }))
+    console.log(JSON.stringify({ schema_version: 1, type: 'assistant_delta', text: '你好' }))
+    console.log(JSON.stringify({ schema_version: 1, type: 'result', status: 'COMPLETED', turns: 1, tool_calls: [] }))
+    process.exit(0)
   }
   console.log(JSON.stringify({ schema_version: 1, type: 'run_start', run_id: 'r' }))
   console.log(JSON.stringify({ schema_version: 1, type: 'assistant_delta', text: '你好' }))
@@ -328,10 +335,54 @@ describe('ZhiXia subprocess contracts (stand-in binary)', () => {
     await stageZhixiaSecret('zhixia', 'sk-very-secret-value')
     const recs = readRecords()
     const rec = recs.find((r) => r.argv.includes('--secret-set'))!
-    expect(rec.argv).toEqual(['--secret-set', 'zhixia'])
+    expect(rec.argv).toEqual(['--secret-set', 'zhixia', '--profile', DOUXIA_ZHIXIA_PROFILE])
     expect(rec.argv.join(' ')).not.toContain('sk-very-secret-value')
     expect(rec.stdin).toBe('sk-very-secret-value')
     expect(rec.hasApiKeyEnv).toBe(false) // secret-set does not need the draft-key env
+  })
+
+  it('built-in store/probe/run share one DouXia profile and never touch the CLI default', async () => {
+    setEnv({ FAKE_MODE: undefined })
+    await stageZhixiaSecret('zhixia', 'sk-profile-key')
+    await probeConnection({ agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://api.example.com/v1', model: 'm1' })
+    await runAgentTurn({ agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://api.example.com/v1', model: 'm1' }, 'run-probe-key')
+
+    const recs = readRecords()
+    const profileAdds = recs.filter((r) => r.argv[0] === 'profile' && r.argv[1] === 'add')
+    expect(profileAdds.length).toBeGreaterThan(0)
+    for (const add of profileAdds) {
+      expect(add.argv).toContain('--name')
+      expect(add.argv[add.argv.indexOf('--name') + 1]).toBe(DOUXIA_ZHIXIA_PROFILE)
+      expect(add.argv).toContain('--provider')
+      expect(add.argv[add.argv.indexOf('--provider') + 1]).toBe('openai-compatible')
+    }
+
+    for (const marker of ['--secret-set', '--prompt-stdin']) {
+      const calls = recs.filter((r) => r.argv.includes(marker))
+      expect(calls.length).toBeGreaterThan(0)
+      for (const call of calls) {
+        expect(call.argv).toContain('--profile')
+        expect(call.argv[call.argv.indexOf('--profile') + 1]).toBe(DOUXIA_ZHIXIA_PROFILE)
+      }
+    }
+
+    const allArgv = recs.map((r) => r.argv.join(' ')).join('\n')
+    expect(allArgv).not.toContain('nvidia')
+    expect(allArgv).not.toContain('zhixia.zhixia.')
+    expect(allArgv).not.toContain('set-default')
+    expect(allArgv).not.toContain(' profile remove')
+  })
+
+  it('does not apply the DouXia CLI profile to external agents', async () => {
+    setEnv({ FAKE_MODE: undefined })
+    await stageZhixiaSecret('claude', 'sk-external')
+    await probeConnection({ agent: 'claude', useByok: false })
+    await runAgentTurn({ agent: 'claude', useByok: false }, 'external-run')
+
+    const recs = readRecords()
+    expect(recs.length).toBeGreaterThan(0)
+    expect(recs.some((r) => r.argv.includes('--profile'))).toBe(false)
+    expect(recs.some((r) => r.argv[0] === 'profile')).toBe(false)
   })
 
   it('stageZhixiaSecret fails closed with a bounded, key-free error message', async () => {
@@ -358,6 +409,20 @@ describe('ZhiXia subprocess contracts (stand-in binary)', () => {
     expect(rec.argv).toContain('--output-format')
     expect(rec.argv).toContain('stream-json')
     expect(rec.zhixiaEnvKeys).toEqual([]) // ambient ZHIXIA_BASE_URL filtered out
+  })
+
+  it('probeConnection accepts the real ZhiXia COMPLETED result status', async () => {
+    setEnv({ FAKE_MODE: 'completed' })
+    const res = await probeConnection({ agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: 'https://api.example.com/v1', model: 'm1' })
+    expect(res).toEqual({ success: true, message: '连接成功' })
+  })
+
+  it('probeConnection fails closed without spawning when a built-in Base URL is missing', async () => {
+    setEnv({ FAKE_MODE: undefined })
+    const res = await probeConnection({ agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: '', model: 'm1' })
+    expect(res.success).toBe(false)
+    expect(res.message).toContain('Base URL')
+    expect(existsSync(recordFile)).toBe(false)
   })
 
   it('probeConnection maps timeout (124) to a retryable-class failure message', async () => {
@@ -405,6 +470,12 @@ describe('ZhiXia subprocess contracts (stand-in binary)', () => {
       expect(e.kind).toBe('timeout')
       expect(e.retryable).toBe(true) // timeout is the only auto-retryable class
     }
+  })
+
+  it('runAgentTurn fails closed without spawning when a built-in Base URL is missing', async () => {
+    setEnv({ FAKE_MODE: undefined })
+    await expect(runAgentTurn({ agent: 'zhixia', useByok: true, provider: 'openai-compatible', baseUrl: '' }, 'p')).rejects.toThrowError(ZhixiaError)
+    expect(existsSync(recordFile)).toBe(false)
   })
 
   it('runAgentTurn enforces the prompt-size guard before spawning', async () => {
