@@ -166,10 +166,17 @@ contextBridge.exposeInMainWorld('api', {
     get: (key: string) => ipcRenderer.invoke('settings:get', key),
     set: (key: string, value: string) => ipcRenderer.invoke('settings:set', key, value),
     getAll: () => ipcRenderer.invoke('settings:get-all'),
-    testAi: (provider: string, apiKey: string, baseUrl: string, model?: string) => ipcRenderer.invoke('settings:test-ai', provider, apiKey, baseUrl, model),
-    getProviderDefaults: () => ipcRenderer.invoke('settings:get-provider-defaults'),
-    getAiStatus: () => ipcRenderer.invoke('settings:get-ai-status'),
-    setAiCredential: (provider: string, apiKey: string | null, baseUrl: string, model?: string) => ipcRenderer.invoke('settings:set-ai-credential', provider, apiKey, baseUrl, model),
+    // AI profiles (TODO-043): profile lifecycle + ZhiXia discovery + real-turn
+    // connection probe. Keys are staged into KylinKeystore in the main
+    // process — profile rows carry `hasKey` only, never a key value.
+    getAiProfiles: () => ipcRenderer.invoke('settings:get-ai-profiles'),
+    saveAiProfile: (draft: unknown, draftKey: string | null, confirmKeyOverwrite?: boolean) =>
+      ipcRenderer.invoke('settings:save-ai-profile', draft, draftKey, confirmKeyOverwrite),
+    switchAiProfile: (name: string) => ipcRenderer.invoke('settings:switch-ai-profile', name),
+    deleteAiProfile: (name: string) => ipcRenderer.invoke('settings:delete-ai-profile', name),
+    zhixiaDiscover: () => ipcRenderer.invoke('settings:zhixia-discover'),
+    zhixiaModels: (agent: string) => ipcRenderer.invoke('settings:zhixia-models', agent),
+    testAiConnection: (draft: unknown, draftKey?: string) => ipcRenderer.invoke('settings:test-ai-connection', draft, draftKey),
     secretHealth: () => ipcRenderer.invoke('settings:secret-health')
   },
 

@@ -1227,6 +1227,11 @@ export function setSetting(key: string, value: string): void {
   db().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, stored)
 }
 
+/** Remove a settings row entirely (e.g. retiring a migrated credential key). */
+export function deleteSetting(key: string): void {
+  db().prepare('DELETE FROM settings WHERE key = ?').run(key)
+}
+
 export function getAllSettings(): Record<string, string> {
   const rows = db().prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[]
   const result: Record<string, string> = {}

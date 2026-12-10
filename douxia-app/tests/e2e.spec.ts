@@ -163,7 +163,8 @@ test.describe('DouXia E2E Tests', () => {
     }
 
     await openGroup('ai')
-    await expect(page.locator('.el-card').filter({ hasText: 'AI 引擎配置' })).toBeVisible()
+    // TODO-043: the AI card is now the profile-based AI 配置档案 card.
+    await expect(page.locator('.el-card').filter({ hasText: 'AI 配置档案' })).toBeVisible()
 
     await openGroup('data')
     await expect(page.locator('.el-card').filter({ hasText: '数据管理' })).toBeVisible()

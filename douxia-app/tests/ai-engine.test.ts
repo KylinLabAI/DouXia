@@ -2,44 +2,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // In the unit (vitest) environment the better-sqlite3 DB is never opened, so
 // getSetting() would throw. Mock it with an in-memory map to exercise the
-// per-provider resolution logic without a real database.
+// provider resolution logic without a real database.
+//
+// Note: the raw-HTTP `testConnection` was removed in TODO-043 — settings-side
+// connection testing is now a real one-turn ZhiXia agent probe (zhixia.ts /
+// ai-profiles.ts). Only the provider-resolution helpers used by the AI task
+// engine remain here (their execution wiring is migrated in TODO-044).
 const { store, getSettingMock } = vi.hoisted(() => {
   const store: Record<string, string | null> = {}
   return { store, getSettingMock: (key: string) => (key in store ? store[key] : null) }
 })
 vi.mock('../src/main/database', () => ({ getSetting: getSettingMock }))
 
-import { testConnection, getProviderConfig, getProviderDefaultBaseUrl } from '../src/main/ai-engine'
+import { getProviderConfig, getProviderDefaultBaseUrl } from '../src/main/ai-engine'
 
-describe('testConnection uses the provided key', () => {
+describe('per-provider credentials (legacy engine, migrated in TODO-044)', () => {
   beforeEach(() => {
     Object.keys(store).forEach((k) => delete store[k])
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ;(global as any).fetch = vi.fn().mockResolvedValue({ ok: true, text: async () => '' })
-  })
-
-  it('sends the provided key for OpenAI-compatible providers', async () => {
-    const res = await testConnection('deepseek', 'sk-provided-1111', '')
-    expect(res.success).toBe(true)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const auth = (global as any).fetch.mock.calls[0][1].headers.Authorization
-    expect(auth).toBe('Bearer sk-provided-1111')
-  })
-
-  it('sends the provided key for Anthropic providers', async () => {
-    const res = await testConnection('anthropic', 'sk-ant-2222', '')
-    expect(res.success).toBe(true)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const auth = (global as any).fetch.mock.calls[0][1].headers['x-api-key']
-    expect(auth).toBe('sk-ant-2222')
-  })
-})
-
-describe('per-provider credentials', () => {
-  beforeEach(() => {
-    Object.keys(store).forEach((k) => delete store[k])
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ;(global as any).fetch = vi.fn().mockResolvedValue({ ok: true, text: async () => '' })
   })
 
   it('getProviderConfig reads the active provider key from ai_credentials', () => {
@@ -57,22 +36,12 @@ describe('per-provider credentials', () => {
     expect(o.baseUrl).toBe('https://oa.example.com/v1')
   })
 
-  it('testConnection falls back to the stored per-provider key when none is passed', async () => {
-    store.ai_credentials = JSON.stringify({ deepseek: { apiKey: 'sk-stored-xyz' } })
-    const res = await testConnection('deepseek', '', '')
-    expect(res.success).toBe(true)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const auth = (global as any).fetch.mock.calls[0][1].headers.Authorization
-    expect(auth).toBe('Bearer sk-stored-xyz')
-  })
-
-  it('testConnection fails when the active provider has no usable key (per-provider isolation)', async () => {
-    // No ai_credentials entry for the active provider → must report failure,
-    // never silently fall through to an HTTP success or reuse another provider's key.
-    const res = await testConnection('deepseek', '', '')
-    expect(res.success).toBe(false)
-    expect(res.message).toContain('请先配置该提供方的 API Key')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((global as any).fetch).not.toHaveBeenCalled()
+  it('getProviderConfig reports no key when the credential map is empty (post-migration state)', () => {
+    // After a successful TODO-043 migration the `ai_credentials` row is gone —
+    // the legacy engine must fail closed with AI_NOT_CONFIGURED (callAi throws),
+    // never invent a key.
+    store.ai_provider = 'deepseek'
+    const d = getProviderConfig()
+    expect(d.apiKey).toBe('')
   })
 })
