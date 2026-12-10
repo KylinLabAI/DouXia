@@ -4,8 +4,8 @@
  * 「知识笔记」, and with auto-push enabled the run must produce a commit in the
  * target Git repo (local commit + push to the bare remote).
  *
- * Only the AI hop is canned (main-process `fetch`); IPC → merge → write →
- * `generated_notes` → git all run in the real app build.
+ * Only the AI hop is canned (zhixia stand-in binary — TODO-044); IPC → merge →
+ * write → `generated_notes` → git all run in the real app build.
  *
  * Run: npm run test:e2e   (builds ./out then `npx playwright test`)
  */
@@ -15,13 +15,16 @@ import { join } from 'path'
 import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
+import { createZhixiaStandin, aiProfileSettingsRows } from './helpers/zhixia-standin'
 
 let electronApp: ElectronApplication
 let page: Page
 let repoDir: string
 let bareDir: string
 let rootDir: string
+let zhixiaDir: string
 let snapshot: Record<string, string | null> = {}
+let standin: ReturnType<typeof createZhixiaStandin>
 
 const runId = Date.now()
 const TITLE = `E2E-history-seed-${runId}`
@@ -54,7 +57,10 @@ function git(args: string[], cwd: string): string {
 }
 
 test.beforeAll(async () => {
+  if (process.platform === 'win32') test.skip(true, 'POSIX stand-in script')
   rootDir = mkdtempSync(join(tmpdir(), 'douxia-notes-history-e2e-'))
+  zhixiaDir = mkdtempSync(join(tmpdir(), 'douxia-e2e-zhixia-history-'))
+  standin = createZhixiaStandin(zhixiaDir, MANIFEST)
   bareDir = join(rootDir, 'remote.git')
   repoDir = join(rootDir, 'work')
   git(['init', '--bare', bareDir], rootDir)
@@ -73,7 +79,11 @@ test.beforeAll(async () => {
     env: {
       ...process.env,
       NODE_ENV: 'production',
-      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+      // Strict stand-in override (TODO-044): AI answers come from the canned
+      // file; no real CLI/model, no keystore write.
+      DOUXIA_ZHIXIA_CLI: standin.bin,
+      FAKE_CONTENT_FILE: standin.contentFile
     }
   })
   page = await electronApp.firstWindow()
@@ -115,6 +125,8 @@ test.beforeAll(async () => {
   const SETTINGS_KEYS = [
     'ai_provider',
     'ai_credentials',
+    'ai_profiles',
+    'ai_active_profile',
     'note_local_folder',
     'note_repo_url',
     'note_default_format',
@@ -134,16 +146,12 @@ test.beforeAll(async () => {
   }, SETTINGS_KEYS)) as Record<string, string | null>
 
   const cfgError = await electronApp.evaluate(
-    (_electron: unknown, opts: { repoDir: string; bareDir: string }) => {
+    (_electron: unknown, opts: { repoDir: string; bareDir: string; profileRows: Array<[string, string]> }) => {
       try {
         const db = (globalThis as any).__douxia_db
         const set = (k: string, v: string) =>
           db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v)
-        set('ai_provider', 'deepseek')
-        set(
-          'ai_credentials',
-          JSON.stringify({ deepseek: { apiKey: 'sk-e2e-test-key', baseUrl: '', model: '' } })
-        )
+        for (const [k, v] of opts.profileRows) set(k, v)
         set('note_local_folder', opts.repoDir)
         set('note_repo_url', opts.bareDir)
         set('note_default_format', 'auto')
@@ -154,17 +162,12 @@ test.beforeAll(async () => {
         return `config failed: ${e && e.message}`
       }
     },
-    { repoDir, bareDir }
+    { repoDir, bareDir, profileRows: aiProfileSettingsRows() }
   )
   expect(cfgError, String(cfgError)).toBeNull()
 
-  await electronApp.evaluate((_electron: unknown, manifest: string) => {
-    ;(globalThis as any).fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
-  }, MANIFEST)
+  // Stub the AI answer at the binary boundary (stand-in reads the canned file).
+  standin.setContent(MANIFEST)
 
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
@@ -200,6 +203,7 @@ test.afterAll(async () => {
     await electronApp.close()
   }
   if (rootDir) rmSync(rootDir, { recursive: true, force: true })
+  if (zhixiaDir) rmSync(zhixiaDir, { recursive: true, force: true })
 })
 
 test('generation lands in the history view and pushes a commit to the note repo', async () => {

@@ -20,9 +20,47 @@
  */
 
 import { getSetting, setSetting, deleteSetting } from './database'
-import { getAiCredentialsMap, getProviderDefaultBaseUrl, getProviderDefaultModel, AiProvider } from './ai-engine'
 import { stageZhixiaSecret } from './zhixia'
 import { error as L_error, info as L_info } from '../shared/logger'
+
+// ─── Legacy single-provider config (migration input only) ────────────────────
+// TODO-044 removed the raw-HTTP engine, so these helpers live here purely to
+// seed the first profile from the pre-TODO-043 configuration. Nothing outside
+// the migration reads them.
+
+type AiProvider = 'doubao' | 'qwen' | 'deepseek' | 'openai' | 'anthropic'
+
+interface ProviderConfig {
+  defaultBaseUrl: string
+  defaultModel: string
+}
+
+const PROVIDER_CONFIGS: Record<AiProvider, ProviderConfig> = {
+  doubao: { defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultModel: 'doubao-seed-2.1-pro' },
+  qwen: { defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModel: 'qwen3.7-max' },
+  deepseek: { defaultBaseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-v4-pro' },
+  openai: { defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-5.5' },
+  anthropic: { defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-fable-5' }
+}
+
+function getProviderDefaultBaseUrl(provider: AiProvider): string {
+  return PROVIDER_CONFIGS[provider]?.defaultBaseUrl ?? ''
+}
+
+function getProviderDefaultModel(provider: AiProvider): string {
+  return PROVIDER_CONFIGS[provider]?.defaultModel ?? ''
+}
+
+function getAiCredentialsMap(): Record<string, { apiKey?: string; baseUrl?: string; model?: string }> {
+  try {
+    const raw = getSetting('ai_credentials')
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, { apiKey?: string; baseUrl?: string; model?: string }>) : {}
+  } catch {
+    return {}
+  }
+}
 
 export const BUILTIN_AGENT = 'zhixia'
 /** The two providers ZhiXia's built-in agent accepts. */

@@ -3,9 +3,9 @@
  * 「生成知识笔记」 — batch-select a conversation in the real UI, confirm the
  * dialog, and assert a .md file lands in the configured note folder.
  *
- * The AI call is stubbed at the main-process `fetch` level, so the full IPC →
- * merge → callAi → JSON-manifest → write path runs against the real app build
- * (only the network hop is canned).
+ * The AI call is stubbed at the zhixia binary boundary (TODO-044: the main
+ * process no longer calls providers over HTTP), so the full IPC → merge →
+ * callAi → runner → JSON-manifest → write path runs against the real app build.
  *
  * Run: npm run test:e2e   (builds ./out then `npx playwright test`)
  */
@@ -14,11 +14,14 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
 import { mkdtempSync, existsSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
+import { createZhixiaStandin, aiProfileSettingsRows } from './helpers/zhixia-standin'
 
 let electronApp: ElectronApplication
 let page: Page
 let noteDir: string
 let snapshot: Record<string, string | null> = {}
+let zhixiaDir: string
+let standin: ReturnType<typeof createZhixiaStandin>
 
 const runId = Date.now()
 const TITLE = `E2E-seed-notes-${runId}`
@@ -49,7 +52,10 @@ const FOLDER_MANIFEST = JSON.stringify({
 })
 
 test.beforeAll(async () => {
+  if (process.platform === 'win32') test.skip(true, 'POSIX stand-in script')
   noteDir = mkdtempSync(join(tmpdir(), 'douxia-notes-e2e-'))
+  zhixiaDir = mkdtempSync(join(tmpdir(), 'douxia-e2e-zhixia-notes-'))
+  standin = createZhixiaStandin(zhixiaDir, MANIFEST)
 
   electronApp = await electron.launch({
     args: ['--no-sandbox', join(__dirname, '../out/main/index.js')],
@@ -58,7 +64,11 @@ test.beforeAll(async () => {
     env: {
       ...process.env,
       NODE_ENV: 'production',
-      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+      // Strict stand-in override: the AI answers come from the canned file,
+      // never from a real CLI/model, and no keystore write can happen.
+      DOUXIA_ZHIXIA_CLI: standin.bin,
+      FAKE_CONTENT_FILE: standin.contentFile
     }
   })
   page = await electronApp.firstWindow()
@@ -99,10 +109,12 @@ test.beforeAll(async () => {
   expect(seedError, String(seedError)).toBeNull()
 
   // Snapshot every setting this test touches (it runs against the developer's
-  // real app DB — credentials must be restored byte-for-byte afterwards).
+  // real app DB — settings must be restored byte-for-byte afterwards).
   const SETTINGS_KEYS = [
     'ai_provider',
     'ai_credentials',
+    'ai_profiles',
+    'ai_active_profile',
     'note_local_folder',
     'note_repo_url',
     'note_default_format',
@@ -121,20 +133,17 @@ test.beforeAll(async () => {
     return out
   }, SETTINGS_KEYS)) as Record<string, string | null>
 
-  // Configure AI credentials + note folder directly in the app DB (raw SQL so
-  // the original values remain restorable — setAiCredential would encrypt the
-  // fake key irreversibly).
+  // Configure the active AI profile + note folder directly in the app DB (raw
+  // SQL so the original values remain restorable). The profile row carries
+  // `hasKey` only — no credential value is seeded, the migration never runs
+  // (its marker exists), and the stand-in binary never touches the keystore.
   const cfgError = await electronApp.evaluate(
-    (_electron: unknown, opts: { noteDir: string }) => {
+    (_electron: unknown, opts: { noteDir: string; profileRows: Array<[string, string]> }) => {
       try {
         const db = (globalThis as any).__douxia_db
         const set = (k: string, v: string) =>
           db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v)
-        set('ai_provider', 'deepseek')
-        set(
-          'ai_credentials',
-          JSON.stringify({ deepseek: { apiKey: 'sk-e2e-test-key', baseUrl: '', model: '' } })
-        )
+        for (const [k, v] of opts.profileRows) set(k, v)
         set('note_local_folder', opts.noteDir)
         set('note_repo_url', '')
         set('note_default_format', 'auto')
@@ -145,18 +154,13 @@ test.beforeAll(async () => {
         return `config failed: ${e && e.message}`
       }
     },
-    { noteDir }
+    { noteDir, profileRows: aiProfileSettingsRows() }
   )
   expect(cfgError, String(cfgError)).toBeNull()
 
-  // Stub the main process fetch so callAi returns the canned manifest.
-  await electronApp.evaluate((_electron: unknown, manifest: string) => {
-    ;(globalThis as any).fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
-  }, MANIFEST)
+  // Stub the AI answer at the binary boundary: the stand-in reads the canned
+  // file at every spawn, so rewriting it switches the manifest.
+  standin.setContent(MANIFEST)
 
   // The list fetched during boot predates the seed — reload and re-enter it.
   await page.reload()
@@ -191,6 +195,7 @@ test.afterAll(async () => {
     await electronApp.close()
   }
   if (noteDir) rmSync(noteDir, { recursive: true, force: true })
+  if (zhixiaDir) rmSync(zhixiaDir, { recursive: true, force: true })
 })
 
 test('batch 生成知识笔记 writes a markdown file end-to-end', async () => {
@@ -226,14 +231,8 @@ test('batch 生成知识笔记 writes a markdown file end-to-end', async () => {
 test('生成知识笔记 supports the folder shape with README + bottom navigation', async () => {
   test.setTimeout(120000)
 
-  // Re-stub the main-process fetch with a multi-file folder manifest.
-  await electronApp.evaluate((_electron: unknown, manifest: string) => {
-    ;(globalThis as any).fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
-  }, FOLDER_MANIFEST)
+  // Re-stub the AI answer with a multi-file folder manifest.
+  standin.setContent(FOLDER_MANIFEST)
 
   const row = page.locator('.el-table__row').filter({ hasText: TITLE })
   await expect(row).toBeVisible({ timeout: 15000 })
@@ -248,9 +247,13 @@ test('生成知识笔记 supports the folder shape with README + bottom navigati
   await folderRadio.click()
   await expect(folderRadio).toHaveClass(/is-checked/)
 
+  // Drop the previous test's still-fading toast so the success wait below can
+  // only match THIS run (the AI hop goes through the zhixia runner now).
+  await page.evaluate(() => {
+    document.querySelectorAll('.el-message').forEach((m) => m.remove())
+  })
   await page.locator('[data-testid="generate-note-confirm"]').click()
-  // `.last()` — the previous test's success toast may still be fading out.
-  await expect(page.locator('.el-message--success').last()).toBeVisible({ timeout: 60000 })
+  await expect(page.locator('.el-message--success')).toBeVisible({ timeout: 60000 })
 
   const readme = join(noteDir, 'README.md')
   const first = join(noteDir, '01-overview.md')

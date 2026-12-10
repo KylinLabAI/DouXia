@@ -167,6 +167,13 @@ if (args.includes('--list-tools')) {
 }
 if (args.includes('--secret-set')) process.exit(mode === 'secretfail' ? 1 : 0)
 if (args.includes('--prompt-stdin')) {
+  if (process.env.FAKE_CONTENT_FILE) {
+    const c = readFileSync(process.env.FAKE_CONTENT_FILE, 'utf8')
+    console.log(JSON.stringify({ schema_version: 1, type: 'run_start', run_id: 'r' }))
+    console.log(JSON.stringify({ schema_version: 1, type: 'assistant_delta', text: c }))
+    console.log(JSON.stringify({ schema_version: 1, type: 'result', status: 'ok', turns: 1 }))
+    process.exit(0)
+  }
   if (mode === 'timeout') process.exit(124)
   console.log(JSON.stringify({ schema_version: 1, type: 'result', status: 'ok', turns: 1 }))
   process.exit(0)
@@ -184,6 +191,19 @@ process.exit(0)
       return fs.readFileSync(FAKE_RECORD, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
     } catch {
       return []
+    }
+  }
+
+  // Stub the AI answer at the binary boundary: the content is delivered as the
+  // stand-in's assistant_delta text (stdin in, stdout out) — the full runner
+  // path stays exercised, no raw-HTTP seam is needed (TODO-044).
+  const stubAiContent = (content) => {
+    const file = path.join(FAKE_DIR, `content-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+    fs.writeFileSync(file, content, 'utf8')
+    process.env.FAKE_CONTENT_FILE = file
+    return () => {
+      delete process.env.FAKE_CONTENT_FILE
+      try { fs.rmSync(file, { force: true }) } catch {}
     }
   }
 
@@ -582,12 +602,7 @@ process.exit(0)
         { rel_path: '02-defenses.md', content: '# Defenses\n\n防御' }
       ]
     })
-    const realFetch = global.fetch
-    global.fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
+    const restoreAi = stubAiContent(manifest)
     try {
       const result = await invokeHandler('notes:preview', {
         conversationIds: [conv.id],
@@ -613,7 +628,7 @@ process.exit(0)
       assertEqual(listRes.data.total, 0, 'preview writes no history record')
     } finally {
       fs.rmSync(previewDir, { recursive: true, force: true })
-      global.fetch = realFetch
+      restoreAi()
     }
   })
 
@@ -681,12 +696,7 @@ process.exit(0)
       topic_slug: 'xss',
       files: [{ rel_path: 'xss.md', content: '# XSS\n\n跨站脚本攻击。' }]
     })
-    const realFetch = global.fetch
-    global.fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
+    const restoreAi = stubAiContent(manifest)
     try {
       const result = await invokeHandler('notes:generate', { conversationIds: [conv.id] })
       assertEqual(result.success, true, 'generate success')
@@ -698,7 +708,7 @@ process.exit(0)
       if (!content.includes('# XSS')) throw new Error('content mismatch')
     } finally {
       fs.rmSync(noteDir, { recursive: true, force: true })
-      global.fetch = realFetch
+      restoreAi()
     }
   })
 
@@ -726,12 +736,7 @@ process.exit(0)
       topic_slug: 'csrf',
       files: [{ rel_path: 'csrf.md', content: '# CSRF\n\n跨站请求伪造。' }]
     })
-    const realFetch = global.fetch
-    global.fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
+    const restoreAi = stubAiContent(manifest)
     try {
       const gen = await invokeHandler('notes:generate', { conversationIds: [conv.id] })
       assertEqual(gen.success, true, 'generate success')
@@ -769,7 +774,7 @@ process.exit(0)
       if (!fs.existsSync(gen.data.written[0])) throw new Error('markdown file on disk is untouched')
     } finally {
       fs.rmSync(noteDir, { recursive: true, force: true })
-      global.fetch = realFetch
+      restoreAi()
     }
   })
 
@@ -792,18 +797,15 @@ process.exit(0)
       ]
     })
 
-    const realFetch = global.fetch
+    let restoreAi = null
     const stubManifest = (relPath, marker) => {
       const manifest = JSON.stringify({
         title: 'CSRF 笔记',
         topic_slug: 'csrf',
         files: [{ rel_path: relPath, content: `# CSRF\n\n${marker}` }]
       })
-      global.fetch = async () =>
-        new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
+      if (restoreAi) restoreAi()
+      restoreAi = stubAiContent(manifest)
     }
     try {
       stubManifest('csrf.md', '第一版')
@@ -830,7 +832,7 @@ process.exit(0)
       assertEqual(listAfter.data.items[0].rel_paths[0], 'csrf.md', 'record still points at the original file')
     } finally {
       fs.rmSync(noteDir, { recursive: true, force: true })
-      global.fetch = realFetch
+      if (restoreAi) restoreAi()
     }
   })
 
@@ -857,12 +859,7 @@ process.exit(0)
       topic_slug: 'ssrf',
       files: [{ rel_path: 'ssrf.md', content: '# SSRF\n\n服务端请求伪造。' }]
     })
-    const realFetch = global.fetch
-    global.fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: manifest } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
+    const restoreAi = stubAiContent(manifest)
 
     const sent = []
     const prevWindow = global.__mainWindow
@@ -901,7 +898,7 @@ process.exit(0)
     } finally {
       global.__mainWindow = prevWindow
       fs.rmSync(noteDir, { recursive: true, force: true })
-      global.fetch = realFetch
+      restoreAi()
     }
   })
 

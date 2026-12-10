@@ -1,138 +1,88 @@
-import { getSetting, getPrompt } from './database'
-
-export type AiProvider = 'doubao' | 'qwen' | 'deepseek' | 'openai' | 'anthropic'
+import { getPrompt } from './database'
+import { ensureAiProfilesMigrated, getActiveProfile, BUILTIN_AGENT, type AiProfile } from './ai-profiles'
+import { runAgentTurn, ZhixiaError } from './zhixia'
+import { info as L_info, warn as L_warn } from '../shared/logger'
 
 interface AiResponse {
   content: string
 }
 
-interface ProviderConfig {
-  defaultBaseUrl: string
-  defaultModel: string
-  /** API format: 'openai' uses /chat/completions with Bearer auth; 'anthropic' uses /v1/messages with x-api-key */
-  apiFormat: 'openai' | 'anthropic'
+/**
+ * AI task execution (TODO-044): every AI capability runs through the user's
+ * selected ZhiXia agent profile via `runAgentTurn` — DouXia never calls a raw
+ * provider HTTP endpoint. Profiles and their KylinKeystore credentials come
+ * from ai-profiles (TODO-043); the legacy single-provider HTTP path is gone.
+ *
+ * Retry policy (tech design §6.2): the timeout class is the ONLY auto-retryable
+ * failure class — one automatic retry, then the error surfaces. Missing binary,
+ * config and auth failures are fatal and never retried (the CeXia claim-loop
+ * lesson: fatal classes must stop immediately). Per-call budget follows the
+ * documented AI 调用 policy: 60 s timeout, at most 2 attempts.
+ */
+const TASK_TIMEOUT_SECS = 60
+const MAX_ATTEMPTS = 2
+
+/** Compose the task brief: the task's existing instructions (which already
+ * carry the output format), the task input, and an explicit output contract. */
+function buildTaskBrief(systemPrompt: string, userPrompt: string): string {
+  return [
+    systemPrompt,
+    '# 任务输入',
+    userPrompt,
+    '# 输出要求',
+    '只输出符合上述指令所要求格式的最终内容，不要输出任何解释、思考过程或其他文字。'
+  ].join('\n\n')
 }
 
-// Default models are the latest intended per-provider models. They are fully
-// user-overridable per provider via 设置 → AI 引擎配置 → 模型.
-const PROVIDER_CONFIGS: Record<AiProvider, ProviderConfig> = {
-  doubao: {
-    defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    defaultModel: 'doubao-seed-2.1-pro',
-    apiFormat: 'openai'
-  },
-  qwen: {
-    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen3.7-max',
-    apiFormat: 'openai'
-  },
-  deepseek: {
-    defaultBaseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-v4-pro',
-    apiFormat: 'openai'
-  },
-  openai: {
-    defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-5.5',
-    apiFormat: 'openai'
-  },
-  anthropic: {
-    defaultBaseUrl: 'https://api.anthropic.com',
-    defaultModel: 'claude-fable-5',
-    apiFormat: 'anthropic'
+/** Map an AiProfile onto the runner's ProbeProfile shape. */
+function profileToRunner(p: AiProfile) {
+  return { agent: p.agent, useByok: p.useByok, provider: p.provider, baseUrl: p.baseUrl, model: p.model }
+}
+
+/** Resolve the active profile for a task run. Throws the sentinel
+ * `AI_NOT_CONFIGURED` (mapped to a friendly message by the IPC layer) when no
+ * usable profile exists. */
+async function resolveTaskProfile(): Promise<AiProfile> {
+  const migration = await ensureAiProfilesMigrated()
+  if (!migration.ok) {
+    throw new ZhixiaError('config', `AI 配置迁移失败：${migration.error ?? '未知原因'}。原配置保持不变，请在设置中检查 ZhiXia 后重试。`)
   }
-}
-
-export function getProviderDefaultBaseUrl(provider: AiProvider): string {
-  return PROVIDER_CONFIGS[provider]?.defaultBaseUrl ?? ''
-}
-
-export function getProviderDefaultModel(provider: AiProvider): string {
-  return PROVIDER_CONFIGS[provider]?.defaultModel ?? ''
-}
-
-export function getAiCredentialsMap(): Record<string, { apiKey?: string; baseUrl?: string; model?: string }> {
-  try {
-    const raw = getSetting('ai_credentials')
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, { apiKey?: string; baseUrl?: string; model?: string }>) : {}
-  } catch {
-    return {}
+  const profile = getActiveProfile()
+  if (!profile) throw new Error('AI_NOT_CONFIGURED')
+  // A key-consuming profile with no staged key cannot run: fail with the same
+  // sentinel so the user is pointed at the settings page.
+  if ((profile.agent === BUILTIN_AGENT || profile.useByok) && !profile.hasKey) {
+    throw new Error('AI_NOT_CONFIGURED')
   }
-}
-
-export function getProviderConfig(): { provider: AiProvider; apiKey: string; baseUrl: string; model: string; apiFormat: 'openai' | 'anthropic' } {
-  const provider = (getSetting('ai_provider') || 'deepseek') as AiProvider
-  const pConfig = PROVIDER_CONFIGS[provider] ?? PROVIDER_CONFIGS.doubao
-  const cred = getAiCredentialsMap()[provider] || {}
-
-  const apiKey = cred.apiKey || ''
-  const storedBaseUrl = cred.baseUrl || ''
-  const baseUrl = storedBaseUrl || pConfig.defaultBaseUrl
-  // User-overridden model wins; otherwise the provider default.
-  const model = cred.model || pConfig.defaultModel
-  const apiFormat = pConfig.apiFormat
-
-  return { provider, apiKey, baseUrl, model, apiFormat }
+  return profile
 }
 
 export async function callAi(systemPrompt: string, userPrompt: string): Promise<AiResponse> {
-  const { apiKey, baseUrl, model, apiFormat } = getProviderConfig()
+  const profile = await resolveTaskProfile()
+  const prompt = buildTaskBrief(systemPrompt, userPrompt)
+  const promptBytes = Buffer.byteLength(prompt, 'utf8')
 
-  if (!apiKey) {
-    throw new Error('AI_NOT_CONFIGURED')
-  }
-
-  if (apiFormat === 'anthropic') {
-    const response = await fetch(`${baseUrl}/v1/messages`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01'
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 4096,
-        system: systemPrompt,
-        messages: [{ role: 'user', content: userPrompt }]
+  let lastError: unknown
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      L_info('ai-engine', '[ai] task run start', { profile: profile.name, agent: profile.agent, attempt, promptBytes })
+      const { text } = await runAgentTurn(profileToRunner(profile), prompt, { timeoutSecs: TASK_TIMEOUT_SECS })
+      L_info('ai-engine', '[ai] task run ok', { profile: profile.name, agent: profile.agent, attempt, resultBytes: Buffer.byteLength(text, 'utf8') })
+      return { content: text }
+    } catch (err: any) {
+      lastError = err
+      const retryable = err instanceof ZhixiaError && err.retryable
+      L_warn('ai-engine', `[ai] task run failed: ${err?.message ?? err}`, {
+        profile: profile.name,
+        agent: profile.agent,
+        attempt,
+        retryable,
+        errorKind: err instanceof ZhixiaError ? err.kind : 'unknown'
       })
-    })
-
-    if (!response.ok) {
-      const text = await response.text()
-      throw new Error(`AI_API_ERROR: ${response.status} ${text}`)
+      if (!retryable || attempt === MAX_ATTEMPTS) break
     }
-
-    const data = await response.json()
-    return { content: data.content?.[0]?.text || '' }
   }
-
-  // OpenAI-compatible format
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt }
-      ],
-      temperature: 0.3
-    })
-  })
-
-  if (!response.ok) {
-    const text = await response.text()
-    throw new Error(`AI_API_ERROR: ${response.status} ${text}`)
-  }
-
-  const data = await response.json()
-  return { content: data.choices?.[0]?.message?.content || '' }
+  throw lastError
 }
 
 export async function classifyConversations(
