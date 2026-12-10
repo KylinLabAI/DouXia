@@ -16,12 +16,15 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
 import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
+import { createZhixiaStandin, aiProfileSettingsRows } from './helpers/zhixia-standin'
 
 let electronApp: ElectronApplication
 let page: Page
 let noteDir: string
 let rootDir: string
+let zhixiaDir: string
 let snapshot: Record<string, string | null> = {}
+let standin: ReturnType<typeof createZhixiaStandin>
 
 const runId = Date.now()
 const TITLE = `E2E-regen-seed-${runId}`
@@ -44,14 +47,9 @@ const MANIFEST_B = JSON.stringify({
   files: [{ rel_path: 'regen-note-v2.md', content: `# ${NOTE_TITLE}\n\n${MARKER_B}\n` }]
 })
 
-function stubFetch(electronAppInstance: ElectronApplication, manifest: string) {
-  return electronAppInstance.evaluate((_electron: unknown, m: string) => {
-    ;(globalThis as any).fetch = async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: m } }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
-  }, manifest)
+/** Swap the canned AI answer at the binary boundary (stand-in reads the file). */
+function stubManifest(manifest: string) {
+  standin.setContent(manifest)
 }
 
 function listNoteFiles(): string[] {
@@ -61,8 +59,11 @@ function listNoteFiles(): string[] {
 }
 
 test.beforeAll(async () => {
+  if (process.platform === 'win32') test.skip(true, 'POSIX stand-in script')
   rootDir = mkdtempSync(join(tmpdir(), 'douxia-notes-regen-e2e-'))
   noteDir = join(rootDir, 'notes')
+  zhixiaDir = mkdtempSync(join(tmpdir(), 'douxia-e2e-zhixia-regen-'))
+  standin = createZhixiaStandin(zhixiaDir, MANIFEST_A)
 
   electronApp = await electron.launch({
     args: ['--no-sandbox', join(__dirname, '../out/main/index.js')],
@@ -71,7 +72,12 @@ test.beforeAll(async () => {
     env: {
       ...process.env,
       NODE_ENV: 'production',
-      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+      // Strict stand-in override (TODO-044): AI answers come from the canned
+      // file; no real CLI/model, no keystore write.
+      DOUXIA_ZHIXIA_CLI: standin.bin,
+      FAKE_CONTENT_FILE: standin.contentFile,
+      FAKE_RECORD_FILE: join(zhixiaDir, 'record.json')
     }
   })
   page = await electronApp.firstWindow()
@@ -113,6 +119,8 @@ test.beforeAll(async () => {
   const SETTINGS_KEYS = [
     'ai_provider',
     'ai_credentials',
+    'ai_profiles',
+    'ai_active_profile',
     'note_local_folder',
     'note_repo_url',
     'note_default_format',
@@ -132,16 +140,12 @@ test.beforeAll(async () => {
   }, SETTINGS_KEYS)) as Record<string, string | null>
 
   const cfgError = await electronApp.evaluate(
-    (_electron: unknown, opts: { noteDir: string }) => {
+    (_electron: unknown, opts: { noteDir: string; profileRows: Array<[string, string]> }) => {
       try {
         const db = (globalThis as any).__douxia_db
         const set = (k: string, v: string) =>
           db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v)
-        set('ai_provider', 'deepseek')
-        set(
-          'ai_credentials',
-          JSON.stringify({ deepseek: { apiKey: 'sk-e2e-test-key', baseUrl: '', model: '' } })
-        )
+        for (const [k, v] of opts.profileRows) set(k, v)
         set('note_local_folder', opts.noteDir)
         set('note_repo_url', '')
         set('note_default_format', 'auto')
@@ -152,11 +156,11 @@ test.beforeAll(async () => {
         return `config failed: ${e && e.message}`
       }
     },
-    { noteDir }
+    { noteDir, profileRows: aiProfileSettingsRows() }
   )
   expect(cfgError, String(cfgError)).toBeNull()
 
-  await stubFetch(electronApp, MANIFEST_A)
+  stubManifest(MANIFEST_A)
 
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
@@ -192,6 +196,7 @@ test.afterAll(async () => {
     await electronApp.close()
   }
   if (rootDir) rmSync(rootDir, { recursive: true, force: true })
+  if (zhixiaDir) rmSync(zhixiaDir, { recursive: true, force: true })
 })
 
 test('regenerate overwrites the original file in place instead of saving a new one', async () => {
@@ -217,16 +222,21 @@ test('regenerate overwrites the original file in place instead of saving a new o
   expect(listNoteFiles()).toEqual(['regen-note.md'])
 
   // ── The AI now answers with a drifted file name (regen-note-v2.md). ──
-  await stubFetch(electronApp, MANIFEST_B)
+  stubManifest(MANIFEST_B)
 
   await page.evaluate(() => {
     window.location.hash = '#/manage/notes'
   })
   const historyRow = page.locator('.el-table__row').filter({ hasText: NOTE_TITLE })
   await expect(historyRow).toBeVisible({ timeout: 15000 })
+  // The generate-run toast may still be fading out — drop lingering toasts so
+  // the success wait below can only match the REGENERATE's own toast (the AI
+  // hop now goes through the zhixia runner, so it is no longer instantaneous).
+  await page.evaluate(() => {
+    document.querySelectorAll('.el-message').forEach((m) => m.remove())
+  })
   await historyRow.locator('[data-testid="note-regenerate"]').click()
-  // The generate-run toast above may still be fading out — match the newest one.
-  await expect(page.locator('.el-message--success').last()).toBeVisible({ timeout: 60000 })
+  await expect(page.locator('.el-message--success')).toBeVisible({ timeout: 60000 })
 
   // The file set on disk must be unchanged — no second file next to the old one.
   expect(listNoteFiles()).toEqual(['regen-note.md'])
