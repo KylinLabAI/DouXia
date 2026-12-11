@@ -15,7 +15,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmod, cp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, cp, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,6 +61,23 @@ if (result.status !== 0) process.exit(result.status === null ? 1 : result.status
 const appRoot = path.join(HERE, '..', 'douxia-app');
 const source = path.join(appRoot, 'vendor', 'lianxia', 'ts');
 const target = path.join(appRoot, 'vendor', 'lianxia-app');
+// A previous copy can carry the store's read-only mode; make the app-owned
+// tree writable before fs.cp tries to replace its files.
+async function makeWritableTree(dir) {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const child = path.join(dir, entry.name);
+    if (entry.isDirectory()) await makeWritableTree(child);
+    else await chmod(child, 0o644).catch(() => {});
+  }
+  await chmod(dir, 0o755).catch(() => {});
+}
+await makeWritableTree(target);
 await cp(source, target, {
   recursive: true,
   force: true,

@@ -90,7 +90,9 @@ test('exposes the 4 config groups as sub-tabs', async () => {
     const tabs = root.querySelector(':scope > .el-tabs') as HTMLElement
     const alert = root.querySelector(':scope > .el-alert') as HTMLElement | null
     return {
-      alertsInsideTabs: document.querySelectorAll('.el-tabs .el-alert').length,
+      // Only the global key-safety banner (class `settings-section`) must stay
+      // outside the tab bar; pane-local AI alerts are legitimate.
+      alertsInsideTabs: document.querySelectorAll('.el-tabs .el-alert.settings-section').length,
       // The tabs are the last block, so nothing (e.g. the alert) can sit below.
       tabsAreLastBlock: tabs === root.lastElementChild,
       alertAboveTabs: alert
