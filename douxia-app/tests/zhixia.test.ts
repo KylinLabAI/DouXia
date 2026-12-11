@@ -36,6 +36,7 @@ import {
 // the system temp folder; it records argv/stdin/relevant env to a JSON file the
 // tests assert against, and its behavior is steered by FAKE_* env knobs.
 const ZHIXIA_STANDIN_SKIP = process.platform === 'win32' // POSIX stand-in script
+const describeStandIn = ZHIXIA_STANDIN_SKIP ? describe.skip : describe
 const fakeDir = mkdtempSync(join(tmpdir(), 'douxia-zhixia-test-'))
 const fakeBin = join(fakeDir, 'zhixia-standin.mjs')
 const recordFile = join(fakeDir, 'record.json')
@@ -264,7 +265,7 @@ describe('parseStreamEvents (NDJSON event contract)', () => {
 
 // ─── Stand-in binary tests (POSIX) ───────────────────────────────────────────
 
-describe('ZhiXia subprocess contracts (stand-in binary)', () => {
+describeStandIn('ZhiXia subprocess contracts (stand-in binary)', () => {
   const setEnv = (kv: Record<string, string | undefined>) => {
     for (const [k, v] of Object.entries(kv)) {
       if (v === undefined) delete process.env[k]
