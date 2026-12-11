@@ -72,7 +72,25 @@ app.on('ready', async () => {
     try { origHandle(channel, handler) } catch {}
   }
 
+  // The zhixia stand-in is a POSIX .mjs script spawned directly; Windows
+  // cannot exec it (EFTYPE), matching tests/zhixia.test.ts POSIX-only scope.
+  const POSIX_STANDIN_TESTS = new Set([
+    'settings:get-ai-profiles seeds a profile from the legacy setup and stages its key',
+    'settings:save-ai-profile validates capability fields and stages a new key',
+    'settings:test-ai-connection runs a real one-turn probe through the CLI',
+    'settings:zhixia-discover returns agents; a failed probe maps to a fixed message',
+    'notes:preview returns the manifest without writing to disk',
+    'notes:generate happy path writes a markdown file via stubbed AI',
+    'notes:list / regenerate / delete-record round-trip (Phase 3)',
+    'notes:regenerate overwrites the original file when the model renames it (TODO-013)',
+    'notes:generate streams notes:on-progress phases to the main window (§12.4)'
+  ])
+
   async function test(name, fn) {
+    if (process.platform === 'win32' && POSIX_STANDIN_TESTS.has(name)) {
+      console.log(`  ⊘ ${name} (POSIX zhixia stand-in)`)
+      return
+    }
     cleanup()
     initDatabase(TEST_DB)
     // Set up global stubs
