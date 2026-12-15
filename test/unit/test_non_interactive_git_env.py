@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +74,40 @@ class EnvTests(unittest.TestCase):
             self.assertIsNone(PULL_MASK.resolve_kyart(None))
             self.assertEqual(proc.call_args.args[0][:2], ["git", "clone"])
             self.assertEqual(proc.call_args.kwargs["env"]["GIT_CONFIG_KEY_0"], "credential.helper")
+
+    def test_github_workflow_provisioning_clones_are_wrapped(self):
+        for rel in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
+            with self.subTest(workflow=rel):
+                text = (ROOT / rel).read_text(encoding="utf-8")
+                self.assertNotIn("        run: git clone --depth 1 ", text)
+                self.assertIn("run: python3 scripts/with_git_env.py git clone --depth 1 ", text)
+
+    def test_pull_lianxia_readiness_is_fail_closed_and_uses_repo_root(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PULL_LIANXIA, "REPO_ROOT", Path(tmp)), \
+                mock.patch.dict(os.environ, {"KYLIN_ARTIFACTS_STORE": tmp + "/store"}):
+            root = Path(tmp)
+            entry = root / "store" / "store" / "lianxia" / "v1.0.0"
+            entry.mkdir(parents=True)
+            (entry / "ts").mkdir()
+            (entry / "ts" / "package.json").write_text("{}", encoding="utf-8")
+            (entry / ".kyart-store.json").write_text(json.dumps({
+                "slots": {"ts-any": {"sha256": "a" * 64}}}), encoding="utf-8")
+            link = root / "douxia-app" / "vendor" / "lianxia"
+            link.parent.mkdir(parents=True)
+            os.symlink(entry, link)
+            (root / "kylinartifacts.json").write_text(json.dumps({
+                "dependencies": [{"product": "lianxia", "version": "v1.0.0",
+                                  "link": "douxia-app/vendor/lianxia"}]}), encoding="utf-8")
+            (root / "kylinartifacts.lock").write_text(json.dumps({
+                "dependencies": [{"product": "lianxia", "version": "v1.0.0",
+                                  "link": "douxia-app/vendor/lianxia",
+                                  "store_entry": "store/lianxia/v1.0.0",
+                                  "platforms": {"ts-any": {"sha256": "a" * 64,
+                                                           "slots": ["ts-any"]}}}]}), encoding="utf-8")
+            self.assertEqual(PULL_LIANXIA.dependency_readiness(root), (True, "ready"))
+            (entry / "ts" / "package.json").unlink()
+            self.assertNotEqual(PULL_LIANXIA.dependency_readiness(root), (True, "ready"))
 
     def test_pull_lianxia_clone_and_dev_list_call_sites(self):
         with tempfile.TemporaryDirectory() as tmp, \
@@ -150,7 +185,6 @@ class ReadinessTests(unittest.TestCase):
         (self.entry / BUILD.SLOT_INDEX).write_text(json.dumps(index), encoding="utf-8")
         self.link = self.root / "douxia-app" / "vendor" / "kylinmask"
         self.link.parent.mkdir(parents=True)
-        import os
         os.symlink(self.entry, self.link)
         self.write_contract()
 

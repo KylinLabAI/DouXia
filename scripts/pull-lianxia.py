@@ -263,6 +263,76 @@ def _ci_fast_link(kyart):
     return True
 
 
+def _slot_language(slot):
+    if not slot or slot == "any":
+        return None
+    first = str(slot).split("-", 1)[0]
+    return first if first in {"ts", "python", "rust", "go", "dart", "flutter", "kotlin",
+                              "java", "swift", "c", "cplusplus", "objc", "objcplusplus",
+                              "csharp", "wasm", "arkts", "data"} else None
+
+
+def _first_file(path, skip_index=False):
+    path = Path(path)
+    if path.is_file():
+        return path
+    if not path.is_dir():
+        return None
+    for child in sorted(path.iterdir(), key=lambda p: p.name):
+        if skip_index and child.name == ".kyart-store.json":
+            continue
+        found = _first_file(child)
+        if found is not None:
+            return found
+    return None
+
+
+def _slot_present(version_dir, slot):
+    version_dir = Path(version_dir)
+    lang = _slot_language(slot)
+    if lang:
+        d = version_dir / lang
+        return d.is_dir() and any(d.iterdir())
+    if (version_dir / "include").is_dir() or (version_dir / "lib" / slot).is_dir():
+        return True
+    if not version_dir.is_dir():
+        return False
+    return any(p.name != ".kyart-store.json" for p in version_dir.iterdir())
+
+
+def _slot_anchor(version_dir, slot):
+    version_dir = Path(version_dir)
+    lang = _slot_language(slot)
+    if lang:
+        return _first_file(version_dir / lang)
+    for candidate in (version_dir / "include", version_dir / "lib" / slot, version_dir):
+        found = _first_file(candidate, skip_index=True)
+        if found is not None:
+            return found
+    return None
+
+
+def _vendor_link_proves_entry(link_path, entry_dir, slots):
+    link_path, entry_dir = Path(link_path), Path(entry_dir)
+    if not os.path.lexists(link_path) or not entry_dir.is_dir():
+        return False
+    if os.path.islink(link_path):
+        return os.path.normcase(os.path.realpath(link_path)) == os.path.normcase(os.path.realpath(entry_dir))
+    if not link_path.is_dir():
+        return False
+    for slot in slots:
+        src = _slot_anchor(entry_dir, slot)
+        if src is None:
+            return False
+        dst = link_path / src.relative_to(entry_dir)
+        try:
+            if not dst.is_file() or not os.path.samestat(os.stat(src), os.stat(dst)):
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def dependency_action(repo_root, force_install=False, skip_install=False):
     if skip_install:
         return "skip", "--skip-install (hard override, no readiness gate)"
@@ -326,13 +396,20 @@ def dependency_readiness(repo_root):
     core = index.get(PLATFORM) or index.get("ts-any")
     if not isinstance(core, dict) or str(core.get("sha256", "")).lower() != sha:
         return False, "%s: store sha256 does not match locked %s" % (product, PLATFORM)
+    slots = list(proof.get("slots") or [])
+    missing_bytes = [slot for slot in slots if not _slot_present(entry_dir, slot)]
+    if missing_bytes:
+        return False, "%s: store bytes missing for slot(s) %s" % (product, ", ".join(missing_bytes))
+    ts_package = entry_dir / "ts" / "package.json"
+    if not ts_package.is_file():
+        return False, "%s: published ts/package.json missing at %s" % (product, ts_package)
     link = str(entry.get("link") or dep.get("link") or "")
     if not link:
         return False, "%s: the lock records no vendor link" % product
     link_path = Path(link) if os.path.isabs(link) else Path(repo_root) / link
     if not os.path.lexists(link_path):
         return False, "%s: vendor link missing at %s" % (product, link_path)
-    if os.path.islink(link_path) and os.path.normcase(os.path.realpath(link_path)) != os.path.normcase(os.path.realpath(entry_dir)):
+    if not _vendor_link_proves_entry(link_path, entry_dir, slots):
         return False, "%s: %s does not resolve to %s" % (product, link_path, entry_dir)
     return True, "ready"
 
@@ -362,7 +439,7 @@ def main():
     if args.force_install and args.skip_install:
         sys.exit("error: --force-install and --skip-install are mutually exclusive")
     if not args.dev and not args.version:
-        action, reason = dependency_action(Path.cwd(), args.force_install, args.skip_install)
+        action, reason = dependency_action(REPO_ROOT, args.force_install, args.skip_install)
         if action == "skip":
             log("==> kyart install skipped (%s)" % reason)
             return
