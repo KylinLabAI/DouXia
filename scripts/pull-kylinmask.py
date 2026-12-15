@@ -24,6 +24,7 @@ Verification (sha256, fail-closed) is built into kyart — we never re-implement
 import argparse
 import json
 import os
+import platform as platform_mod
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,23 @@ VERSION = "v0.1.0-rc1"
 # Linked package root — must match `link` in kylinartifacts.json. Under A' that is
 # the store's VERSION directory (language-agnostic); the TS binding is at /ts.
 LINK_DIR = Path("douxia-app") / "vendor" / "kylinmask"
+
+
+def non_interactive_git_env(env=None, allow_gui_cred=None):
+    """Scoped env that suppresses GUI Git credential helpers."""
+    base = dict(os.environ if env is None else env)
+    base["GIT_TERMINAL_PROMPT"] = "0"
+    if allow_gui_cred is None:
+        allow_gui_cred = os.environ.get("KYLIN_ALLOW_GUI_CRED") == "1"
+    if not allow_gui_cred:
+        try:
+            n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
+        except ValueError:
+            n = 0
+        base["GIT_CONFIG_KEY_%d" % n] = "credential.helper"
+        base["GIT_CONFIG_VALUE_%d" % n] = ""
+        base["GIT_CONFIG_COUNT"] = str(n + 1)
+    return base
 
 
 def log(msg):
@@ -81,7 +99,7 @@ def resolve_kyart(explicit_dir):
     log("provisioning KylinArtifacts tooling -> %s" % dest)
     r = subprocess.run(
         ["git", "clone", "--depth", "1", KYLINARTIFACTS_REPO, str(dest)],
-        capture_output=True, text=True, check=False)
+        capture_output=True, text=True, check=False, env=non_interactive_git_env())
     if r.returncode != 0:
         log("git clone failed: " + (r.stderr or "").strip())
         return None
@@ -154,6 +172,149 @@ def _dereference_link(link_dir):
     log("dereferenced %s into a real copy (npm scripts must not run in the store)" % p)
 
 
+def _slot_language(slot):
+    if not slot or slot == "any":
+        return None
+    first = str(slot).split("-", 1)[0]
+    return first if first in {"ts", "python", "rust", "go", "dart", "flutter", "kotlin",
+                              "java", "swift", "c", "cplusplus", "objc", "objcplusplus",
+                              "csharp", "wasm", "arkts", "data"} else None
+
+
+def _first_file(path, skip_index=False):
+    path = Path(path)
+    if path.is_file():
+        return path
+    if not path.is_dir():
+        return None
+    for child in sorted(path.iterdir(), key=lambda p: p.name):
+        if skip_index and child.name == ".kyart-store.json":
+            continue
+        found = _first_file(child)
+        if found is not None:
+            return found
+    return None
+
+
+def _slot_present(version_dir, slot):
+    version_dir = Path(version_dir)
+    lang = _slot_language(slot)
+    if lang:
+        d = version_dir / lang
+        return d.is_dir() and any(d.iterdir())
+    if (version_dir / "include").is_dir() or (version_dir / "lib" / slot).is_dir():
+        return True
+    if not version_dir.is_dir():
+        return False
+    return any(p.name != ".kyart-store.json" for p in version_dir.iterdir())
+
+
+def _slot_anchor(version_dir, slot):
+    version_dir = Path(version_dir)
+    lang = _slot_language(slot)
+    if lang:
+        return _first_file(version_dir / lang)
+    for candidate in (version_dir / "include", version_dir / "lib" / slot, version_dir):
+        found = _first_file(candidate, skip_index=True)
+        if found is not None:
+            return found
+    return None
+
+
+def _vendor_link_proves_entry(link_path, entry_dir, slots):
+    link_path, entry_dir = Path(link_path), Path(entry_dir)
+    if not os.path.lexists(link_path) or not entry_dir.is_dir():
+        return False
+    if os.path.islink(link_path):
+        return os.path.normcase(os.path.realpath(link_path)) == os.path.normcase(os.path.realpath(entry_dir))
+    if not link_path.is_dir():
+        return False
+    for slot in slots:
+        src = _slot_anchor(entry_dir, slot)
+        if src is None:
+            return False
+        dst = link_path / src.relative_to(entry_dir)
+        try:
+            if not dst.is_file() or not os.path.samestat(os.stat(src), os.stat(dst)):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def dependency_action(repo_root, force_install=False, skip_install=False):
+    if skip_install:
+        return "skip", "--skip-install (hard override, no readiness gate)"
+    if force_install:
+        return "install", "--force-install (restore even when ready)"
+    ready, reason = dependency_readiness(repo_root)
+    return ("skip" if ready else "install"), reason
+
+
+def dependency_readiness(repo_root):
+    manifest_path = Path(repo_root) / "kylinartifacts.json"
+    lock_path = Path(repo_root) / "kylinartifacts.lock"
+    if not manifest_path.is_file() or not lock_path.is_file():
+        return False, "missing kylinartifacts manifest or lock"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, "unreadable kylinartifacts manifest or lock"
+    declared = [d for d in manifest.get("dependencies", []) if isinstance(d, dict)]
+    locked = {d.get("product"): d for d in lock.get("dependencies", []) if isinstance(d, dict)}
+    host = {"Darwin": "darwin-x64", "Windows": "windows-x64", "Linux": "linux-x64"}.get(
+        platform_mod.system(), "linux-x64")
+    if os.name == "nt":
+        store = Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / "kylin" / "kylinartifacts-store"
+    else:
+        store = Path(os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")) / "kylin" / "kylinartifacts-store"
+    for dep in declared:
+        product = str(dep.get("product") or "")
+        entry = locked.get(product)
+        if not product or entry is None:
+            return False, "the lock has no entry for %r" % (product or "an unnamed product")
+        version = str(entry.get("version") or "")
+        pinned = str(dep.get("version") or "")
+        if pinned and pinned != version:
+            return False, "%s: manifest pins %s but the lock holds %s" % (product, pinned, version)
+        proof = (entry.get("platforms") or {}).get(host)
+        if not isinstance(proof, dict) or not proof.get("slots"):
+            return False, "%s: the lock has no usable proof for %s" % (product, host)
+        sha = str(proof.get("sha256") or "").lower()
+        if not sha:
+            return False, "%s: the locked proof for %s carries no sha256" % (product, host)
+        store_entry = str(entry.get("store_entry") or "store/%s/%s" % (product, version))
+        parts = [p for p in store_entry.replace("\\", "/").split("/") if p]
+        if parts != ["store", product, version]:
+            return False, "%s: store_entry %r is not store/<product>/<version>" % (product, store_entry)
+        entry_dir = store.joinpath(*parts)
+        if not entry_dir.is_dir():
+            return False, "%s: store entry missing at %s" % (product, entry_dir)
+        try:
+            index = json.loads((entry_dir / ".kyart-store.json").read_text(encoding="utf-8")).get("slots", {})
+        except (OSError, ValueError, AttributeError):
+            index = {}
+        missing = sorted(set(proof.get("slots") or []) - set(index))
+        if missing:
+            return False, "%s: store index lacks locked slot(s) %s" % (product, ", ".join(missing))
+        core = index.get(host) or index.get("ts-any")
+        if not isinstance(core, dict) or str(core.get("sha256", "")).lower() != sha:
+            return False, "%s: store sha256 does not match locked %s" % (product, host)
+        missing_bytes = [slot for slot in (proof.get("slots") or []) if not _slot_present(entry_dir, slot)]
+        if missing_bytes:
+            return False, "%s: store bytes missing for slot(s) %s" % (product, ", ".join(missing_bytes))
+        link = str(entry.get("link") or dep.get("link") or "")
+        if not link:
+            return False, "%s: the lock records no vendor link" % product
+        link_path = Path(link) if os.path.isabs(link) else Path(repo_root) / link
+        if not os.path.lexists(link_path):
+            return False, "%s: vendor link missing at %s" % (product, link_path)
+        if not _vendor_link_proves_entry(link_path, entry_dir, list(proof.get("slots") or [])):
+            return False, "%s: %s does not resolve to %s" % (product, link_path, entry_dir)
+    return True, "ready"
+
+
 def main():
     ap = argparse.ArgumentParser(description="Consume the KylinMask SDK binary via kyart.")
     ap.add_argument("--product", default=PRODUCT)
@@ -162,6 +323,10 @@ def main():
     ap.add_argument("--kylinartifacts-dir")
     ap.add_argument("--frozen", action="store_true",
                     help="CI: run `kyart install --frozen` (strict, lock-pinned)")
+    ap.add_argument("--force-install", action="store_true",
+                    help="restore even when the vendor tree proves the lock")
+    ap.add_argument("--skip-install", action="store_true",
+                    help="hard no-restore override; use the current vendor tree")
     args = ap.parse_args()
 
     repo_root = Path.cwd()
@@ -171,7 +336,14 @@ def main():
             "KYLINARTIFACTS_DIR, or KYLIN_OPC_DIR; git is required to auto-provision.")
         return 2
 
+    if args.force_install and args.skip_install:
+        log("ERROR: --force-install and --skip-install are mutually exclusive")
+        return 2
     ensure_manifest(repo_root, args.product, args.version)
+    action, reason = dependency_action(repo_root, args.force_install, args.skip_install)
+    if action == "skip":
+        log("==> kyart install skipped (%s)" % reason)
+        return 0
 
     # `install` reads the committed kylinartifacts.json, pulls + links the pinned
     # package at the `link` recorded in kylinartifacts.json
@@ -191,7 +363,7 @@ def main():
             % LINK_DIR)
         cmd.append("--force")
     log("running: " + " ".join(cmd))
-    r = subprocess.run(cmd, check=False)
+    r = subprocess.run(cmd, check=False, env=non_interactive_git_env())
     if r.returncode != 0:
         log("ERROR: kyart failed (exit %d)" % r.returncode)
         return r.returncode

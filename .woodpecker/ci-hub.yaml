@@ -30,13 +30,15 @@ steps:
           *-rc*) :;;
           *) echo "official tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: publish-hub skipped (use the release-* track)."; exit 0;;
         esac
-      - export GIT_CONFIG_COUNT=3
+      - export GIT_CONFIG_COUNT=4
       - export GIT_CONFIG_KEY_0="http.proxy"
       - export GIT_CONFIG_VALUE_0=""
       - export GIT_CONFIG_KEY_1="https.proxy"
       - export GIT_CONFIG_VALUE_1=""
       - export GIT_CONFIG_KEY_2="url.https://oauth2:$${GITEE_RELEASE_TOKEN}@gitee.com/.insteadOf"
       - export GIT_CONFIG_VALUE_2="https://gitee.com/"
+      - export GIT_CONFIG_KEY_3="credential.helper"
+      - export GIT_CONFIG_VALUE_3=""
       - set -e
       - git fetch --tags --quiet 2>/dev/null || true
       # The mac builder publishes over SSH into its own root (macOS blocks guest SMB
@@ -79,12 +81,12 @@ steps:
       - find build/dist -maxdepth 1 -name '.DS_Store' -delete
       - ls -l build/dist/
       - rm -rf "$KYLINARTIFACTS_DIR"
-      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLIN_ARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
+      - python3 scripts/with_git_env.py git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLIN_ARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
       - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
       # SDK guard (consume-kylin-sdk skill): reject committed SDK bytes and
       # dev-override state, and verify pins against the remote manifest —
       # before anything is published.
-      - python3 "$KYLINARTIFACTS_DIR/scripts/kyart.py" guard --dev --remote-check
+      - python3 scripts/with_git_env.py python3 "$KYLINARTIFACTS_DIR/scripts/kyart.py" guard --dev --remote-check
       - git fetch --tags --quiet 2>/dev/null || true
       - python3 "$SCRIPT" publish --version "$TAG" --strict
       - ls -l build/dist/

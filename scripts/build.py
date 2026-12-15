@@ -136,8 +136,44 @@ def copy2(src, dst):
     shutil.copy2(str(src), str(dst))
 
 
+SLOT_INDEX = ".kyart-store.json"
+STORE_ENTRY_PREFIX = "store"
+LANGUAGE_TOKENS = {"ts", "python", "rust", "go", "dart", "flutter", "kotlin",
+                   "java", "swift", "c", "cplusplus", "objc", "objcplusplus",
+                   "csharp", "wasm", "arkts", "data"}
+FORCE_INSTALL = False
+SKIP_INSTALL = False
+
+
+def non_interactive_git_env(env=None, allow_gui_cred=None):
+    """Scoped env that suppresses GUI Git credential helpers."""
+    base = dict(os.environ if env is None else env)
+    base["GIT_TERMINAL_PROMPT"] = "0"
+    if allow_gui_cred is None:
+        allow_gui_cred = os.environ.get("KYLIN_ALLOW_GUI_CRED") == "1"
+    if not allow_gui_cred:
+        try:
+            n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
+        except ValueError:
+            n = 0
+        base["GIT_CONFIG_KEY_%d" % n] = "credential.helper"
+        base["GIT_CONFIG_VALUE_%d" % n] = ""
+        base["GIT_CONFIG_COUNT"] = str(n + 1)
+    return base
+
+
+def _bootstrap_subprocess(argv):
+    parts = [str(p) for p in argv]
+    if parts and os.path.basename(parts[0]) in ("git", "git.exe") and "clone" in parts:
+        return True
+    kyart_seen = any(p.endswith("kyart.py") or os.path.basename(p) == "kyart" for p in parts)
+    return kyart_seen and any(x in parts for x in ("install", "pull", "guard", "add", "publish"))
+
+
 def run(cmd, cwd=None, check=True, env=None):
     argv = list(cmd)
+    if _bootstrap_subprocess(argv):
+        env = non_interactive_git_env(dict(os.environ, **(env or {})))
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
     # won't append the extension without a shell).
     exe = shutil.which(argv[0])
@@ -309,11 +345,194 @@ def _consume_kylin_sdk():
     if not pull.is_file():
         fail("scripts/pull-kylinmask.py missing — KylinMask SDK consumption is broken")
     log("  consuming KylinMask SDK via kyart install")
+    action, reason = dependency_action()
+    if action == "skip":
+        if reason.startswith("--skip-install"):
+            log("==> kyart install skipped by explicit override (%s)" % reason)
+        else:
+            log("==> deps already satisfy kylinartifacts.lock; skip kyart install (%s)" % reason)
+        return
     proc = subprocess.run([sys.executable, str(pull)], cwd=str(REPO_ROOT),
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, check=False,
+                          env=non_interactive_git_env())
     if proc.returncode != 0:
         fail("scripts/pull-kylinmask.py failed:\n" + (proc.stderr or proc.stdout))
     # No module-location env contract to propagate; see docs/module-contract.md.
+
+
+def dependency_action():
+    if SKIP_INSTALL:
+        return "skip", "--skip-install (hard override, no readiness gate)"
+    if FORCE_INSTALL:
+        return "install", "--force-install (restore even when ready)"
+    ready, reason = dependency_readiness()
+    return ("skip" if ready else "install"), reason
+
+
+def kyart_store_root():
+    configured = os.environ.get("KYLIN_ARTIFACTS_STORE")
+    if configured:
+        return Path(os.path.abspath(os.path.expanduser(configured)))
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local")
+        return Path(base, "kylin", "kylinartifacts-store")
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return Path(base, "kylin", "kylinartifacts-store")
+
+
+def _slot_language(slot):
+    if not slot or slot == "any":
+        return None
+    first = str(slot).split("-", 1)[0]
+    return first if first in LANGUAGE_TOKENS else None
+
+
+def _read_slot_index(version_dir):
+    try:
+        data = json.loads((Path(version_dir) / SLOT_INDEX).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    slots = data.get("slots") if isinstance(data, dict) else None
+    return slots if isinstance(slots, dict) else {}
+
+
+def _first_file(path, skip_index=False):
+    path = Path(path)
+    if path.is_file():
+        return path
+    if not path.is_dir():
+        return None
+    for child in sorted(path.iterdir(), key=lambda p: p.name):
+        if skip_index and child.name == SLOT_INDEX:
+            continue
+        found = _first_file(child)
+        if found is not None:
+            return found
+    return None
+
+
+def _slot_present(version_dir, slot):
+    version_dir = Path(version_dir)
+    lang = _slot_language(slot)
+    if lang:
+        d = version_dir / lang
+        return d.is_dir() and any(d.iterdir())
+    if (version_dir / "include").is_dir():
+        return True
+    if (version_dir / "lib" / slot).is_dir():
+        return True
+    if not version_dir.is_dir():
+        return False
+    return any(p.name != SLOT_INDEX for p in version_dir.iterdir())
+
+
+def _slot_anchor(version_dir, slot):
+    version_dir = Path(version_dir)
+    lang = _slot_language(slot)
+    if lang:
+        return _first_file(version_dir / lang)
+    for candidate in (version_dir / "include", version_dir / "lib" / slot, version_dir):
+        found = _first_file(candidate, skip_index=True)
+        if found is not None:
+            return found
+    return None
+
+
+def _vendor_link_proves_entry(link_path, entry_dir, slots):
+    link_path, entry_dir = Path(link_path), Path(entry_dir)
+    if not os.path.lexists(link_path) or not entry_dir.is_dir():
+        return False
+    if os.path.islink(link_path):
+        target = os.path.normcase(os.path.realpath(link_path))
+        base = os.path.normcase(os.path.realpath(entry_dir))
+        return target == base
+    if not link_path.is_dir():
+        return False
+    for slot in slots:
+        anchor = _slot_anchor(entry_dir, slot)
+        if anchor is None:
+            return False
+        mirror = link_path / anchor.relative_to(entry_dir)
+        try:
+            if not mirror.is_file() or not os.path.samestat(os.stat(anchor), os.stat(mirror)):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _store_entry_dir(store_root, store_entry, product, version):
+    parts = [p for p in str(store_entry).replace("\\", "/").split("/") if p]
+    if parts != [STORE_ENTRY_PREFIX, product, version]:
+        return None
+    return Path(store_root).joinpath(*parts)
+
+
+def dependency_readiness():
+    """(ready, reason) — do local vendor bytes prove the committed lock?"""
+    manifest_path = REPO_ROOT / "kylinartifacts.json"
+    lock_path = REPO_ROOT / "kylinartifacts.lock"
+    if not manifest_path.is_file():
+        return False, "missing kylinartifacts.json"
+    if not lock_path.is_file():
+        return False, "missing kylinartifacts.lock"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, "unreadable kylinartifacts manifest or lock"
+    declared = [d for d in manifest.get("dependencies", []) if isinstance(d, dict)]
+    locked = {d.get("product"): d for d in lock.get("dependencies", []) if isinstance(d, dict)}
+    if not declared:
+        return False, "kylinartifacts.json declares no dependencies"
+    host = host_native()
+    store_root = kyart_store_root()
+    for dep in declared:
+        product = str(dep.get("product") or "")
+        entry = locked.get(product)
+        if not product or entry is None:
+            return False, "the lock has no entry for %r" % (product or "an unnamed product")
+        version = str(entry.get("version") or "")
+        pinned = str(dep.get("version") or "")
+        if pinned and pinned != version:
+            return False, "%s: manifest pins %s but the lock holds %s" % (product, pinned, version)
+        proof_map = entry.get("platforms") or {}
+        proof = proof_map.get(host)
+        if not isinstance(proof, dict):
+            return False, "%s: the lock has no proof for %s" % (product, host)
+        slots = list(proof.get("slots") or [])
+        if not slots:
+            return False, "%s: the locked proof for %s names no slots" % (product, host)
+        locked_sha = str(proof.get("sha256") or "").lower()
+        if not locked_sha:
+            return False, "%s: the locked proof for %s carries no sha256" % (product, host)
+        store_entry = str(entry.get("store_entry") or "/".join([STORE_ENTRY_PREFIX, product, version]))
+        entry_dir = _store_entry_dir(store_root, store_entry, product, version)
+        if entry_dir is None:
+            return False, "%s: store_entry %r is not store/<product>/<version>" % (product, store_entry)
+        if not entry_dir.is_dir():
+            return False, "%s: store entry missing at %s" % (product, entry_dir)
+        index = _read_slot_index(entry_dir)
+        missing_index = sorted(set(slots) - set(index))
+        if missing_index:
+            return False, "%s: store index lacks locked slot(s) %s" % (product, ", ".join(missing_index))
+        core = index.get(host) or index.get("ts-any")
+        index_sha = str(core.get("sha256") or "").lower() if isinstance(core, dict) else ""
+        if index_sha != locked_sha:
+            return False, "%s: store sha256 %s != locked %s for %s" % (
+                product, index_sha or "<none>", locked_sha, host)
+        missing_bytes = [sname for sname in slots if not _slot_present(entry_dir, sname)]
+        if missing_bytes:
+            return False, "%s: store bytes missing for slot(s) %s" % (product, ", ".join(missing_bytes))
+        link = str(entry.get("link") or dep.get("link") or "")
+        if not link:
+            return False, "%s: the lock records no vendor link" % product
+        link_path = Path(link) if os.path.isabs(link) else REPO_ROOT / link
+        if not os.path.lexists(link_path):
+            return False, "%s: vendor link missing at %s" % (product, link_path)
+        if not _vendor_link_proves_entry(link_path, entry_dir, slots):
+            return False, "%s: %s does not resolve to %s" % (product, link_path, entry_dir)
+    return True, "ready"
 
 
 def _bake_lianxia_defaults():
@@ -770,6 +989,9 @@ def cmd_test(args):
     root = ensure_layout(platform_slug, args.config)
     version = resolve_version(args.version)
     log("test %s %s (%s)" % (PRODUCT, platform_slug, args.config))
+    unit_test = REPO_ROOT / "test" / "unit" / "test_non_interactive_git_env.py"
+    if unit_test.is_file():
+        run([sys.executable, str(unit_test)], cwd=REPO_ROOT)
     for lang in langs:
         run_step(lang, "test", root / "test", platform_slug, args.config, version)
     return 0
@@ -923,6 +1145,10 @@ def add_common(parser):
     parser.add_argument("--no-sdk", action="store_true", help="skip KylinMask SDK consumption (kyart install)")
     parser.add_argument("--no-package", action="store_true", help="compile only; skip electron-rebuild/electron-builder")
     parser.add_argument("--notes-file", default="", help="release note override (default: annotated tag message)")
+    parser.add_argument("--force-install", action="store_true",
+                        help="restore SDKs even when the vendor links already prove the lock")
+    parser.add_argument("--skip-install", action="store_true",
+                        help="hard no-restore override; use the current vendor tree")
 
 
 
@@ -964,6 +1190,11 @@ def main():
     add_common(p_dev)
     p_dev.set_defaults(platform=None)
     args = parser.parse_args()
+    global FORCE_INSTALL, SKIP_INSTALL
+    FORCE_INSTALL = bool(getattr(args, "force_install", False))
+    SKIP_INSTALL = bool(getattr(args, "skip_install", False))
+    if FORCE_INSTALL and SKIP_INSTALL:
+        parser.error("--force-install and --skip-install are mutually exclusive")
     if not args.command:
         parser.print_help()
         return 1

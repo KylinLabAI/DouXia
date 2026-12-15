@@ -54,6 +54,23 @@ KYART_TIMEOUT = 900
 MATERIALIZE_TIMEOUT = 120
 
 
+def non_interactive_git_env(env=None, allow_gui_cred=None):
+    """Scoped env that suppresses GUI Git credential helpers."""
+    base = dict(os.environ if env is None else env)
+    base["GIT_TERMINAL_PROMPT"] = "0"
+    if allow_gui_cred is None:
+        allow_gui_cred = os.environ.get("KYLIN_ALLOW_GUI_CRED") == "1"
+    if not allow_gui_cred:
+        try:
+            n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
+        except ValueError:
+            n = 0
+        base["GIT_CONFIG_KEY_%d" % n] = "credential.helper"
+        base["GIT_CONFIG_VALUE_%d" % n] = ""
+        base["GIT_CONFIG_COUNT"] = str(n + 1)
+    return base
+
+
 def log(msg):
     print("[pull-lianxia] " + str(msg), file=sys.stderr)
 
@@ -102,7 +119,8 @@ def resolve_kyart(cli_dir):
     try:
         result = subprocess.run(
             ["git", "clone", "--depth", "1", KYLINARTIFACTS_REPO, str(dest)],
-            capture_output=True, text=True, check=False, timeout=KYART_TIMEOUT)
+            capture_output=True, text=True, check=False, timeout=KYART_TIMEOUT,
+            env=non_interactive_git_env())
     except subprocess.TimeoutExpired:
         sys.exit("error: auto-provision git clone timed out after %ds — check "
                  "network access to %s, or set KYLIN_OPC_DIR / KYLINARTIFACTS_DIR."
@@ -119,7 +137,7 @@ def _run_kyart(cmd):
     """Run a kyart command from the repo root; fail cleanly instead of hanging."""
     try:
         return subprocess.run(cmd, check=False, cwd=str(REPO_ROOT),
-                              timeout=KYART_TIMEOUT)
+                              timeout=KYART_TIMEOUT, env=non_interactive_git_env())
     except subprocess.TimeoutExpired:
         sys.exit("error: `%s` timed out after %ds — check network/credentials to "
                  "the KylinArtifacts remote (or set KYLINARTIFACTS_FROZEN=1 to "
@@ -166,7 +184,7 @@ def _dev_override_active(kyart):
     try:
         r = subprocess.run([sys.executable, str(kyart), "dev", "list"],
                            capture_output=True, text=True, cwd=str(REPO_ROOT),
-                           timeout=KYART_TIMEOUT)
+                           timeout=KYART_TIMEOUT, env=non_interactive_git_env())
     except (OSError, subprocess.TimeoutExpired):
         return False
     out = (r.stdout or "") + "\n" + (r.stderr or "")
