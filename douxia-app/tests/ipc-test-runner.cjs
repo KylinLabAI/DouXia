@@ -399,6 +399,68 @@ process.exit(0)
     assertEqual(result.data.deletedCount, 1, 'deleted count')
   })
 
+  // TODO-045 (red-first): a provisioned-but-unlicensed profile must leave a
+  // structured gate-block trace and must not run the DB status update.
+  await test('conversations:batch-delete traces a gate-blocked attempt and leaves rows untouched (TODO-045)', async () => {
+    const gateDir = fs.mkdtempSync(path.join(osMod.tmpdir(), 'douxia-ipc-gate-'))
+    const gateFixture = path.join(gateDir, 'provisioned.json')
+    fs.writeFileSync(gateFixture, JSON.stringify({
+      baseUrl: 'https://fake.example/api/v1',
+      appId: 'app-gate-ipc-1',
+      publicKeyHex: 'ab'.repeat(32),
+      enabled: true,
+      appSlug: 'douxia'
+    }))
+    const prevDefaults = process.env.LIANXIA_DEFAULTS_PATH
+    const prevE2E = process.env.DOUXIA_E2E
+    const warnings = []
+    const logs = []
+    const origWarn = console.warn
+    const origLog = console.log
+    console.warn = (line) => { warnings.push(String(line)) }
+    console.log = (...args) => { logs.push(args.map(String).join(' ')) }
+    try {
+      delete process.env.DOUXIA_E2E
+      process.env.LIANXIA_DEFAULTS_PATH = gateFixture
+
+      const conv = upsertConversation({
+        doubao_id: 'gate_del_1',
+        title: 'Gate Blocked',
+        messages: [{ role: 'user', content: 'x' }]
+      })
+      const result = await invokeHandler('conversations:batch-delete', [conv.id])
+      assertEqual(result.success, false, 'gate blocks the delete')
+      assertEqual(result.error.code, 'LICENSE_GATE', 'gate error code')
+      assertEqual(result.error.message, '未获取到许可', 'gate reason surfaced')
+
+      const after = await invokeHandler('conversations:get', conv.id)
+      assertEqual(after.success, true, 'row still readable')
+      assertEqual(after.data.status, 'active', 'row stays active on the blocked path')
+
+      const warnLines = warnings
+        .map((line) => { try { return JSON.parse(line) } catch { return null } })
+        .filter(Boolean)
+      const gateWarn = warnLines.find((rec) =>
+        rec.level === 'WARN' && typeof rec.message === 'string' && rec.message.includes('batch-delete'))
+      if (!gateWarn) throw new Error('no structured gate-block WARN for batch-delete')
+      assertEqual(gateWarn.fields.operation, 'conversations:batch-delete', 'operation recorded')
+      assertEqual(gateWarn.fields.count, 1, 'selected count recorded')
+      assertEqual(gateWarn.fields.reason, '未获取到许可', 'gate reason recorded')
+
+      if (logs.some((line) => line.includes('[delete] Deleting conversations') || line.includes('[delete] Deleted count'))) {
+        throw new Error('delete DB trace emitted on the blocked path')
+      }
+    } finally {
+      console.warn = origWarn
+      console.log = origLog
+      if (prevDefaults === undefined) delete process.env.LIANXIA_DEFAULTS_PATH
+      else process.env.LIANXIA_DEFAULTS_PATH = prevDefaults
+      if (prevE2E === undefined) delete process.env.DOUXIA_E2E
+      else process.env.DOUXIA_E2E = prevE2E
+      try { fs.rmSync(gateDir, { recursive: true, force: true }) } catch {}
+    }
+  })
+
   await test('conversations:batch-archive marks as archived', async () => {
     const conv = upsertConversation({
       doubao_id: 'arch1',

@@ -479,4 +479,80 @@ test.describe('DouXia E2E Tests', () => {
     // With the fix: importing is false -> event ignored -> no alert (count 0).
     expect(await progressAlert.count()).toBe(0)
   })
+
+  test('13. Batch delete failure surfaces the gate reason and keeps the selection (TODO-045)', async () => {
+    // Red-first reproduction of the silent path through the REAL UI: stub the
+    // IPC boundary to return a license-gate failure, then click through the
+    // list → batch delete → confirm dialog exactly as a user would.
+    const TITLE = 'GateBlockedRetry'
+    await electronApp.evaluate(({ ipcMain }) => {
+      const map = (ipcMain as any)._invokeHandlers || new Map()
+      const saved: Record<string, any> = {}
+      for (const channel of ['conversations:list', 'conversations:batch-delete']) {
+        if (map.has(channel)) {
+          saved[channel] = map.get(channel)
+          ipcMain.removeHandler(channel)
+        }
+      }
+      ;(global as any).__todo045SavedHandlers = saved
+      ipcMain.handle('conversations:list', async () => ({
+        success: true,
+        data: {
+          total: 1,
+          items: [{
+            id: 'gate-retry-1', doubao_id: null, vendor: 'doubao', vendor_id: null,
+            title: 'GateBlockedRetry', source_url: null, status: 'active', summary: null,
+            quality_score: null, message_count: 1, created_at: '2026-12-15T00:00:00.000Z',
+            updated_at: '2026-12-15T00:00:00.000Z', deleted_at: null
+          }]
+        }
+      }))
+      ipcMain.handle('conversations:batch-delete', async () => ({
+        success: false,
+        error: { code: 'LICENSE_GATE', message: '未获取到许可' }
+      }))
+    })
+
+    try {
+      // A full-suite run keeps the Pinia store mounted from earlier specs; a
+      // reload resets it so the stubbed list is actually queried on this route.
+      await page.reload()
+      await page.waitForLoadState('domcontentloaded')
+      await page.waitForTimeout(1200)
+
+      const manageTab = page.locator('.tab').filter({ hasText: '知识管理' })
+      await manageTab.click()
+      await page.waitForTimeout(300)
+      const allConvItem = page.locator('.el-menu-item').filter({ hasText: '全部对话' })
+      await allConvItem.click()
+      await page.waitForTimeout(500)
+
+      const row = page.locator('.el-table__row').filter({ hasText: TITLE })
+      await expect(row).toBeVisible({ timeout: 5000 })
+      await row.locator('.el-checkbox').first().click()
+      await expect(page.locator('.selected-hint')).toContainText('已选 1 条')
+
+      await page.evaluate(() => {
+        document.querySelectorAll('.el-message').forEach((m) => m.remove())
+      })
+      await page.locator('.batch-bar button').filter({ hasText: '删除' }).first().click()
+      const dialog = page.locator('.el-dialog').filter({ hasText: '确认删除' })
+      await expect(dialog).toBeVisible()
+      await dialog.getByRole('button', { name: '确认删除' }).last().click()
+
+      const errorToast = page.locator('.el-message--error').filter({ hasText: '未获取到许可' })
+      await expect(errorToast).toBeVisible({ timeout: 5000 })
+      await expect(page.locator('.selected-hint')).toContainText('已选 1 条')
+      await expect(row.locator('.el-checkbox').first()).toBeChecked()
+    } finally {
+      await electronApp.evaluate(({ ipcMain }) => {
+        const saved = (global as any).__todo045SavedHandlers || {}
+        for (const channel of ['conversations:list', 'conversations:batch-delete']) {
+          ipcMain.removeHandler(channel)
+          if (saved[channel]) ipcMain.handle(channel, saved[channel])
+        }
+        delete (global as any).__todo045SavedHandlers
+      })
+    }
+  })
 })

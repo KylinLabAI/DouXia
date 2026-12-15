@@ -56,4 +56,14 @@ describe('i18n parity (zh-CN ↔ en)', () => {
     expect(en.vendorChat.loadFailed).toBeTruthy()
     expect(en.vendorChat.retryLoad).toBeTruthy()
   })
+
+  // TODO-045 — batch delete success/count and failure copy used by the list UI.
+  it('exposes localized batch-delete success/count and failure copy (TODO-045)', () => {
+    expect(zhCN.conversationList.deleted).toBeTruthy()
+    expect(zhCN.conversationList.deletedCount).toContain('{count}')
+    expect(zhCN.conversationList.deleteFailed).toBeTruthy()
+    expect(en.conversationList.deleted).toBeTruthy()
+    expect(en.conversationList.deletedCount).toContain('{count}')
+    expect(en.conversationList.deleteFailed).toBeTruthy()
+  })
 })
