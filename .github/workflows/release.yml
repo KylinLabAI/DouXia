@@ -285,7 +285,7 @@ jobs:
         with:
           python-version: '3.x'
       - name: Provision kyart tooling
-        run: git clone --depth 1 https://github.com/KylinLabAI/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
+        run: python3 scripts/with_git_env.py git clone --depth 1 https://github.com/KylinLabAI/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
       - name: SDK guard (kyart guard --dev --remote-check)
         env:
           GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}

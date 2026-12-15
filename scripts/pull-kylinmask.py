@@ -263,12 +263,23 @@ def dependency_readiness(repo_root):
         return False, "unreadable kylinartifacts manifest or lock"
     declared = [d for d in manifest.get("dependencies", []) if isinstance(d, dict)]
     locked = {d.get("product"): d for d in lock.get("dependencies", []) if isinstance(d, dict)}
-    host = {"Darwin": "darwin-x64", "Windows": "windows-x64", "Linux": "linux-x64"}.get(
-        platform_mod.system(), "linux-x64")
-    if os.name == "nt":
-        store = Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / "kylin" / "kylinartifacts-store"
+    configured_store = os.environ.get("KYLIN_ARTIFACTS_STORE")
+    if configured_store:
+        store = Path(os.path.abspath(os.path.expanduser(configured_store)))
+    elif os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        store = Path(base, "kylin", "kylinartifacts-store")
     else:
-        store = Path(os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")) / "kylin" / "kylinartifacts-store"
+        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+        store = Path(base, "kylin", "kylinartifacts-store")
+    system = platform_mod.system().lower()
+    if system == "darwin":
+        arch = "arm64" if platform_mod.machine().lower() in ("arm64", "aarch64") else "x64"
+        host = "darwin-" + arch
+    elif system == "windows":
+        host = "windows-x64"
+    else:
+        host = "linux-x64"
     for dep in declared:
         product = str(dep.get("product") or "")
         entry = locked.get(product)
