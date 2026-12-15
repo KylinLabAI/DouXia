@@ -341,12 +341,6 @@ def main():
     args = ap.parse_args()
 
     repo_root = Path.cwd()
-    kyart = resolve_kyart(args.kylinartifacts_dir)
-    if kyart is None:
-        log("ERROR: KylinArtifacts CLI (kyart) not found. Set --kylinartifacts-dir, "
-            "KYLINARTIFACTS_DIR, or KYLIN_OPC_DIR; git is required to auto-provision.")
-        return 2
-
     if args.force_install and args.skip_install:
         log("ERROR: --force-install and --skip-install are mutually exclusive")
         return 2
@@ -355,6 +349,11 @@ def main():
     if action == "skip":
         log("==> kyart install skipped (%s)" % reason)
         return 0
+    kyart = resolve_kyart(args.kylinartifacts_dir)
+    if kyart is None:
+        log("ERROR: KylinArtifacts CLI (kyart) not found. Set --kylinartifacts-dir, "
+            "KYLINARTIFACTS_DIR, or KYLIN_OPC_DIR; git is required to auto-provision.")
+        return 2
 
     # `install` reads the committed kylinartifacts.json, pulls + links the pinned
     # package at the `link` recorded in kylinartifacts.json

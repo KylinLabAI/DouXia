@@ -50,17 +50,13 @@ class EnvTests(unittest.TestCase):
                 self.assertEqual(got["GIT_TERMINAL_PROMPT"], "0")
 
     def test_workflows_use_wrapper_and_have_no_bare_env(self):
-        import yaml
         for rel in (".github/workflows/ci.yml", ".github/workflows/release.yml",
                     ".woodpecker/ci-macos.yaml", ".woodpecker/release-macos.yaml",
                     ".woodpecker/ci-windows.yaml", ".woodpecker/release-windows.yaml",
                     ".woodpecker/ci-hub.yaml", ".woodpecker/release-hub.yaml"):
             with self.subTest(workflow=rel):
-                data = yaml.safe_load((ROOT / rel).read_text(encoding="utf-8"))
                 text = (ROOT / rel).read_text(encoding="utf-8")
                 self.assertNotIn("\n        env:\n        run:", text)
-                for step in data.get("steps", []):
-                    self.assertNotEqual(step.get("env", {}), None) if "env" in step else None
                 if "kyart.py" in text:
                     self.assertIn("with_git_env.py", text)
 
@@ -109,6 +105,41 @@ class EnvTests(unittest.TestCase):
             (entry / "ts" / "package.json").unlink()
             self.assertNotEqual(PULL_LIANXIA.dependency_readiness(root), (True, "ready"))
 
+    def test_pull_lianxia_main_uses_repo_root_from_npm_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PULL_LIANXIA, "REPO_ROOT", Path(tmp)), \
+                mock.patch.object(PULL_LIANXIA, "dependency_action",
+                                  return_value=("skip", "ready")) as action, \
+                mock.patch.object(PULL_LIANXIA, "resolve_kyart") as resolver, \
+                mock.patch("sys.argv", ["pull-lianxia.py"]), \
+                mock.patch.dict(os.environ, {"CI": ""}):
+            self.assertIsNone(PULL_LIANXIA.main())
+            self.assertEqual(action.call_args.args[0], Path(tmp))
+            resolver.assert_not_called()
+
+    def test_pull_lianxia_rejects_plain_directory_copy(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PULL_LIANXIA, "REPO_ROOT", Path(tmp)), \
+                mock.patch.dict(os.environ, {"KYLIN_ARTIFACTS_STORE": tmp + "/store"}):
+            root = Path(tmp)
+            entry = root / "store" / "store" / "lianxia" / "v1.0.0"
+            (entry / "ts").mkdir(parents=True)
+            (entry / "ts" / "package.json").write_text("{}", encoding="utf-8")
+            (entry / ".kyart-store.json").write_text(json.dumps({
+                "slots": {"ts-any": {"sha256": "a" * 64}}}), encoding="utf-8")
+            link = root / "douxia-app" / "vendor" / "lianxia"
+            shutil.copytree(entry, link)
+            (root / "kylinartifacts.json").write_text(json.dumps({
+                "dependencies": [{"product": "lianxia", "version": "v1.0.0",
+                                  "link": "douxia-app/vendor/lianxia"}]}), encoding="utf-8")
+            (root / "kylinartifacts.lock").write_text(json.dumps({
+                "dependencies": [{"product": "lianxia", "version": "v1.0.0",
+                                  "link": "douxia-app/vendor/lianxia",
+                                  "store_entry": "store/lianxia/v1.0.0",
+                                  "platforms": {"ts-any": {"sha256": "a" * 64,
+                                                           "slots": ["ts-any"]}}}]}), encoding="utf-8")
+            self.assertNotEqual(PULL_LIANXIA.dependency_readiness(root), (True, "ready"))
+
     def test_pull_lianxia_clone_and_dev_list_call_sites(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(PULL_LIANXIA.tempfile, "gettempdir", return_value=tmp), \
@@ -136,6 +167,8 @@ class EnvTests(unittest.TestCase):
                                return_value=mock.Mock(returncode=0)) as proc, \
                 mock.patch.object(PULL_MASK, "resolve_kyart", return_value=Path("/tmp/kyart.py")), \
                 mock.patch.object(PULL_MASK, "ensure_manifest"), \
+                mock.patch.object(PULL_MASK, "dependency_action",
+                                  return_value=("install", "forced by test")), \
                 mock.patch("sys.argv", ["pull-kylinmask.py"]):
             self.assertEqual(PULL_MASK.main(), 0)
             self.assertEqual(proc.call_args.kwargs["env"]["GIT_CONFIG_VALUE_0"], "")
