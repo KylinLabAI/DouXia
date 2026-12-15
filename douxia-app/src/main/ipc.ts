@@ -256,7 +256,16 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('conversations:batch-delete', async (_e, ids: string[]) => {
     const gate = coreFeatureBlockReason({ get: getSetting, set: setSetting })
-    if (gate) return fail('LICENSE_GATE', gate)
+    if (gate) {
+      // TODO-045: a gate-blocked attempt must be distinguishable in the trace
+      // from a click that never reached IPC. Fail-closed response stays intact.
+      L.warn("ipc", '[delete] Gate blocked conversations:batch-delete', {
+        operation: 'conversations:batch-delete',
+        count: Array.isArray(ids) ? ids.length : 0,
+        reason: gate,
+      })
+      return fail('LICENSE_GATE', gate)
+    }
     try {
       L.clog("ipc", '[delete] Deleting conversations:', ids)
       const count = batchUpdateStatus(ids, 'deleted')

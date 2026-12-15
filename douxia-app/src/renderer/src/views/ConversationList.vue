@@ -544,6 +544,12 @@ async function confirmDelete() {
   const result = await store.batchDelete(selectedIdsCopy)
   if (result.success) {
     ElMessage.success(t('conversationList.deletedCount', { count: result.data.deletedCount }))
+  } else {
+    // TODO-045: keep the failed selection so the user can retry after the
+    // license is restored; the gate reason must reach the user, not just a log.
+    const code = result.error?.code ? `[${result.error.code}] ` : ''
+    ElMessage.error(t('conversationList.deleteFailed') + ': ' + code + (result.error?.message || t('common.unknown')))
+    return
   }
 
   // Then try to sync-delete from each vendor platform (best-effort)
