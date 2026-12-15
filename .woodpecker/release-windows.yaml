@@ -61,7 +61,7 @@ steps:
       # (consume-kylin-sdk skill). Non-strict for now: the lock carries no
       # windows-x64 proof yet, so --strict would hard-fail; this run appends it.
       # Flip to `--frozen --strict` once the proof is committed.
-      - python "%KYLINARTIFACTS_DIR%\scripts\kyart.py" install --frozen
+      - python scripts/with_git_env.py python "%KYLINARTIFACTS_DIR%\scripts\kyart.py" install --frozen
       - pushd douxia-app
       - call npm ci --no-audit --no-fund
       - node node_modules\electron\install.js

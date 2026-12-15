@@ -130,6 +130,16 @@ steps off instead of bypassing the script (a script nobody executes daily rots).
 | `--no-install` | skip `npm ci`; reuse existing `node_modules` |
 | `--no-sdk` | skip KylinMask SDK consumption (`kyart install`) |
 | `--no-package` | compile only; skip `electron-rebuild` / `electron-builder` |
+| `--force-install` | restore the declared SDK closure even when the vendor tree already proves the lock |
+| `--skip-install` | hard no-restore override; run against the current vendor tree |
+
+Dependency bootstrap (`build`, `dev`, `pull-kylinmask.py`, and the `pull-lianxia.py`
+preinstall path) checks whether the local vendor tree proves the committed lock
+before restoring. A ready tree skips KyArt; an unproven tree restores. Every
+restore runs Git with a process-scoped empty `credential.helper`, preserving
+existing `GIT_CONFIG_*` entries, so macOS does not open a GUI keychain dialog.
+Set `KYLIN_ALLOW_GUI_CRED=1` only for a private mirror that genuinely needs the
+host's configured helper. See `KylinLab.OPC/KylinLab.OPC.Engineering/best_practice/non-interactive-dependency-bootstrap-keychain-popups.md`.
 
 ```bash
 python3 scripts/build.py build --no-install --no-sdk --no-package   # ~10s compile
