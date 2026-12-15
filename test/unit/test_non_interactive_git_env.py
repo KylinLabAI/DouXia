@@ -25,6 +25,7 @@ WRAPPER = load("douxia_with_git_env", "scripts/with_git_env.py")
 MODULES = (BUILD, PULL_MASK, PULL_LIANXIA, WRAPPER)
 
 
+@mock.patch.dict(os.environ, {"KYLIN_ALLOW_GUI_CRED": "", "KYLINARTIFACTS_SKIP_PULL": ""}, clear=False)
 class EnvTests(unittest.TestCase):
     def test_default_appends_helper_after_existing_config(self):
         env = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "http.proxy",
@@ -39,6 +40,39 @@ class EnvTests(unittest.TestCase):
                 self.assertEqual(got["GIT_CONFIG_KEY_2"], "credential.helper")
                 self.assertEqual(got["GIT_CONFIG_VALUE_2"], "")
                 self.assertEqual(got["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_all_helpers_remove_static_empty_helper_on_opt_out(self):
+        env = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "http.proxy",
+               "GIT_CONFIG_VALUE_0": "http://proxy.invalid",
+               "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": ""}
+        for module in MODULES:
+            with self.subTest(module=module.__name__):
+                got = module.non_interactive_git_env(env, allow_gui_cred=True)
+                self.assertEqual(got["GIT_CONFIG_COUNT"], "1")
+                self.assertEqual(got["GIT_CONFIG_KEY_0"], "http.proxy")
+                self.assertNotIn("GIT_CONFIG_KEY_1", got)
+
+    def test_wrapper_opt_out_removes_static_empty_helper(self):
+        env = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "http.proxy",
+               "GIT_CONFIG_VALUE_0": "http://proxy.invalid",
+               "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": ""}
+        got = WRAPPER.non_interactive_git_env(env, allow_gui_cred=True)
+        self.assertEqual(got["GIT_CONFIG_COUNT"], "1")
+        self.assertEqual(got["GIT_CONFIG_KEY_0"], "http.proxy")
+        self.assertNotIn("GIT_CONFIG_KEY_1", got)
+
+    def test_pre_release_check_wraps_kyart_calls(self):
+        text = (ROOT / "scripts" / "pre-release-check.sh").read_text(encoding="utf-8")
+        self.assertNotIn("\nkyart install --frozen --strict", text)
+        self.assertNotIn("\nkyart guard --dev --remote-check", text)
+        self.assertIn("with_git_env.py kyart install --frozen --strict", text)
+        self.assertIn("with_git_env.py kyart guard --dev --remote-check", text)
+
+    def test_pull_lianxia_conflict_fails_before_skip_env(self):
+        with mock.patch("sys.argv", ["pull-lianxia.py", "--force-install", "--skip-install"]), \
+                mock.patch.dict(os.environ, {"KYLINARTIFACTS_SKIP_PULL": "1"}), \
+                self.assertRaises(SystemExit):
+            PULL_LIANXIA.main()
 
     def test_opt_out_from_environment(self):
         for module in MODULES:
@@ -169,6 +203,7 @@ class EnvTests(unittest.TestCase):
                 mock.patch.object(PULL_MASK, "ensure_manifest"), \
                 mock.patch.object(PULL_MASK, "dependency_action",
                                   return_value=("install", "forced by test")), \
+                mock.patch.object(PULL_MASK, "_dereference_link"), \
                 mock.patch("sys.argv", ["pull-kylinmask.py"]):
             self.assertEqual(PULL_MASK.main(), 0)
             self.assertEqual(proc.call_args.kwargs["env"]["GIT_CONFIG_VALUE_0"], "")
