@@ -53,14 +53,33 @@ def non_interactive_git_env(env=None, allow_gui_cred=None):
     base["GIT_TERMINAL_PROMPT"] = "0"
     if allow_gui_cred is None:
         allow_gui_cred = os.environ.get("KYLIN_ALLOW_GUI_CRED") == "1"
-    if not allow_gui_cred:
+    if allow_gui_cred:
         try:
-            n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
+            count = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
         except ValueError:
-            n = 0
-        base["GIT_CONFIG_KEY_%d" % n] = "credential.helper"
-        base["GIT_CONFIG_VALUE_%d" % n] = ""
-        base["GIT_CONFIG_COUNT"] = str(n + 1)
+            count = 0
+        kept = []
+        for i in range(count):
+            key = base.get("GIT_CONFIG_KEY_%d" % i)
+            value = base.get("GIT_CONFIG_VALUE_%d" % i, "")
+            if key == "credential.helper" and value == "":
+                continue
+            kept.append((key, value))
+        for i in range(count):
+            base.pop("GIT_CONFIG_KEY_%d" % i, None)
+            base.pop("GIT_CONFIG_VALUE_%d" % i, None)
+        for i, (key, value) in enumerate(kept):
+            base["GIT_CONFIG_KEY_%d" % i] = key
+            base["GIT_CONFIG_VALUE_%d" % i] = value
+        base["GIT_CONFIG_COUNT"] = str(len(kept))
+        return base
+    try:
+        n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
+    except ValueError:
+        n = 0
+    base["GIT_CONFIG_KEY_%d" % n] = "credential.helper"
+    base["GIT_CONFIG_VALUE_%d" % n] = ""
+    base["GIT_CONFIG_COUNT"] = str(n + 1)
     return base
 
 

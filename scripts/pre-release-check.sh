@@ -33,11 +33,11 @@ git config core.hooksPath | grep -q ".githooks" || fail "core.hooksPath is not w
 # 2. Frozen install is reproducible (lock-pinned, strict: no silent fallback).
 step "kyart install --frozen --strict"
 command -v kyart >/dev/null 2>&1 || fail "kyart CLI not found on PATH"
-kyart install --frozen --strict || fail "frozen install failed — lock/store drift"
+python3 scripts/with_git_env.py kyart install --frozen --strict || fail "frozen install failed — lock/store drift"
 
 # 3. SDK guard against the remote store (what the CI guard job runs).
 step "kyart guard --dev --remote-check"
-kyart guard --dev --remote-check || fail "SDK guard rejected the working tree"
+python3 scripts/with_git_env.py kyart guard --dev --remote-check || fail "SDK guard rejected the working tree"
 
 # 4. Full quality gate via the single entrypoint, strict (no toolchain skip).
 #    The identity-bake gate itself (LIANXIA_BAKE_REQUIRE_IDENTITY=1) is
