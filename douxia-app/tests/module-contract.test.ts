@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const repoRoot = resolve(process.cwd(), '..')
-const contractPath = resolve(repoRoot, 'docs/module-contract.md')
+const contractPath = resolve(repoRoot, 'docs/engineering/module-contract.md')
 
 describe('native module contract (TODO-042)', () => {
   it('publishes one env-free contract for both consumed modules', () => {
@@ -21,7 +21,7 @@ describe('native module contract (TODO-042)', () => {
     const tracked = execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], { encoding: 'utf8' })
       .split('\0')
       .filter(Boolean)
-    const exempt = new Set(['docs/module-contract.md', 'douxia-app/tests/module-contract.test.ts'])
+    const exempt = new Set(['docs/engineering/module-contract.md', 'douxia-app/tests/module-contract.test.ts'])
     const binary = /\.(png|ico|icns|jpe?g|gif|zip|node|dll|dylib|so|bin|woff2?)$/i
     const forbidden = /KYLINMASK_DIR\s*=|KYLINMASK_LIB_DIR\s*=|LIANXIA_LIB\s*=|LD_LIBRARY_PATH\s*=|DYLD_LIBRARY_PATH\s*=|DOUXIA_LIB\s*=/
     for (const rel of tracked) {

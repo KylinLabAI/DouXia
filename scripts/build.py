@@ -356,7 +356,7 @@ def _consume_kylin_sdk():
     directory and consumes the core declared in kylinartifacts.json; it must NOT be
     hand-copied. No module-location env is exported: binding.gyp resolves the core
     from the assembled version root (../lib/<slug>), as recorded in
-    docs/module-contract.md."""
+    docs/engineering/module-contract.md."""
     if DRY_RUN:
         log("  [dry-run] would consume KylinMask SDK via kyart install")
         return
@@ -376,7 +376,7 @@ def _consume_kylin_sdk():
                           env=non_interactive_git_env())
     if proc.returncode != 0:
         fail("scripts/pull-kylinmask.py failed:\n" + (proc.stderr or proc.stdout))
-    # No module-location env contract to propagate; see docs/module-contract.md.
+    # No module-location env contract to propagate; see docs/engineering/module-contract.md.
 
 
 def dependency_action():

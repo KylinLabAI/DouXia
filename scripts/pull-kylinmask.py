@@ -401,7 +401,7 @@ def main():
 
     # No module-location env contract is propagated: binding.gyp resolves the
     # core from the assembled version root (../lib/<slug>) relative to the TS
-    # package. See docs/module-contract.md.
+    # package. See docs/engineering/module-contract.md.
     link = Path(LINK_DIR)
     log("binary ready at %s (TS binding at %s/ts)" % (link, link))
     return 0
