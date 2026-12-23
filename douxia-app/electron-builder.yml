@@ -56,12 +56,10 @@ dmg:
 extraResources:
   - from: ./resources/
     to: resources/
-    # Ship the committed baked identity; never package the CI-injection
-    # TEMPLATE (lianxia.defaults.production.json) — packaged builds read
-    # resources/lianxia.defaults.json only (loadLianXiaConfig, isPackaged).
+    # Ship the single committed identity file (lianxia.defaults.json) alongside
+    # the app resources; packaged builds read it (loadLianXiaConfig, isPackaged).
     filter:
       - "**/*"
-      - "!lianxia.defaults.production.json"
 publish:
   provider: github
   owner: KylinLabAI

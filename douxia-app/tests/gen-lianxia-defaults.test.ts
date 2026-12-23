@@ -16,10 +16,9 @@ import { fileURLToPath } from 'node:url'
  *   packaging gate              → LIANXIA_BAKE_REQUIRE_IDENTITY=1 exits 3
  *                                 when the final file carries no identity
  *
- * The committed repo file carries the production identity (two-file model);
- * release pipelines
- * inject the real identity via LIANXIA_BAKE_* CI secrets (legacy LIANXIA_*
- * names stay as a fallback).
+ * The single committed repo file carries the production identity (handbook §2.3
+ * single-file baseline); release pipelines inject the real identity via
+ * LIANXIA_BAKE_* CI secrets (legacy LIANXIA_* names stay as a fallback).
  */
 
 const SOURCE_SCRIPT = fileURLToPath(new URL('../../scripts/gen-lianxia-defaults.mjs', import.meta.url))
@@ -32,6 +31,7 @@ const OUT_PATH = join(replicaRoot, 'douxia-app', 'resources', 'lianxia.defaults.
 
 // Replica layout: the script derives ROOT = <script>/.. and
 // OUT = ROOT/douxia-app/resources/lianxia.defaults.json.
+mkdirSync(join(replicaRoot, 'scripts'), { recursive: true })
 cpSync(SOURCE_SCRIPT, SCRIPT_PATH)
 mkdirSync(join(replicaRoot, 'douxia-app', 'resources'), { recursive: true })
 

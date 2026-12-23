@@ -41,8 +41,8 @@ python3 scripts/with_git_env.py kyart guard --dev --remote-check || fail "SDK gu
 
 # 4. Full quality gate via the single entrypoint, strict (no toolchain skip).
 #    The identity-bake gate itself (LIANXIA_BAKE_REQUIRE_IDENTITY=1) is
-#    enforced by CI on the build/publish path; the template emptiness is
-#    pinned here by production-defaults.test.ts inside the unit suite.
+#    enforced by CI on the build/publish path; the committed identity contract
+#    is pinned here by lianxia-defaults-baseline.test.ts inside the unit suite.
 step "build.py test --strict (lint + typecheck + unit tests)"
 python3 scripts/build.py test --strict || fail "quality gate failed"
 

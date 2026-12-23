@@ -26,12 +26,11 @@
  *                                migrate to the BAKE names at their own pace).
  *
  * The repo commits the REAL identity in `douxia-app/resources/lianxia.defaults.json`
- * (FaXia-style two-file model): it is the default for dev runs and packaging.
- * `douxia-app/resources/lianxia.defaults.production.json` is the committed
- * PRODUCTION TEMPLATE (baseUrl prefilled, appId/publicKeyHex empty) — CI
- * secrets (LIANXIA_BAKE_* / legacy LIANXIA_*) re-bake the real file at release
- * time; when the env names an appId but no baseUrl, the existing file's baseUrl
- * is reused as the fallback default endpoint.
+ * (handbook §2.3 single-file baseline): it is the default for dev runs and
+ * packaging. CI secrets (LIANXIA_BAKE_* / legacy LIANXIA_*) re-bake that file at
+ * release time; when the env names an appId but no baseUrl, the existing file's
+ * baseUrl is reused as the fallback default endpoint. No empty-field production
+ * template is maintained.
  *
  * Modes:
  *   1. Any of the three env vars set    → write the file from env (enabled: true).
@@ -50,7 +49,7 @@
  * Packaging gate: LIANXIA_BAKE_REQUIRE_IDENTITY=1 (set by build.py whenever the
  * build will be packaged or published) exits 3 when the final file lacks the
  * FULL triple (baseUrl + appId + publicKeyHex) — a packaged build reads ONLY
- * this file, so shipping a template or a key-less bake would mean a permanently
+ * this file, so shipping a placeholder or a key-less bake would mean a permanently
  * broken integration on every end-user install.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -69,7 +68,7 @@ let baseUrl = bakeEnv('LIANXIA_BAKE_BASE_URL', 'LIANXIA_BASE_URL');
 const appId = bakeEnv('LIANXIA_BAKE_APP_ID', 'LIANXIA_APP_ID');
 const rawKey = bakeEnv('LIANXIA_BAKE_PUBLIC_KEY_HEX', 'LIANXIA_PUBLIC_KEY_HEX');
 
-// The committed repo file carries the production identity (two-file model).
+// The single committed repo file carries the production identity.
 // When a release pipeline injects the appId but not the baseUrl, fall back to
 // the endpoint already recorded in the file (mode 1 then validates it like any
 // explicit baseUrl — a loopback fallback still fails the build).
@@ -218,7 +217,7 @@ if (baseUrl || appId || rawKey) {
 // Packaging gate (build.py sets LIANXIA_BAKE_REQUIRE_IDENTITY=1 whenever the
 // build will be packaged or published): a packaged release must carry a FULL
 // identity. The committed file carries the production identity, so this only
-// fires when the file was stripped to the template or a bake lost its key —
+// fires when the file was stripped to a placeholder or a bake lost its key —
 // shipping that would mean a permanently broken integration on every end-user
 // install. An empty publicKeyHex is as fatal as a missing appId: the SDK
 // treats an absent trust set as valid config, but then EVERY signature check

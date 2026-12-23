@@ -65,8 +65,8 @@ jobs:
           KYLINARTIFACTS_FROZEN=1 python scripts/pull-lianxia.py
       - name: Build + package
         env:
-          # Baked identity (non-secret triple) — the committed defaults file is a
-          # template; the bake step fails the build if these secrets are absent.
+          # Baked identity (non-secret triple) — re-bake the committed single
+          # defaults file; the gate fails the build if the identity is incomplete.
           LIANXIA_BAKE_BASE_URL: ${{ secrets.LIANXIA_BAKE_BASE_URL }}
           LIANXIA_BAKE_APP_ID: ${{ secrets.LIANXIA_BAKE_APP_ID }}
           LIANXIA_BAKE_PUBLIC_KEY_HEX: ${{ secrets.LIANXIA_BAKE_PUBLIC_KEY_HEX }}
@@ -115,8 +115,8 @@ jobs:
           KYLINARTIFACTS_FROZEN=1 python scripts/pull-lianxia.py
       - name: Build + package
         env:
-          # Baked identity (non-secret triple) — the committed defaults file is a
-          # template; the bake step fails the build if these secrets are absent.
+          # Baked identity (non-secret triple) — re-bake the committed single
+          # defaults file; the gate fails the build if the identity is incomplete.
           LIANXIA_BAKE_BASE_URL: ${{ secrets.LIANXIA_BAKE_BASE_URL }}
           LIANXIA_BAKE_APP_ID: ${{ secrets.LIANXIA_BAKE_APP_ID }}
           LIANXIA_BAKE_PUBLIC_KEY_HEX: ${{ secrets.LIANXIA_BAKE_PUBLIC_KEY_HEX }}

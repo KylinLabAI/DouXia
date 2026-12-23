@@ -558,12 +558,12 @@ def _bake_lianxia_defaults():
     """Bake the LianXia app identity (baseUrl / appId / publicKeyHex — non-secret).
 
     Env contract: LIANXIA_BAKE_BASE_URL / LIANXIA_BAKE_APP_ID / LIANXIA_BAKE_PUBLIC_KEY_HEX
-    (legacy LIANXIA_* names still work). The committed defaults file carries
-    the production identity (two-file model); CI secrets re-bake it when set.
-    Whenever this build will be PACKAGED or PUBLISHED (--no-package
-    exempt, but `publish` never) the LIANXIA_BAKE_REQUIRE_IDENTITY gate is set
-    so a bake that strips the file to the empty production template fails here
-    instead of shipping a permanently broken integration."""
+    (legacy LIANXIA_* names still work). The single committed defaults file carries
+    the production identity (handbook §2.3 single-file baseline); CI secrets
+    re-bake it when set. Whenever this build will be PACKAGED or PUBLISHED
+    (--no-package exempt, but `publish` never) the LIANXIA_BAKE_REQUIRE_IDENTITY
+    gate is set so a bake that strips the file to an inert or incomplete identity
+    fails here instead of shipping a permanently broken integration."""
     if DRY_RUN:
         log("  [dry-run] would bake LianXia defaults from LIANXIA_BAKE_* env")
         return

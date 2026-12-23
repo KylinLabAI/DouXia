@@ -26,7 +26,9 @@ describe('native module contract (TODO-042)', () => {
     const forbidden = /KYLINMASK_DIR\s*=|KYLINMASK_LIB_DIR\s*=|LIANXIA_LIB\s*=|LD_LIBRARY_PATH\s*=|DYLD_LIBRARY_PATH\s*=|DOUXIA_LIB\s*=/
     for (const rel of tracked) {
       if (exempt.has(rel) || binary.test(rel)) continue
-      const text = readFileSync(resolve(repoRoot, rel), 'utf8')
+      const path = resolve(repoRoot, rel)
+      if (!existsSync(path)) continue // unstaged deletion in the working tree
+      const text = readFileSync(path, 'utf8')
       expect(text, rel).not.toMatch(forbidden)
     }
   })
