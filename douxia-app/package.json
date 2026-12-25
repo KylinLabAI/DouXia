@@ -1,7 +1,7 @@
 {
   "name": "douxia",
   "productName": "DouXia",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "description": "豆匣 — AI对话管理桌面应用",
   "main": "./out/main/index.js",
