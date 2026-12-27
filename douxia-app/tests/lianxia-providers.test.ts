@@ -12,7 +12,6 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { LxError } from '@lianxia/sdk'
-import { toLxError } from '@lianxia/sdk/dist/lxError.js'
 import {
   OAUTH_PROVIDERS_TTL_MS,
   fetchOAuthProviders,
@@ -194,10 +193,10 @@ describe('fetchOAuthProviders', () => {
 
 describe('isProviderNotConfiguredError', () => {
   it('recognizes the server-rendered wording of a provider without credentials', async () => {
-    const github = toLxError('[service_unavailable] GitHub OAuth not configured (http 503)')
+    const github = new LxError('server', '[service_unavailable] GitHub OAuth not configured (http 503)')
     expect(isProviderNotConfiguredError(github)).toBe(true)
     expect(
-      isProviderNotConfiguredError(toLxError('[service_unavailable] WeChat OAuth not configured (http 503)')),
+      isProviderNotConfiguredError(new LxError('server', '[service_unavailable] WeChat OAuth not configured (http 503)')),
     ).toBe(true)
   })
 
