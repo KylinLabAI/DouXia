@@ -8,7 +8,7 @@ and E2E verification. No module is located through a system environment variable
 | Field | KylinMask | LianXia |
 |---|---|---|
 | Module id | `kylinmask` | `lianxia` |
-| Version pin | `v0.1.6` (`kylinartifacts.json` / `kylinartifacts.lock`) | `v0.1.0` (`kylinartifacts.json` / `kylinartifacts.lock`) |
+| Version pin | `v0.1.6` (`kylinartifacts.json` / `kylinartifacts.lock`) | `v0.1.15` (`kylinartifacts.json` / `kylinartifacts.lock`) |
 | Platform slices | `darwin-x64`, `windows-x64` (TS binding `ts-any`) | `darwin-x64`, `windows-x64`, `ts-any` |
 | Language binding | koffi C-ABI bridge (`douxia-app/src/shared/kylinmask-native.ts`, consumed from `douxia-app/src/shared/logger.ts`) loading the prebuilt core directly from `vendor/kylinmask/ts/native/` — no npm `file:` dependency, no node-gyp build | koffi `@lianxia/sdk` (`douxia-app/src/main/lianxia/`) |
 | Native file name | `libkylinmask.dylib` / `kylinmask.dll` (+ `kylinmask.dll.lib` import library) | `liblianxia_sdk.dylib` / `lianxia_sdk.dll` (staged canonical name `liblianxia_sdk.<ext>`) |
@@ -16,7 +16,7 @@ and E2E verification. No module is located through a system environment variable
 | Build stage path | none — the prebuilt core ships inside `douxia-app/vendor/kylinmask/ts/native/` | `douxia-app/node_modules/@lianxia/sdk/lib/<os>-<arch>/<native-file>` (`scripts/materialize-lianxia.mjs` merges the platform core from the store) |
 | Install path | `resources/vendor/kylinmask/ts/native/<native-file>` (electron-builder `extraResources`) | `node_modules/@lianxia/sdk/**`, with the platform core under `lib/<os>-<arch>/` (electron-builder `files` + `asarUnpack` anchors) |
 | Runtime resolver | `_kylinMaskNativePath` in `douxia-app/src/shared/kylinmask-native.ts` resolves `vendor/kylinmask/ts/native/<native-file>` from the app bundle root / `process.resourcesPath` and loads it via `koffi`. No module-location environment variable. | `@lianxia/sdk` resolves `<pkg>/lib/<os>-<arch>/liblianxia_sdk.<ext>` relative to the materialized package. `LIANXIA_LIB` is an optional SDK diagnostic and is never set by DouXia. |
-| Integrity proof | `kylinartifacts.lock` sha256 per slice (`darwin-x64`: `5fc117df…`; `windows-x64` appended on the Windows builder by `kyart install --frozen`), verified by `kyart install` | `kylinartifacts.lock` sha256 per slice (`darwin-x64`: `465879ae…`, `windows-x64`: `8174952e…`, `ts-any`: `b176d1a5…`), verified by `kyart install` |
+| Integrity proof | `kylinartifacts.lock` sha256 per slice (`darwin-x64`: `5fc117df…`; `windows-x64` appended on the Windows builder by `kyart install --frozen`), verified by `kyart install` | `kylinartifacts.lock` sha256 per slice (`darwin-x64`: `468e2a97…`, `windows-x64`: `ac4ff02b…`, `ts-any`: `c0042417…`), verified by `kyart install` |
 
 ## Environment policy
 

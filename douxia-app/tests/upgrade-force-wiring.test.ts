@@ -1,7 +1,7 @@
 /**
  * Upgrade force wiring (plan T4 / L55) — the manual-check contract.
  *
- * The SDK pinned at v0.1.0 has no force flag on `checkForUpdate`; its cache is
+ * The SDK pinned at v0.1.15 has no force flag on `checkForUpdate`; its cache is
  * keyed on `UpgradeConfig.cachePath` (omitted = no cache). DouXia expresses
  * "manual check" as force = uncached check, and guards downgrades INSIDE
  * checkForUpdate so no renderer surface can ever see a stale version.

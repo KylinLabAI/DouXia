@@ -16,7 +16,7 @@ describe('LianXia SDK store link', () => {
     const manifest = readJson('kylinartifacts.json')
     const dep = manifest.dependencies.find((d: any) => d.product === 'lianxia')
     expect(dep).toBeTruthy()
-    expect(dep.version).toBe('v0.1.0')
+    expect(dep.version).toBe('v0.1.15')
     // New manifest schema: languages only — the platform policy lives in the
     // lock ("auto"), never re-declared per dependency.
     expect(dep.platform).toBeUndefined()
@@ -28,7 +28,7 @@ describe('LianXia SDK store link', () => {
     const lock = readJson('kylinartifacts.lock')
     const dep = lock.dependencies.find((d: any) => d.product === 'lianxia')
     expect(dep).toBeTruthy()
-    expect(dep.store_entry).toBe('store/lianxia/v0.1.0')
+    expect(dep.store_entry).toBe('store/lianxia/v0.1.15')
     expect(dep.link).toBe('douxia-app/vendor/lianxia')
     expect(dep.platforms['ts-any'].sha256).toMatch(/^[0-9a-f]{64}$/)
   })

@@ -11,7 +11,7 @@
     },
     {
       "product": "lianxia",
-      "version": "v0.1.0",
+      "version": "v0.1.15",
       "link": "douxia-app/vendor/lianxia",
       "languages": [
         "ts"

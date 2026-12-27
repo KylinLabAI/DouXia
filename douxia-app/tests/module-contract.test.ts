@@ -13,7 +13,7 @@ describe('native module contract (TODO-042)', () => {
     expect(contract).toContain('kylinmask')
     expect(contract).toContain('lianxia')
     expect(contract).toContain('v0.1.6')
-    expect(contract).toContain('v0.1.0')
+    expect(contract).toContain('v0.1.15')
     expect(contract).not.toMatch(/export\s+KYLINMASK_(?:DIR|LIB_DIR)\s*=/)
   })
 

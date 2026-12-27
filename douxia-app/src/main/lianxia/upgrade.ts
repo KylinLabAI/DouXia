@@ -83,7 +83,7 @@ export function upgradePlatform(): string {
 /** Extra knobs for a check — `force` is the manual-check semantic (L55). */
 export interface CheckForUpdateOptions {
   /**
-   * Manual check (About page button). The SDK surface pinned at v0.1.0 has no
+   * Manual check (About page button). The SDK surface pinned at v0.1.15 has no
    * force flag on `checkForUpdate`; its cache is keyed on `cachePath`, and
    * `UpgradeConfig.cachePath` omitted = no cache. So force = run the check
    * WITHOUT the weekly file cache: the user explicitly asked, the answer must
