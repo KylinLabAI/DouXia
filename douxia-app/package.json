@@ -34,7 +34,6 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@kylinlab/kylinmask": "file:vendor/kylinmask/ts",
     "@lianxia/sdk": "file:vendor/lianxia-app",
     "@types/dompurify": "^3.0.5",
     "better-sqlite3": "^12.10.0",

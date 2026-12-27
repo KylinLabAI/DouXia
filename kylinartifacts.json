@@ -3,7 +3,7 @@
   "dependencies": [
     {
       "product": "kylinmask",
-      "version": "v0.1.0-rc4",
+      "version": "v0.1.6",
       "link": "douxia-app/vendor/kylinmask",
       "languages": [
         "ts"

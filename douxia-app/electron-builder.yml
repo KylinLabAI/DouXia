@@ -23,7 +23,6 @@ files:
 asar: true
 asarUnpack:
   - 'node_modules/better-sqlite3/**'
-  - 'node_modules/@kylinlab/kylinmask/**'
   - 'node_modules/@lianxia/sdk/**'
 win:
   executableName: douxia
@@ -54,6 +53,10 @@ mac:
 dmg:
   artifactName: ${name}-${version}-${arch}.${ext}
 extraResources:
+  - from: ./vendor/kylinmask/ts/native/
+    to: vendor/kylinmask/ts/native/
+    filter:
+      - "**/*"
   - from: ./resources/
     to: resources/
     # Ship the single committed identity file (lianxia.defaults.json) alongside

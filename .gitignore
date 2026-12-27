@@ -37,7 +37,8 @@ test-results/
 .kylin_config
 
 # Docs symlink (machine-specific absolute path)
-docs/engineering
+docs/engineering/*
+!docs/engineering/module-contract.md
 docs/production
 
 # local build script output (scripts/build.py) lives under build/ (see /build/ below)

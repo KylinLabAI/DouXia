@@ -25,7 +25,6 @@ const nodeExternals = [
   'playwright-core',
   'pino',
   'pino-roll',
-  '@kylinlab/kylinmask',
   // The `license status` diagnostic shares the GUI's licensing/config modules,
   // which import the LianXia SDK (native koffi FFI) — keep it external like the
   // other native deps so esbuild never tries to bundle the .node binary.
