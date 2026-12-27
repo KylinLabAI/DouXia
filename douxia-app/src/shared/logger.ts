@@ -21,12 +21,13 @@
  * writeSink().
  */
 
+import { loadKylinMaskEngine } from "./kylinmask-native";
+
 const SERVICE = "douxia-app";
 
-// Sink redaction deny-list (contract §6.3) is single-sourced from the
-// KylinMask SDK's logger-v1 profile (see loadMaskEngine below). The only local
-// copy of the key list is the minimal FALLBACK deny-list below, used solely
-// when the engine cannot load in the main process (fail-closed; migration M6).
+// Sink redaction deny-list (contract §6.3) is single-sourced from
+// FALLBACK_KEY_DENYLIST below: it feeds BOTH the native koffi engine config
+// (loadKylinMaskEngine) and the in-process fail-closed fallback mask.
 
 const RING_SIZE = 500;
 const ring: string[] = [];
@@ -185,10 +186,10 @@ export async function fetchWithTrace(input: RequestInfo | URL, init: RequestInit
 }
 
 // ── KylinMask sink redaction (contract §6.3, migration M6) ─────────────────
-// Deny-list masking is delegated to the KylinMask SDK engine, created from its
-// logger-v1 profile (key_denylist + "***" value mask, case-insensitive key
-// match, recursive). The native engine loads only where require() exists
-// (main / preload).
+// Deny-list masking is delegated to the KylinMask prebuilt core via the koffi
+// C-ABI bridge, configured with FALLBACK_KEY_DENYLIST (case-insensitive key
+// match, "***" value mask, recursive). The native engine loads only where
+// require() exists (main / preload).
 //
 // Fail-closed policy: in the main process (where writeSink persists records),
 // an unavailable engine must NOT degrade to pass-through — redact() falls back
@@ -200,11 +201,9 @@ type KylinMaskEngine = { maskJson(json: string): string };
 let maskEngine: KylinMaskEngine | null = null;
 let maskEngineTried = false;
 
-// Minimal built-in fallback deny-list (mirrors @kylinlab/kylinmask
-// profiles/logger-v1.json structured.key_denylist; keep in sync). Used ONLY
-// when the native engine cannot load, so the main process still fails closed.
-// Exported for tests: SDK builds that don't bundle the profile assert against
-// this list so redaction coverage stays single-source-verified either way.
+// Single source of the logger-v1 deny-list (native koffi engine config and
+// fail-closed fallback both use this list). Exported for tests so redaction
+// coverage is asserted against the exact list the runtime enforces.
 export const FALLBACK_KEY_DENYLIST = [
   "password",
   "token",
@@ -288,13 +287,8 @@ export function _setMaskEngineUnavailableForTests(unavailable: boolean): void {
 function loadMaskEngine(): KylinMaskEngine | null {
   if (maskEngineTried) return maskEngine;
   maskEngineTried = true;
-  if (typeof require !== "function") return maskEngine;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const km = require("@kylinlab/kylinmask");
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const profile = require("@kylinlab/kylinmask/profiles/logger-v1.json");
-    maskEngine = new km.Engine(JSON.stringify(profile));
+    maskEngine = loadKylinMaskEngine(FALLBACK_KEY_DENYLIST);
   } catch (err) {
     // Surface but never break the app. Where records are persisted (main
     // process) redact() fails closed via fallbackRedact(); renderer/preload

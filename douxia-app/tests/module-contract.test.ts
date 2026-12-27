@@ -12,7 +12,7 @@ describe('native module contract (TODO-042)', () => {
     const contract = readFileSync(contractPath, 'utf8')
     expect(contract).toContain('kylinmask')
     expect(contract).toContain('lianxia')
-    expect(contract).toContain('v0.1.0-rc4')
+    expect(contract).toContain('v0.1.6')
     expect(contract).toContain('v0.1.0')
     expect(contract).not.toMatch(/export\s+KYLINMASK_(?:DIR|LIB_DIR)\s*=/)
   })
@@ -37,14 +37,15 @@ describe('native module contract (TODO-042)', () => {
     const pkg = JSON.parse(
       readFileSync(resolve(repoRoot, 'douxia-app/package.json'), 'utf8'),
     ) as { dependencies: Record<string, string> }
-    expect(pkg.dependencies['@kylinlab/kylinmask']).toBe('file:vendor/kylinmask/ts')
+    expect(pkg.dependencies['@kylinlab/kylinmask']).toBeUndefined()
+    expect(pkg.dependencies['koffi']).toBeDefined()
     const builder = readFileSync(
       resolve(repoRoot, 'douxia-app/electron-builder.yml'),
       'utf8',
     )
     expect(builder).toContain('asarUnpack:')
     expect(builder).toContain("  - '**/*'")
-    expect(builder).toContain('node_modules/@kylinlab/kylinmask/**')
+    expect(builder).toContain('vendor/kylinmask/ts/native/')
     expect(builder).toContain('node_modules/@lianxia/sdk/**')
   })
 })

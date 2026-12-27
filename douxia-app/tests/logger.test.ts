@@ -60,20 +60,10 @@ describe('logger envelope', () => {
     expect(f.ok).toBe('keep-me')
   })
 
-  it('redacts every key of the KylinMask logger-v1 profile (single source), case-insensitively and nested', () => {
-    // M6: the deny-list is single-sourced from the KylinMask SDK profile —
-    // assert the full vendored profile, not a local copy of the key list.
-    // SDK builds that don't bundle profiles/ (the store-linked ts slot at
-    // v0.1.0-rc4) fall back to the logger's built-in mirror list — the same
-    // list the runtime redaction uses — so coverage is asserted either way.
-    let keys: string[]
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const profile = require('@kylinlab/kylinmask/profiles/logger-v1.json')
-      keys = profile.structured.key_denylist
-    } catch {
-      keys = [...L.FALLBACK_KEY_DENYLIST]
-    }
+  it('redacts every key of the logger-v1 deny-list (single source), case-insensitively and nested', () => {
+    // The deny-list is single-sourced from FALLBACK_KEY_DENYLIST: it feeds both
+    // the native koffi engine config and the fail-closed fallback mask.
+    const keys: string[] = [...L.FALLBACK_KEY_DENYLIST]
     expect(keys.length).toBeGreaterThanOrEqual(10)
     const fields: Record<string, unknown> = {}
     for (const k of keys) fields[k] = `secret-${k}`
