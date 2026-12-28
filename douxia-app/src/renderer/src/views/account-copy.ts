@@ -70,11 +70,25 @@ export type AccountCardProviderProbe =
   | { kind: 'unreachable' }
   | { kind: 'unknown' }
 
+/** Renderer-safe mirror of the main process's bounded device-identity reason. */
+export type AccountCardDeviceIdentityReason =
+  | 'keychain_unavailable'
+  | 'sdk_unavailable'
+  | 'app_not_provisioned'
+  | 'none'
+
+export interface AccountCardDeviceIdentity {
+  available: boolean
+  reason: AccountCardDeviceIdentityReason
+}
+
 export interface AccountCardCopyInput {
   accountStatus: AccountCardAccount
   licenseStatus: AccountCardLicense | null
   providerProbe: AccountCardProviderProbe | null
   failedProviders: Array<'github' | 'wechat'>
+  /** SDK device-identity availability — never inferred from the orphaned settings blob. */
+  deviceIdentity: AccountCardDeviceIdentity | null
 }
 
 /** Which action entries the current identity / license state may show. */
@@ -105,6 +119,8 @@ export interface AccountCardCopy {
   licensePanel: AccountCardLicensePanel
   /** One line explaining why sign-in entries are unavailable (or null). */
   hint: string | null
+  /** Actionable Chinese recovery copy for a degraded device-identity state (or null). */
+  diagnostic: string | null
 }
 
 /** ISO-8601 → `YYYY-MM-DD` in the user's local zone (raw value if unparseable). */
@@ -188,15 +204,30 @@ function licenseRow(license: AccountCardLicense | null): AccountCardRow {
   return { ...base, value, tone }
 }
 
-function deviceRow(account: AccountCardAccount, license: AccountCardLicense | null): AccountCardRow {
-  const registered = account.registered === true || license?.verified === true
-  return {
-    key: 'device',
-    label: '设备',
-    value: registered ? '已登记' : '未连接',
-    tone: 'info',
-    badge: false,
+/** True when the keychain/SDK error makes license verification impossible. */
+function identityBlocked(deviceIdentity: AccountCardDeviceIdentity | null): boolean {
+  return (
+    deviceIdentity?.reason === 'keychain_unavailable' ||
+    deviceIdentity?.reason === 'sdk_unavailable'
+  )
+}
+
+function deviceRow(deviceIdentity: AccountCardDeviceIdentity | null): AccountCardRow {
+  const base = { key: 'device' as const, label: '设备', tone: 'info' as const, badge: false }
+  if (deviceIdentity?.available) return { ...base, value: '已登记' }
+  return { ...base, value: identityBlocked(deviceIdentity) ? '未登记/不可用' : '未连接' }
+}
+
+/** Actionable recovery copy when a broken identity backend blocks license verification. */
+function diagnosticFor(
+  license: AccountCardLicense | null,
+  deviceIdentity: AccountCardDeviceIdentity | null,
+): string | null {
+  const licenseMissing = !license || license.status === 'none'
+  if (licenseMissing && identityBlocked(deviceIdentity)) {
+    return '本机设备凭据无法读取，许可暂无法校验。请更新或重新安装豆匣至与锁定 SDK 匹配的版本后点击「刷新」；请勿重复兑换已使用的激活码。'
   }
+  return null
 }
 
 function accountRow(account: AccountCardAccount): AccountCardRow {
@@ -252,10 +283,12 @@ export function buildAccountCardCopy(input: AccountCardCopyInput): AccountCardCo
   const nickname = signedIn ? nonBlank(account.nickname) : null
   const email = signedIn ? nonBlank(account.email) : null
 
+  const blocked = identityBlocked(input.deviceIdentity)
+  const diagnostic = diagnosticFor(license, input.deviceIdentity)
   const rows: AccountCardRow[] = [
     authorizationServiceRow(input.providerProbe),
     licenseRow(input.licenseStatus),
-    deviceRow(account, input.licenseStatus),
+    deviceRow(input.deviceIdentity),
     accountRow(account),
     signInRow(account),
   ]
@@ -276,15 +309,18 @@ export function buildAccountCardCopy(input: AccountCardCopyInput): AccountCardCo
       signInEntries: account.type !== 'oauth',
       upgrade: account.type === 'anonymous',
       signOut: account.type === 'oauth',
-      activation: license !== null && license.status !== 'active',
+      activation: license !== null && license.status !== 'active' && !blocked,
       licenseManagement: license !== null,
     },
     licensePanel: {
-      label: licenseActive ? '许可维护' : '激活码',
-      hint: licenseActive
-        ? '正式许可已生效，无需再次兑换。'
-        : '离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。',
+      label: licenseActive || diagnostic ? '许可维护' : '激活码',
+      hint: diagnostic
+        ? '请更新或重新安装豆匣至与锁定 SDK 匹配的版本，然后点击「刷新」重新校验许可；已兑换的激活码无需重复兑换。'
+        : licenseActive
+          ? '正式许可已生效，无需再次兑换。'
+          : '离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。',
     },
     hint: hintFor(input, account),
+    diagnostic,
   }
 }
