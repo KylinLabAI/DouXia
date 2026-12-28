@@ -7,6 +7,8 @@
  *
  *  - Binary is resolved BY NAME on $PATH (or a strict `DOUXIA_ZHIXIA_CLI`
  *    override that never silently falls back to PATH), re-resolved per run.
+ *    On Windows, authoritative User/Machine registry PATH entries supplement
+ *    a stale inherited process PATH without hardcoding any install path.
  *  - Prompts are delivered via stdin only (never argv) and capped at 10 MiB
  *    BEFORE any spawn (fatal, no partial child work).
  *  - Credentials are staged into KylinKeystore via `--secret-set <agent>` with
@@ -27,7 +29,7 @@
  *    automatically retryable, and missing-binary/config failures are fatal.
  */
 
-import { spawn } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import { accessSync, constants, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -87,11 +89,114 @@ export class ZhixiaError extends Error {
   }
 }
 
+type ZhixiaResolveSource =
+  | 'override'
+  | 'process-env'
+  | 'registry-user'
+  | 'registry-machine'
+  | 'none'
+
+interface ZhixiaPathSource {
+  source: ZhixiaResolveSource
+  dirs: string[]
+}
+
+const WINDOWS_USER_ENV_KEY = 'HKCU\\Environment'
+const WINDOWS_MACHINE_ENV_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'
+const WINDOWS_REGISTRY_TIMEOUT_MS = 5000
+
 function missingBinaryMessage(): string {
-  return (
+  const base =
     '未找到 zhixia 命令行工具。请安装 ZhiXia 并确保 `zhixia --version` 在 PATH 中可用，' +
     `或设置环境变量 ${OVERRIDE_ENV} 指向可执行的 zhixia 文件。`
-  )
+  return process.platform === 'win32'
+    ? base +
+      ' Windows 下若已安装但仍找不到，可能是当前进程继承了安装前的旧 PATH；' +
+      '请注销并重新登录后重新启动豆匣，' +
+      `或将 ${OVERRIDE_ENV} 指向已安装的 zhixia.exe。`
+    : base
+}
+
+/** Expand `%VAR%` references from the OS environment (case-insensitive on Windows). Unknown tokens stay verbatim. */
+export function expandWindowsPathVars(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  const byLower = new Map<string, string>()
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined) byLower.set(k.toLowerCase(), v)
+  }
+  return value.replace(/%([^%]+)%/g, (token, name: string) => byLower.get(name.toLowerCase()) ?? token)
+}
+
+/** System32 `reg.exe` — never resolve a bare name that could be hijacked via cwd/PATH (§1.8). */
+export function windowsRegExe(): string {
+  const root = process.env.SystemRoot || process.env.windir
+  if (!root) return ''
+  const candidate = join(root, 'System32', 'reg.exe')
+  try {
+    accessSync(candidate, constants.X_OK)
+    return candidate
+  } catch {
+    return ''
+  }
+}
+
+/** Read-only Windows registry PATH query; returns '' on any non-Windows host or failure. */
+export function readWindowsRegistryPath(key: string): string {
+  if (process.platform !== 'win32') return ''
+  const reg = windowsRegExe()
+  if (!reg) return ''
+  try {
+    const output = execFileSync(reg, ['query', key, '/v', 'PATH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: WINDOWS_REGISTRY_TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    const line = String(output).split(/\r?\n/).find((l) => /^\s*PATH\s+REG_(?:EXPAND_)?SZ\s+/i.test(l))
+    if (!line) return ''
+    return line.replace(/^\s*PATH\s+REG_(?:EXPAND_)?SZ\s+/i, '').trim()
+  } catch {
+    return ''
+  }
+}
+
+function normalizeWindowsPathDir(dir: string): string {
+  return dir.trim().replace(/^"|"$/g, '').replace(/[\\/]+$/, '').toLowerCase()
+}
+
+/** Windows-only registry PATH sources (User, then Machine), excluding process PATH entries. */
+function windowsRegistrySources(): ZhixiaPathSource[] {
+  const seen = new Set((process.env.PATH || '').split(';')
+    .filter(Boolean).map(normalizeWindowsPathDir))
+  const sources: ZhixiaPathSource[] = []
+  for (const [source, key] of [
+    ['registry-user', WINDOWS_USER_ENV_KEY],
+    ['registry-machine', WINDOWS_MACHINE_ENV_KEY]
+  ] as const) {
+    const raw = readWindowsRegistryPath(key)
+    if (!raw) continue
+    const dirs = expandWindowsPathVars(raw)
+      .split(';')
+      .map((d) => d.trim().replace(/^"|"$/g, ''))
+      .filter((d) => {
+        if (!d) return false
+        const norm = normalizeWindowsPathDir(d)
+        if (seen.has(norm)) return false
+        seen.add(norm)
+        return true
+      })
+    sources.push({ source, dirs })
+  }
+  return sources
+}
+
+/** Bounded resolve diagnostic — source, candidate count and resolved path only, never PATH/env contents. */
+function logResolve(source: ZhixiaResolveSource, candidates: number, path?: string): void {
+  L_info('zhixia', '[zhixia] resolve', {
+    source,
+    candidates,
+    found: !!path,
+    path: path ?? ''
+  })
 }
 
 /**
@@ -102,28 +207,49 @@ export function resolveZhixiaBinary(): string {
   const override = process.env[OVERRIDE_ENV]
   if (override && override.trim() !== '') {
     // Strict override: invalid value → not found (config errors must not be
-    // masked by whatever happens to sit on PATH).
+    // masked by whatever happens to sit on PATH or in the registry).
     try {
       accessSync(override, constants.X_OK)
+      logResolve('override', 1, override)
       return override
     } catch {
+      logResolve('none', 1)
       throw new ZhixiaError('missing_binary', missingBinaryMessage())
     }
   }
-  const dirs = (process.env.PATH || '').split(process.platform === 'win32' ? ';' : ':')
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
-  for (const dir of dirs) {
-    if (!dir) continue
-    for (const ext of exts) {
-      const candidate = join(dir, `zhixia${ext}`)
-      try {
-        accessSync(candidate, constants.X_OK)
-        return candidate
-      } catch {
-        // keep scanning
+  const win32 = process.platform === 'win32'
+  const exts = win32 ? ['.exe', '.cmd', '.bat', ''] : ['']
+  let candidates = 0
+  const scan = (source: ZhixiaResolveSource, dirs: string[]): string | undefined => {
+    for (const dir of dirs) {
+      if (!dir) continue
+      for (const ext of exts) {
+        const candidate = join(dir, `zhixia${ext}`)
+        candidates++
+        try {
+          accessSync(candidate, constants.X_OK)
+          logResolve(source, candidates, candidate)
+          return candidate
+        } catch {
+          // keep scanning
+        }
       }
     }
+    return undefined
   }
+
+  const processDirs = (process.env.PATH || '').split(win32 ? ';' : ':')
+  const onPath = scan('process-env', processDirs)
+  if (onPath) return onPath
+
+  // TODO-046: consult authoritative registry PATH only when name-on-PATH fails.
+  if (win32) {
+    for (const { source, dirs } of windowsRegistrySources()) {
+      const fromRegistry = scan(source, dirs)
+      if (fromRegistry) return fromRegistry
+    }
+  }
+  logResolve('none', candidates)
   throw new ZhixiaError('missing_binary', missingBinaryMessage())
 }
 
