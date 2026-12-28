@@ -81,8 +81,8 @@ arguments, then shells out to the app's own tooling in `douxia-app/`. The tables
 
 | Phase | Subcommand | Commands executed in `douxia-app/` |
 |---|---|---|
-| dev | `build.py dev` | `DEV_PLAN.prepare` (`ensure_dev_dependencies`: validates the launch dependency health, runs `npm ci` in `douxia-app/` when unhealthy, or fails under `--no-install`) → `DEV_PLAN` build steps (none: `npm run dev` compiles on the fly) → launches `npm run dev` in `douxia-app/`; the app runs in the foreground and Ctrl-C stops it |
-| build | `build.py build` | `_consume_kylin_sdk()` → `npm ci` → `npm run build` → `npx electron-rebuild --arch <arch>` → `npx electron-builder --mac --config --publish=never --<arch>` (Windows: `--win`), then `_stage()` copies installers into `build/<p>/<c>/pkg` |
+| dev | `build.py dev` | `DEV_PLAN.prepare` (`ensure_dev_dependencies`: `ensure_pinned_lianxia_sdk()` preflight, then validates the launch dependency health, runs `npm ci` in `douxia-app/` when unhealthy, or fails under `--no-install`) → `DEV_PLAN` build steps (none: `npm run dev` compiles on the fly) → launches `npm run dev` in `douxia-app/`; the app runs in the foreground and Ctrl-C stops it |
+| build | `build.py build` | `ensure_pinned_lianxia_sdk()` → `_consume_kylin_sdk()` → `npm ci` → `npm run build` → `npx electron-rebuild --arch <arch>` → `npx electron-builder --mac --config --publish=never --<arch>` (Windows: `--win`), then `_stage()` copies installers into `build/<p>/<c>/pkg` |
 | test | `build.py test` | `npm run lint` → `npm run typecheck` → `npm run test:unit` → `npm run test:ipc` (`xvfb-run -a`-wrapped when available, since the Electron main process needs an X server on Linux) → `npm run test:e2e` (under `xvfb-run` on Linux; natively in silent mode on macOS / Windows) |
 
 `clean` / `package` / `publish` do no app compilation: they move or delete files under
@@ -111,6 +111,14 @@ launches the app in the foreground.
   and the ready banner; `--no-install` fails closed on the same state, naming the app
   directory, missing items, and repair command. A healthy tree skips installation.
   `test` does not install (CI provisions it with its own `npm ci` step before `build.py test`).
+- `dev` and `build` run `ensure_pinned_lianxia_sdk()` before Electron starts: it compares
+  `kylinartifacts.json` / `kylinartifacts.lock` (version + `ts-any` sha256) with
+  `douxia-app/vendor/lianxia` and `douxia-app/node_modules/@lianxia/sdk/package.json`. On mismatch
+  it tries `python3 scripts/pull-lianxia.py` (offline verified local-store relink + `materialize-lianxia.mjs`),
+  then fails closed with the expected/observed versions and the exact restore command if the pinned
+  SDK still cannot be proven. `--no-sdk` explicitly skips the preflight; `--no-install`,
+  `--skip-install` and `KYLINARTIFACTS_SKIP_PULL=1` prevent the restore attempt and fail closed on a
+  mismatch instead of silently degrading. `--dry-run` prints the preflight without touching the tree.
 - The script never uses `npm install` — only `npm ci`.
 
 ### Dry-run semantics

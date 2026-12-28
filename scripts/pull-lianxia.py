@@ -210,76 +210,96 @@ def _dev_override_active(kyart):
     return any(line.startswith(PRODUCT + " ") for line in out.splitlines())
 
 
-def _ci_fast_link(kyart):
-    """CI fast path: link the declared version straight from the machine store.
+def _machine_store_root():
+    """The machine store root used by kyart (same resolution as its own CLI)."""
+    configured = os.environ.get("KYLIN_ARTIFACTS_STORE")
+    if configured:
+        return Path(os.path.abspath(os.path.expanduser(configured)))
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local")
+        return Path(base, "kylin", "kylinartifacts-store")
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return Path(base, "kylin", "kylinartifacts-store")
 
-    When CI is detected and the declared lianxia version is already materialized
-    in the machine store, symlink vendor/lianxia directly and skip kyart
-    entirely. The store slot was sha256-verified when kyart materialized it; the
-    alternative path (frozen install) re-queries the remote index and downloads
-    assets through `gh`, which stalls indefinitely on a rate-limited or
-    access-restricted GitHub route (observed 25-minute hangs on the mac agent,
-    and 404s for identities the private repo is not visible to). A CI build
-    needs a verified link, not kyart's dev-loop bookkeeping. Returns True when
-    the link was created.
+
+def _remove_vendor_link(link_path):
+    """Remove an existing symlink / Windows junction link-safely (never follow a junction)."""
+    link_path = Path(link_path)
+    junction = (os.name == "nt" and link_path.is_dir()
+                and os.path.normcase(os.path.realpath(link_path))
+                != os.path.normcase(os.path.abspath(link_path)))
+    if os.path.islink(link_path) or junction:
+        os.unlink(link_path)
+    elif link_path.is_file():
+        link_path.unlink()
+    elif link_path.exists():
+        shutil.rmtree(link_path)
+
+
+def _verified_local_store_link():
+    """Relink vendor/lianxia from the local sha256-verified store slot, offline.
+
+    Available to both CI and the normal dev loop (no `CI` gate, no kyart on PATH):
+    the store slot was sha256-verified when kyart materialized it, and the
+    committed lock proves the expected hash. Fail closed on any mismatch rather
+    than linking an unverified slot. Returns True when the link was created.
     """
-    if not os.environ.get("CI", "").strip():
-        return False
     try:
-        sys.path.insert(0, str(Path(kyart).parent))
-        import dedup  # the kyart checkout's own module — reuse its store model
-        manifest = dedup.load_manifest(REPO_ROOT)
-        version = None
-        for dep in manifest.get("dependencies", []):
-            if dep.get("product") == PRODUCT:
-                version = dep.get("version")
-                break
-        if not version:
-            log("CI fast path: %s not declared in the manifest" % PRODUCT)
+        manifest = _load_json(REPO_ROOT / "kylinartifacts.json") or {}
+        version = next((str(d.get("version") or "") for d in manifest.get("dependencies", [])
+                        if isinstance(d, dict) and d.get("product") == PRODUCT), "")
+        lock = _load_json(REPO_ROOT / "kylinartifacts.lock") or {}
+        locked = next((d for d in lock.get("dependencies", [])
+                       if isinstance(d, dict) and d.get("product") == PRODUCT), None)
+        if not version or not locked or str(locked.get("version") or "") != version:
+            log("local store relink: manifest/lock version mismatch")
             return False
-        entry = Path(dedup.entry_dir(dedup.store_root(), PRODUCT, version))
+        proof = (locked.get("platforms") or {}).get(PLATFORM) or {}
+        expected_sha = str(proof.get("sha256") or "").lower()
+        slots = list(proof.get("slots") or [])
+        store_entry = str(locked.get("store_entry") or "store/%s/%s" % (PRODUCT, version))
+        parts = [p for p in store_entry.replace("\\", "/").split("/") if p]
+        if not expected_sha or parts != ["store", PRODUCT, version]:
+            log("local store relink: missing proof or malformed store_entry")
+            return False
+        entry = _machine_store_root().joinpath(*parts)
         # The ts binding materializes under <entry>/ts — npm consumes
         # douxia-app/vendor/lianxia/ts.
         if not (entry / "ts" / "package.json").is_file():
-            log("CI fast path: store slot missing ts package (%s) — falling back to kyart" % entry)
+            log("local store relink: store slot missing ts package (%s)" % entry)
             return False
-        # Fail-closed integrity check: the store records the sha256 of the artifact
-        # it materialized; it must match the sha256 the committed lock pins. A
-        # mismatch means the machine store holds different bytes than CI expects —
-        # do not link it, fall back to kyart (which re-verifies from the remote).
-        lock = _load_json(REPO_ROOT / "kylinartifacts.lock")
-        expected = (lock or {}).get("dependencies") or []
-        expected_sha = None
-        for dep in expected:
-            if dep.get("product") == PRODUCT:
-                expected_sha = (dep.get("platforms") or {}).get(PLATFORM, {}).get("sha256")
-                break
         record = _load_json(entry / ".kyart-store.json")
-        actual_sha = (((record or {}).get("slots") or {}).get(PLATFORM) or {}).get("sha256")
-        if not expected_sha or not actual_sha or expected_sha != actual_sha:
-            log("CI fast path: sha256 mismatch/unknown for %s@%s "
-                "(lock=%s store=%s) — falling back to kyart"
+        actual_sha = str((((record or {}).get("slots") or {}).get(PLATFORM) or {}).get("sha256") or "").lower()
+        if actual_sha != expected_sha:
+            log("local store relink: sha256 mismatch/unknown for %s@%s "
+                "(lock=%s store=%s) — refusing to link"
                 % (PRODUCT, version, expected_sha, actual_sha))
             return False
+        missing_bytes = [slot for slot in slots if not _slot_present(entry, slot)]
+        if missing_bytes:
+            log("local store relink: store bytes missing for slot(s) %s" % ", ".join(missing_bytes))
+            return False
         LINK_DIR.parent.mkdir(parents=True, exist_ok=True)
-        if LINK_DIR.is_symlink() or LINK_DIR.is_file():
-            LINK_DIR.unlink()
-        elif LINK_DIR.exists():
-            shutil.rmtree(LINK_DIR)
+        _remove_vendor_link(LINK_DIR)
         if os.name == "nt":
             # Windows symlinks need privileges; a junction is what kyart itself uses.
             result = subprocess.run(["cmd", "/c", "mklink", "/J", str(LINK_DIR), str(entry)],
                                     capture_output=True, text=True, check=False)
             if result.returncode != 0:
-                log("CI fast path: mklink failed: %s" % (result.stderr or "").strip())
+                log("local store relink: mklink failed: %s" % (result.stderr or "").strip())
                 return False
         else:
             os.symlink(entry, LINK_DIR)
-    except Exception as exc:  # any store/tooling drift must not break the CI pull
-        log("CI fast path failed (%s) — falling back to kyart" % exc)
+    except Exception as exc:  # any store/tooling drift must fall back to kyart
+        log("local store relink failed (%s)" % exc)
         return False
-    log("CI fast path: %s -> %s (pre-verified store slot, no remote query)" % (LINK_DIR, entry))
+    log("local store relink: %s -> %s (sha256-verified, no remote query)" % (LINK_DIR, entry))
     return True
+
+
+def _ci_fast_link(kyart):
+    """Backward-compatible alias for the CI fast path (now usable in dev too)."""
+    return _verified_local_store_link()
 
 
 def _slot_language(slot):
@@ -389,15 +409,7 @@ def dependency_readiness(repo_root):
     sha = str(proof.get("sha256") or "").lower()
     if not sha:
         return False, "%s: the locked proof carries no sha256" % product
-    configured_store = os.environ.get("KYLIN_ARTIFACTS_STORE")
-    if configured_store:
-        store = Path(os.path.abspath(os.path.expanduser(configured_store)))
-    elif os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        store = Path(base, "kylin", "kylinartifacts-store")
-    else:
-        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-        store = Path(base, "kylin", "kylinartifacts-store")
+    store = _machine_store_root()
     store_entry = str(entry.get("store_entry") or "store/%s/%s" % (product, version))
     parts = [p for p in store_entry.replace("\\", "/").split("/") if p]
     if parts != ["store", product, version]:
@@ -463,13 +475,15 @@ def main():
         if action == "skip":
             log("==> kyart install skipped (%s)" % reason)
             return
+        # Verified local-store relink: works in CI and the normal dev loop without
+        # kyart on PATH or any remote query. Explicit `--dev` / `--version` bypass
+        # it — they are user intent, not a cached release restore.
+        if _verified_local_store_link():
+            if not _materialize_sdk():
+                sys.exit("error: verified store link created but node_modules/@lianxia/sdk "
+                         "materialization failed; run `node scripts/materialize-lianxia.mjs`")
+            return
     kyart = resolve_kyart(args.kylinartifacts_dir)
-
-    # CI fast path: a pre-verified store slot needs no kyart run at all. Explicit
-    # `--dev` / `--version` must bypass it — they are user intent, not a cached
-    # release restore.
-    if not args.dev and not args.version and _ci_fast_link(kyart):
-        return
 
     # Same-host co-dev loop. Instead of
     # installing the released artifact from the remote, link vendor/lianxia to the
