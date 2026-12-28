@@ -580,6 +580,7 @@ def _bake_lianxia_defaults():
 
 
 def _build_electron(platform_slug, root, version):
+    ensure_pinned_lianxia_sdk()
     if NO_SDK:
         log("  skip KylinMask SDK consumption (--no-sdk)")
     else:
@@ -670,6 +671,100 @@ def missing_dev_dependency_items():
             if not (path.is_dir() if is_directory else path.is_file())]
 
 
+LIANXIA_PRODUCT = "lianxia"
+LIANXIA_PLATFORM = "ts-any"
+LIANXIA_RESTORE_HINT = "python3 scripts/pull-lianxia.py && node scripts/materialize-lianxia.mjs"
+
+
+def _read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _lianxia_store_root():
+    configured = os.environ.get("KYLIN_ARTIFACTS_STORE", "").strip()
+    if configured:
+        return Path(os.path.abspath(os.path.expanduser(configured)))
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData/Local")
+        return Path(base, "kylin", "kylinartifacts-store")
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base, "kylin", "kylinartifacts-store")
+
+
+def _lianxia_sdk_mismatch():
+    """Return (expected, observed, reason) when dev/build would load a stale SDK, else None."""
+    manifest = _read_json(REPO_ROOT / "kylinartifacts.json") or {}
+    lock = _read_json(REPO_ROOT / "kylinartifacts.lock") or {}
+    declared = next((d for d in manifest.get("dependencies", [])
+                     if isinstance(d, dict) and d.get("product") == LIANXIA_PRODUCT), None)
+    locked = next((d for d in lock.get("dependencies", [])
+                   if isinstance(d, dict) and d.get("product") == LIANXIA_PRODUCT), None)
+    expected = str((declared or {}).get("version") or (locked or {}).get("version") or "")
+    if not expected or (declared or {}).get("version") != (locked or {}).get("version"):
+        return expected, None, "manifest/lock version drift"
+    proof = ((locked or {}).get("platforms") or {}).get(LIANXIA_PLATFORM) or {}
+    expected_sha = str(proof.get("sha256") or "").lower()
+    if not expected_sha:
+        return expected, None, "lock has no %s sha256" % LIANXIA_PLATFORM
+    pkg = REPO_ROOT / APP_DIR / "node_modules" / "@lianxia" / "sdk" / "package.json"
+    data = _read_json(pkg) if pkg.is_file() else None
+    observed = str((data or {}).get("version") or "") if isinstance(data, dict) else None
+    if observed != expected.lstrip("v"):
+        return expected, observed, "installed @lianxia/sdk version mismatch"
+    raw_link = str((declared or {}).get("link") or (locked or {}).get("link")
+                   or ("douxia-app/vendor/" + LIANXIA_PRODUCT))
+    link = Path(raw_link)
+    if not link.is_absolute():
+        link = REPO_ROOT / link
+    store_root = _lianxia_store_root()
+    entry = store_root / "store" / LIANXIA_PRODUCT / expected
+    parts = [p for p in str((locked or {}).get("store_entry") or "").replace("\\", "/").split("/") if p]
+    if len(parts) == 3 and parts[0] == "store":
+        entry = store_root.joinpath(*parts)
+    if not os.path.lexists(link):
+        return expected, observed, "vendor link missing"
+    if os.path.normcase(os.path.realpath(link)) != os.path.normcase(os.path.realpath(entry)):
+        return expected, observed, "vendor link points at a different store slot"
+    record = _read_json(entry / ".kyart-store.json") or {}
+    actual_sha = str((((record.get("slots") or {}).get(LIANXIA_PLATFORM) or {}).get("sha256") or "")).lower()
+    if actual_sha != expected_sha:
+        return expected, observed, "store sha256 mismatch"
+    return None
+
+
+def ensure_pinned_lianxia_sdk():
+    """Fail closed if dev/build would load a stale @lianxia/sdk (TODO-048)."""
+    if NO_SDK:
+        log("  --no-sdk: skipping LianXia SDK version preflight")
+        return
+    if DRY_RUN:
+        log("  [dry-run] would preflight @lianxia/sdk against kylinartifacts.json + kylinartifacts.lock")
+        return
+    mismatch = _lianxia_sdk_mismatch()
+    if mismatch is None:
+        return
+    expected, observed, reason = mismatch
+    log("  LianXia SDK preflight: %s (expected %s, observed %s)"
+        % (reason, expected, observed or "missing"))
+    if (SKIP_INSTALL or NO_INSTALL
+            or os.environ.get("KYLINARTIFACTS_SKIP_PULL", "").strip()):
+        fail("LianXia SDK version mismatch: expected %s, observed %s (%s). "
+             "Restore with `%s` (or unset KYLINARTIFACTS_SKIP_PULL / --no-install / --no-sdk)."
+             % (expected, observed or "missing", reason, LIANXIA_RESTORE_HINT))
+    code = run([sys.executable, "-B", str(REPO_ROOT / "scripts" / "pull-lianxia.py")],
+               cwd=str(REPO_ROOT), check=False)
+    if code != 0:
+        fail("LianXia SDK restore failed (exit %d): expected %s, observed %s. Run `%s`."
+             % (code, expected, observed or "missing", LIANXIA_RESTORE_HINT))
+    still = _lianxia_sdk_mismatch()
+    if still is not None:
+        fail("LianXia SDK version mismatch after restore: expected %s, observed %s (%s). "
+             "Run `%s`." % (still[0], still[1] or "missing", still[2], LIANXIA_RESTORE_HINT))
+
+
 def ensure_dev_dependencies(root=None, platform_slug=None, config=None):
     """Provision the app's locked Node dependencies before the dev launch.
 
@@ -677,6 +772,7 @@ def ensure_dev_dependencies(root=None, platform_slug=None, config=None):
     before any build step or ready banner. The legacy `run_step('dev')` path
     calls the same helper, so both dev entries share one fail-closed gate.
     """
+    ensure_pinned_lianxia_sdk()
     app = REPO_ROOT / APP_DIR
     missing = missing_dev_dependency_items()
     if not missing:
@@ -906,6 +1002,7 @@ def cmd_dev(args):
     if prepare is not None:
         log("  prepare: %s" % getattr(prepare, "__name__", "hook"))
         if DRY_RUN:
+            ensure_pinned_lianxia_sdk()
             if missing_dev_dependency_items():
                 log("  [dry-run] would run: npm ci (cwd: %s)" % APP_DIR)
             else:

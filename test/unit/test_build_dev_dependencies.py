@@ -3,6 +3,8 @@
 
 import importlib.util
 import io
+import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -36,6 +38,13 @@ class DevDependencyProvisioningTest(unittest.TestCase):
         self.build.APP_DIR = "douxia-app"
         self.build.DRY_RUN = False
         self.build.NO_INSTALL = False
+        self.build.NO_SDK = False
+        self.build.SKIP_INSTALL = False
+        env_patcher = patch.dict(os.environ, {"KYLIN_ARTIFACTS_STORE": str(self.repo / "store"),
+                                              "KYLINARTIFACTS_SKIP_PULL": ""})
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+        self._create_pinned_sdk_tree()
         self.lines = []
         self.build.log = self.lines.append
         self.calls = []
@@ -64,6 +73,33 @@ class DevDependencyProvisioningTest(unittest.TestCase):
     def output(self):
         return "\n".join(self.lines)
 
+    def _create_pinned_sdk_tree(self):
+        """Healthy pinned @lianxia/sdk tree so the dev preflight passes."""
+        sha = "c0042417cde61620e0786dc5506737853449e825614c80afce5a179d25f88391"
+        version = "v0.1.15"
+        (self.repo / "kylinartifacts.json").write_text(json.dumps({
+            "dependencies": [{"product": "lianxia", "version": version,
+                              "link": "douxia-app/vendor/lianxia"}],
+        }), encoding="utf-8")
+        (self.repo / "kylinartifacts.lock").write_text(json.dumps({
+            "dependencies": [{"product": "lianxia", "version": version,
+                              "link": "douxia-app/vendor/lianxia",
+                              "store_entry": "store/lianxia/" + version,
+                              "platforms": {"ts-any": {"sha256": sha, "slots": ["ts-any"]}}}],
+        }), encoding="utf-8")
+        entry = self.repo / "store" / "store" / "lianxia" / version
+        (entry / "ts").mkdir(parents=True, exist_ok=True)
+        (entry / "ts" / "package.json").write_text(json.dumps({"version": "0.1.15"}), encoding="utf-8")
+        (entry / ".kyart-store.json").write_text(json.dumps({"slots": {"ts-any": {"sha256": sha}}}), encoding="utf-8")
+        link = self.app / "vendor" / "lianxia"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(link):
+            os.unlink(link)
+        os.symlink(entry, link, target_is_directory=True)
+        pkg = self.app / "node_modules" / "@lianxia" / "sdk" / "package.json"
+        pkg.parent.mkdir(parents=True, exist_ok=True)
+        pkg.write_text(json.dumps({"version": "0.1.15"}), encoding="utf-8")
+
     def create_healthy_dependency_tree(self, host):
         node_modules = self.app / "node_modules"
         if node_modules.exists():
@@ -73,6 +109,7 @@ class DevDependencyProvisioningTest(unittest.TestCase):
         (node_modules / ".package-lock.json").write_text("{}", encoding="utf-8")
         shim = "electron-vite.cmd" if host == "windows" else "electron-vite"
         (node_modules / ".bin" / shim).write_text("", encoding="utf-8")
+        self._create_pinned_sdk_tree()
 
     def create_playwright_only_dependency_tree(self):
         (self.app / "node_modules" / "@playwright" / "test").mkdir(parents=True)
