@@ -281,6 +281,7 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.invoke('lianxia:oauth-callback', provider, code, state),
     logout: () => ipcRenderer.invoke('lianxia:logout'),
     licenseStatus: () => ipcRenderer.invoke('lianxia:license-status'),
+    deviceIdentityStatus: () => ipcRenderer.invoke('lianxia:device-identity-status'),
     licenseRefresh: () => ipcRenderer.invoke('lianxia:license-refresh'),
     licenseActivate: (keyCode: string) => ipcRenderer.invoke('lianxia:license-activate', keyCode),
     // Update lifecycle (main-side state; the renderer never passes paths).

@@ -46,12 +46,15 @@ const AVAILABLE: AccountCardProviderProbe = {
   providers: { github: false, wechat: false },
 }
 
+const HEALTHY_IDENTITY = { available: true, reason: 'none' as const }
+
 function build(over: Partial<AccountCardCopyInput> = {}): ReturnType<typeof buildAccountCardCopy> {
   return buildAccountCardCopy({
     accountStatus: OAUTH,
     licenseStatus: ACTIVE,
     providerProbe: AVAILABLE,
     failedProviders: [],
+    deviceIdentity: HEALTHY_IDENTITY,
     ...over,
   })
 }
@@ -199,14 +202,25 @@ describe('account card — 许可 row', () => {
 })
 
 describe('account card — device / account / sign-in rows', () => {
-  it('derives the device row from registration or a verified license', () => {
+  it('derives the device row from SDK identity availability, not the orphaned blob', () => {
     expect(valueOf(build(), 'device')).toBe('已登记')
     const copy = build({
-      accountStatus: { ...ANON, registered: false },
-      licenseStatus: { ...ACTIVE, verified: false },
+      accountStatus: { ...ANON, registered: true },
+      licenseStatus: { ...ACTIVE, verified: true },
+      deviceIdentity: { available: false, reason: 'keychain_unavailable' },
     })
-    expect(valueOf(copy, 'device')).toBe('未连接')
+    expect(valueOf(copy, 'device')).toBe('未登记/不可用')
     expect(copy.rows[2].badge).toBe(false)
+    expect(valueOf(build({
+      accountStatus: { ...ANON, registered: false },
+      deviceIdentity: { available: false, reason: 'app_not_provisioned' },
+    }), 'device')).toBe('未连接')
+    // Never claim '已登记' from the deprecated blob while identity is unknown.
+    expect(valueOf(build({
+      accountStatus: OAUTH,
+      licenseStatus: ACTIVE,
+      deviceIdentity: null,
+    }), 'device')).toBe('未连接')
   })
 
   it('labels the account type in plain language', () => {
@@ -309,6 +323,49 @@ describe('account card — action gates', () => {
   })
 })
 
+describe('account card — device-identity diagnostic (TODO-047)', () => {
+  const NONE_LICENSE: AccountCardLicense = { ...ACTIVE, status: 'none', allowed: false, verified: false }
+
+  for (const reason of ['keychain_unavailable', 'sdk_unavailable'] as const) {
+    it(`shows honest device state and recovery steps for ${reason} with no license`, () => {
+      const copy = build({ licenseStatus: NONE_LICENSE, deviceIdentity: { available: false, reason } })
+      expect(valueOf(copy, 'device')).toBe('未登记/不可用')
+      expect(valueOf(copy, 'license')).toBe('未获取许可')
+      expect(copy.diagnostic).toContain('本机设备凭据无法读取')
+      expect(copy.diagnostic).toContain('请勿重复兑换已使用的激活码')
+      expect(copy.gates.activation).toBe(false)
+      expect(copy.gates.licenseManagement).toBe(true)
+      expect(copy.licensePanel.label).toBe('许可维护')
+      expect(copy.licensePanel.hint).toContain('刷新')
+      expect(copy.diagnostic).not.toMatch(/Keychain read failed|0x80131047|PasswordVault/i)
+    })
+  }
+
+  it('drops the diagnostic when the license is active or the identity is healthy', () => {
+    const active = build({
+      licenseStatus: ACTIVE,
+      deviceIdentity: { available: false, reason: 'keychain_unavailable' },
+    })
+    expect(active.diagnostic).toBeNull()
+    expect(valueOf(active, 'device')).toBe('未登记/不可用')
+
+    const healthy = build({ licenseStatus: NONE_LICENSE, deviceIdentity: HEALTHY_IDENTITY })
+    expect(healthy.diagnostic).toBeNull()
+    expect(valueOf(healthy, 'device')).toBe('已登记')
+    expect(healthy.gates.activation).toBe(true)
+  })
+
+  it('shows 未连接 without recovery copy when the app is not provisioned', () => {
+    const copy = build({
+      licenseStatus: NONE_LICENSE,
+      deviceIdentity: { available: false, reason: 'app_not_provisioned' },
+    })
+    expect(valueOf(copy, 'device')).toBe('未连接')
+    expect(copy.diagnostic).toBeNull()
+    expect(copy.gates.activation).toBe(true)
+  })
+})
+
 describe('account card — no internal identifiers leak from the copy', () => {
   it('never exposes a UUID, token, platform name or verification jargon', () => {
     const copy = build()
@@ -318,5 +375,16 @@ describe('account card — no internal identifiers leak from the copy', () => {
     expect(serialized).not.toContain('恋匣')
     expect(serialized).not.toContain('验签')
     expect(copy).not.toHaveProperty('accountId')
+
+    const degraded = build({
+      licenseStatus: { ...ACTIVE, status: 'none', allowed: false, verified: false },
+      deviceIdentity: { available: false, reason: 'keychain_unavailable' },
+    })
+    const degradedSerialized = JSON.stringify(degraded)
+    expect(degradedSerialized).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i)
+    expect(degradedSerialized).not.toMatch(/token/i)
+    expect(degradedSerialized).not.toContain('恋匣')
+    expect(degradedSerialized).not.toContain('Keychain read failed')
+    expect(degradedSerialized).not.toContain('PasswordVault')
   })
 })

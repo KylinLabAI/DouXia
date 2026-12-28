@@ -122,6 +122,7 @@ import { isInsideRoot } from './notes/format'
 import { startShareServer, stopShareServer, isShareServerRunning, getShareUrl } from './share-server'
 import { dbPath as defaultDbPath, desktopPath } from './paths'
 import { resolveConfig } from './lianxia/config'
+import { getDeviceIdentityStatus } from './lianxia/session'
 import {
   getDeviceFingerprint,
   osType,
@@ -4713,6 +4714,18 @@ export function registerIpcHandlers(): void {
       return ok(currentLicenseView(licensingStore))
     } catch (err: any) {
       return fail('LIANXIA_ERROR', err.message)
+    }
+  })
+
+  // Bounded, renderer-safe device-identity diagnostic (TODO-047): no raw keychain
+  // errors, PATH contents, credentials or key material ever cross IPC.
+  ipcMain.handle('lianxia:device-identity-status', async () => {
+    try {
+      if (process.env.DOUXIA_E2E === '1') return ok({ available: true, reason: 'none' })
+      const cfg = resolveConfig({ get: getSetting })
+      return ok(await getDeviceIdentityStatus(cfg))
+    } catch {
+      return fail('LIANXIA_ERROR', '设备状态暂不可用')
     }
   })
 

@@ -54,8 +54,29 @@ export interface DeviceFingerprint {
   storageKind: 'keychain' | 'app-data' | 'memory'
 }
 
+/** Bounded, renderer-safe reason for device-identity unavailability (TODO-047). */
+export type DeviceIdentityReason =
+  | 'keychain_unavailable'
+  | 'sdk_unavailable'
+  | 'app_not_provisioned'
+  | 'none'
+
+export interface DeviceIdentityStatus {
+  available: boolean
+  reason: DeviceIdentityReason
+}
+
 let context: SessionContext | null = null
 let contextKey = ''
+let lastDeviceIdentityReason: DeviceIdentityReason = 'none'
+
+const KEYCHAIN_SIGNALS = /keychain|passwordvault|credential|secret service|secitem|kwallet|libsecret/i
+
+/** Map an SDK identity error to a bounded reason without forwarding raw text. */
+export function classifyDeviceIdentityError(err: unknown): Exclude<DeviceIdentityReason, 'none'> {
+  const text = `${err instanceof Error ? err.name : ''} ${err instanceof Error ? err.message : String(err ?? '')}`
+  return KEYCHAIN_SIGNALS.test(text) ? 'keychain_unavailable' : 'sdk_unavailable'
+}
 
 /** Map `process.platform` to the SDK's platform token. */
 export function osType(platform: NodeJS.Platform = process.platform): OsType {
@@ -155,8 +176,9 @@ export function getSessionContext(identity: LianXiaIdentity): SessionContext | n
     } catch {
       /* best-effort release of a partially built context */
     }
+    lastDeviceIdentityReason = classifyDeviceIdentityError(err)
     warn('lianxia', '[lianxia] SDK session unavailable (offline degrade)', {
-      error: err instanceof Error ? err.message : String(err),
+      reason: lastDeviceIdentityReason,
     })
     context = null
     contextKey = ''
@@ -175,6 +197,7 @@ export function resetSessionContext(): void {
   }
   context = null
   contextKey = ''
+  lastDeviceIdentityReason = 'none'
 }
 
 /** Current SDK session snapshot, or `null` before any context exists. */
@@ -203,12 +226,27 @@ export async function getDeviceFingerprint(identity: LianXiaIdentity): Promise<D
   try {
     const record = await ctx.device.getOrCreate()
     const fingerprint = ctx.device.deriveFingerprint({ platform: osType(), deviceSn: record.deviceSn })
+    lastDeviceIdentityReason = 'none'
     return { deviceSn: record.deviceSn, fingerprint, storageKind: record.storageKind }
   } catch (err: unknown) {
+    lastDeviceIdentityReason = classifyDeviceIdentityError(err)
     warn('lianxia', '[lianxia] device identity unavailable (offline degrade)', {
-      error: err instanceof Error ? err.message : String(err),
+      reason: lastDeviceIdentityReason,
     })
     return null
+  }
+}
+
+/** Bounded renderer-safe device-identity status derived from the existing error path. */
+export async function getDeviceIdentityStatus(identity: LianXiaIdentity | null): Promise<DeviceIdentityStatus> {
+  if (!identity || !identity.enabled || !identity.appId || !identity.baseUrl) {
+    return { available: false, reason: 'app_not_provisioned' }
+  }
+  const device = await getDeviceFingerprint(identity)
+  if (device) return { available: true, reason: 'none' }
+  return {
+    available: false,
+    reason: lastDeviceIdentityReason === 'none' ? 'sdk_unavailable' : lastDeviceIdentityReason,
   }
 }
 

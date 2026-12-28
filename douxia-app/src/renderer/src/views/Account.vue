@@ -14,6 +14,13 @@
         </template>
       </div>
       <div v-else class="tip">加载中…</div>
+      <div
+        v-if="accountCard?.diagnostic"
+        class="device-diagnostic"
+        data-testid="account-device-diagnostic"
+      >
+        {{ accountCard.diagnostic }}
+      </div>
     </el-card>
 
     <el-card shadow="never" class="account-section">
@@ -175,7 +182,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { buildAccountCardCopy } from './account-copy'
+import { buildAccountCardCopy, type AccountCardDeviceIdentity } from './account-copy'
 
 // ─── LianXia account & authorization (Phase 2) ─────────────────────
 // Display identity for the 账号状态 card. Never contains a token; the main
@@ -448,6 +455,22 @@ const licenseStatus = ref<{
 const licenseBusy = ref(false)
 const licenseKeyCode = ref('')
 
+// TODO-047: bounded, renderer-safe device-identity status from the main process.
+// The device row and recovery copy derive from this, never from the orphaned
+// `lianxia_device` settings blob or the OAuth provider reachability probe.
+const deviceIdentityStatus = ref<AccountCardDeviceIdentity | null>(null)
+
+async function loadDeviceIdentityStatus() {
+  try {
+    const result = await window.api.lianxia.deviceIdentityStatus()
+    deviceIdentityStatus.value = result.success
+      ? result.data
+      : { available: false, reason: 'none' }
+  } catch {
+    deviceIdentityStatus.value = { available: false, reason: 'none' }
+  }
+}
+
 async function loadLicenseStatus() {
   const result = await window.api.lianxia.licenseStatus()
   if (result.success) licenseStatus.value = result.data
@@ -471,6 +494,7 @@ const accountCard = computed(() => {
     licenseStatus: licenseStatus.value,
     providerProbe: providerProbe.value,
     failedProviders: failedProviders.value,
+    deviceIdentity: deviceIdentityStatus.value,
   })
 })
 
@@ -480,6 +504,7 @@ async function handleRefreshLicense() {
     const res = await window.api.lianxia.licenseRefresh()
     if (res.success) {
       licenseStatus.value = res.data
+      await loadDeviceIdentityStatus()
       ElMessage.success('许可已刷新')
     } else {
       ElMessage.error(res.message || '刷新许可失败')
@@ -522,6 +547,7 @@ onMounted(async () => {
   loadAccountStatus()
   loadProviderCapability()
   loadLicenseStatus()
+  loadDeviceIdentityStatus()
   // Deep-link OAuth completion + startup license refresh push this event;
   // reload the status views without a manual refresh. The provider probe is
   // re-read too, but `providers.ts` still serves its own short-lived cache
@@ -532,6 +558,7 @@ onMounted(async () => {
     loadAccountStatus()
     loadProviderCapability()
     loadLicenseStatus()
+    loadDeviceIdentityStatus()
   })
 })
 </script>
@@ -596,6 +623,12 @@ onMounted(async () => {
 .license-restricted {
   font-size: 12px;
   color: #f56c6c;
+}
+
+.device-diagnostic {
+  margin-top: 12px;
+  font-size: 12px;
+  color: #e6a23c;
 }
 
 .tip {
