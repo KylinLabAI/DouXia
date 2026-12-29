@@ -50,7 +50,7 @@ BINDING_SCOPE = ("douxia-app",)
 CHANNELS = ("kylinartifacts", "github-release", "gitee-release")
 GH_RELEASE_REPO = os.environ.get("GH_RELEASE_REPO", "KylinLabAI/DouXia-App")
 GITEE_OWNER = os.environ.get("GITEE_OWNER", "KylinLab")
-GITEE_RELEASE_REPO = os.environ.get("GITEE_RELEASE_REPO", "DouXia")
+GITEE_RELEASE_REPO = os.environ.get("GITEE_RELEASE_REPO", "DouXia-App")
 GITEE_RELEASE_CLI = REPO_ROOT / "scripts" / "gitee_release.py"
 
 # Runtime switches -- set from args in main(). Kept module-level so the thin

@@ -6,7 +6,7 @@
 # bridge, publishes to KylinArtifacts (the store), then delivers the two DECLARED
 # release channels (config.yaml app.distribution.channels): github-release on
 # `DouXia-App` (external / licensed consumers) and gitee-release on
-# `KylinLab/DouXia` (split volumes — DouXia installers exceed Gitee's 100 MB
+# `KylinLab/DouXia-App` (split volumes — DouXia installers exceed Gitee's 100 MB
 # per-file cap).
 labels: { platform: linux/amd64 }
 depends_on: [ release-macos, release-windows ]
@@ -24,7 +24,7 @@ steps:
       KYLIN_ARTIFACTS_REPO: https://gitee.com/KylinLab/KylinArtifacts.git
       GITHUB_APP_REPO: KylinLabAI/DouXia-App
       GITEE_OWNER: KylinLab
-      GITEE_RELEASE_REPO: DouXia
+      GITEE_RELEASE_REPO: DouXia-App
       GH_TOKEN:
         from_secret: GH_CI_PUBLIC_TOKEN
       GITEE_RELEASE_TOKEN:
@@ -114,7 +114,7 @@ steps:
             --title "$TAG" --notes "$NOTES"
         fi
         echo "OK GitHub release published: https://github.com/$GITHUB_APP_REPO/releases/tag/$TAG"
-      # ── Gitee release on KylinLab/DouXia (declared gitee-release channel) ───
+      # ── Gitee release on KylinLab/DouXia-App (declared gitee-release channel) ───
       - |
         if echo "$TAG" | grep -q -- '-rc'; then
           echo "TAG $TAG is a pre-release — Gitee release skipped (KylinArtifacts only)."
