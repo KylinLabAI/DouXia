@@ -1,4 +1,5 @@
 # .woodpecker/release-windows.yaml
+# skill-contract: app-ci-workflow-creator/1
 #
 # douxia — OFFICIAL RELEASE track: Windows BUILDER.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml),

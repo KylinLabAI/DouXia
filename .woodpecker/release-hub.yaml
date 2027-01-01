@@ -1,4 +1,5 @@
 # .woodpecker/release-hub.yaml
+# skill-contract: app-ci-workflow-creator/1
 #
 # douxia — OFFICIAL RELEASE track: Linux HUB.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
@@ -92,6 +93,13 @@ steps:
       # dev-override state, and verify pins against the remote manifest —
       # before anything is published.
       - python3 scripts/with_git_env.py python3 "$KYLINARTIFACTS_DIR/scripts/kyart.py" guard --dev --remote-check
+      # Skill-contract drift gate (fail-closed): clone the KylinAgents release
+      # skills OUTSIDE the source worktree and verify every generated artifact's
+      # stamp and the applicable static audits before anything is delivered.
+      - rm -rf /tmp/kylinagents
+      - python3 scripts/with_git_env.py git clone --depth 1 https://gitee.com/KylinLab/KylinAgents.git /tmp/kylinagents
+      - python3 /tmp/kylinagents/agents/qa-release-manager/skills/app-release-artifact-gate/scripts/check_skill_contract_drift.py --repo . --skill-root /tmp/kylinagents/agents/qa-release-manager/skills
+      - python3 /tmp/kylinagents/agents/qa-release-manager/skills/app-ci-workflow-creator/scripts/audit_shape_coverage.py --shape ci/repo-shape.json --generated-dir .woodpecker --build-py scripts/build.py --repo .
       - git fetch --tags --quiet 2>/dev/null || true
       - python3 "$SCRIPT" publish --version "$TAG" --strict
       - ls -l build/dist/

@@ -1,4 +1,5 @@
 # .woodpecker/release-macos.yaml
+# skill-contract: app-ci-workflow-creator/1
 #
 # douxia — OFFICIAL RELEASE track: macOS BUILDER.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml),

@@ -1,4 +1,5 @@
 # ci.yml — INTERNAL TEST ENV (pre-release vX.Y.Z-rcN tags only)
+# skill-contract: app-ci-workflow-creator/1
 #
 # Thin orchestration: every step is ONE call to scripts/build.py (Rule 0).
 # Test packages go to KylinArtifacts (internal QA channel) — NEVER a GitHub
@@ -30,6 +31,46 @@ env:
   SCRIPT: scripts/build.py
 
 jobs:
+  # ------------------------------------------------------------------
+  # Skill-contract drift gate: the generated files must stay in step with
+  # the skill contract version. Any stale/hand-edited stamp, or any failing
+  # static audit (platform matrix, target architectures, shape coverage,
+  # binding coverage, channel targets, frozen deps, dev launch, toolchain
+  # wiring), fails CI before any build job spends minutes.
+  # ------------------------------------------------------------------
+  contract-drift:
+    name: Skill-contract drift
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Provision skill audits (KylinAgents checkout outside the worktree)
+        shell: bash
+        run: |
+          git clone --depth 1 \
+            "https://gitee.com/${KYLIN_AGENTS_REPO}.git" "${RUNNER_TEMP}/KylinAgents"
+        env:
+          KYLIN_AGENTS_REPO: ${{ vars.KYLIN_AGENTS_REPO || 'KylinLab/KylinAgents' }}
+      - name: Verify skill-contract stamp and run mandatory audits
+        shell: bash
+        run: |
+          python3 "${RUNNER_TEMP}/KylinAgents/agents/qa-release-manager/skills/app-release-artifact-gate/scripts/check_skill_contract_drift.py" \
+            --repo "$GITHUB_WORKSPACE" \
+            --skill-root "$RUNNER_TEMP/KylinAgents/agents/qa-release-manager/skills"
+      - name: Shape coverage gate (audit_shape_coverage.py)
+        shell: bash
+        run: |
+          python3 "${RUNNER_TEMP}/KylinAgents/agents/qa-release-manager/skills/app-ci-workflow-creator/scripts/audit_shape_coverage.py" \
+            --shape ci/repo-shape.json \
+            --generated-dir .github/workflows \
+            --build-py scripts/build.py \
+            --repo "$GITHUB_WORKSPACE"
+
   # ------------------------------------------------------------------
   # Quality gate: lint + typecheck + unit + e2e are owned by the script's
   # `test` subcommand (xvfb enables the Playwright e2e on Linux).
