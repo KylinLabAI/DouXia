@@ -1,4 +1,5 @@
 # .woodpecker/ci-windows.yaml
+# skill-contract: app-ci-workflow-creator/1
 #
 # douxia — PRE-RELEASE (vX.Y.Z-rcN) track: Windows BUILDER.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml),

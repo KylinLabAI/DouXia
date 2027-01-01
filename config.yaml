@@ -16,6 +16,6 @@ app:
       - github-release
       - gitee-release
   mirror:
-    source: /Users/kylin/dev/KylinLab.OPC/kylin_app/apps/DouXia/config.yaml
-    source_sha256: 93009c1981547f4dd37f92e2ae91a465976784d7e838f329eb028e18d863709f
+    source: C:\Users\kylin\dev\KylinLab.OPC\kylin_app\apps\DouXia\config.yaml
+    source_sha256: eba00c6f3bc0e9b4c7b7d46a7d6e25fec39b64c7b1bf8477f955c1e390f8d051
     body_sha256: 10a6f188b2489ec6058def0f1bc6c3a81a82edc6c1d755bc84015f47790aeb35

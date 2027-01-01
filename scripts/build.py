@@ -25,6 +25,10 @@ import sys
 from pathlib import Path
 
 PRODUCT = "douxia"
+# Skill-contract stamp (drift gate): identifies the generator contract version
+# this script was emitted from. check_skill_contract_drift.py verifies it in CI
+# and fails when a hand edit or stale generated file diverges from the skill.
+SKILL_CONTRACT = "app-release-build-script-creator/2"
 APP_NAME_TITLE = "DouXia"
 APP_DIR = "douxia-app"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -70,13 +74,125 @@ PLATFORM_SLUGS = (
     "android-x64", "android-arm64",
     "ohos-arm64", "wasm32",
 )
-BUILD_STAGE_ONLY = ("wasm32", "ios-sim-x64", "ios-sim-arm64")
+# Shape contract §4 — three target classes (D1 option A), NOT a two-way split.
+# BUILD_TIME_ONLY: directory/matrix only, no package of its own (wasm -> *-any).
+# CI_SLICE_SLUGS: real build outputs, packaged into the isolated slices namespace,
+# consumed by framework aggregation / simulator-emulator E2E cells, never published.
+# `android-x64` is the x86_64 Android emulator slice: its system image follows the
+# host CPU, so an x86_64 host cannot load the device `arm64-v8a` library (Engine §3.2).
+# BUILD_STAGE_ONLY is kept as the union for the pre-existing call sites that must
+# reject these slugs from the PUBLISH asset name; it no longer means "skip package".
+BUILD_TIME_ONLY = ("wasm32",)
+CI_SLICE_SLUGS = ("ios-sim-x64", "ios-sim-arm64", "android-x64")
+BUILD_STAGE_ONLY = BUILD_TIME_ONLY + CI_SLICE_SLUGS
+
+# Engine §3.2 (D-ABI-007): the Android emulator system-image ABI follows the HOST
+# CPU. The single published `android-arm64` AAR therefore carries BOTH JNI ABI
+# directories; `android-x64` is the CI slice that produces the x86_64 library and
+# is folded into that AAR at aggregation. It is never a publish-time asset, never
+# a release-asset <platform> and never a KylinArtifacts slot.
+ANDROID_ABI_DIRS = {"android-arm64": "arm64-v8a", "android-x64": "x86_64"}
+AAR_ABI_DIRS = ("arm64-v8a", "x86_64")
+
+# ── Per-ABI cross-toolchain wiring (ScriptContract §3.5) ─────────────────────────
+# The NDK is a toolchain SOURCE, not a wiring. Every Android row in the matrix
+# must reach its OWN linker/compiler variables through this per-target set form.
+# A single-triple equality gate, or a helper that returns an empty environment
+# when its anchor is absent, silently falls back to the host compiler and is a
+# contract violation — there is no degraded mode.
+ANDROID_PLATFORM_TRIPLES = {
+    "android-arm64": "aarch64-linux-android",
+    "android-x64": "x86_64-linux-android",
+}
+ANDROID_TRIPLES = tuple(ANDROID_PLATFORM_TRIPLES.values())
+ANDROID_NDK_ANCHORS = ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK")
+ANDROID_NDK_API_DEFAULT = "21"
+
+
+def android_ndk_anchor():
+    """Resolve the declared NDK anchor, or fail naming what is missing (§3.5)."""
+    api = os.environ.get("ANDROID_NDK_API", "").strip() or ANDROID_NDK_API_DEFAULT
+    for key in ANDROID_NDK_ANCHORS:
+        value = os.environ.get(key, "").strip()
+        if value:
+            return Path(value), key
+    fail("Android cross build needs one of ANDROID_NDK_HOME / ANDROID_NDK_ROOT / "
+         "ANDROID_NDK: none is set. The toolchain path for API level %s cannot be "
+         "resolved — expected <ndk>/toolchains/llvm/prebuilt/<host>/bin/"
+         "<triple>%s-clang. Export the NDK path in the agent launcher; a "
+         "host-compiler fallback is prohibited (ScriptContract §3.5)" % (api, api))
+
+
+def android_linker_env(target):
+    """Resolve THIS target's wrapper and API level; never return an empty env.
+
+    Membership in ANDROID_TRIPLES — not equality with one triple constant — is
+    what makes a second ABI enter the helper. Every failure names both the
+    toolchain path and the API level, so the missing prerequisite is actionable
+    before any compiler runs.
+    """
+    if target not in ANDROID_TRIPLES:
+        fail("Android target %r has no wiring in ANDROID_TRIPLES %s "
+             "(ScriptContract §3.5: every declared ABI needs its own wiring)"
+             % (target, ", ".join(ANDROID_TRIPLES)))
+    ndk, anchor = android_ndk_anchor()
+    api = os.environ.get("ANDROID_NDK_API", "").strip() or ANDROID_NDK_API_DEFAULT
+    prebuilt = ndk / "toolchains" / "llvm" / "prebuilt"
+    hosts = sorted(prebuilt.glob("*/bin"))
+    if not hosts:
+        fail("Android toolchain incomplete: no <host>/bin under toolchain path %s "
+             "(anchor %s, API level %s); expected the NDK clang wrapper for %s"
+             % (prebuilt, anchor, api, target))
+    bindir = hosts[0]
+    wrapper = None
+    for suffix in ("-clang", "-clang.cmd"):
+        candidate = bindir / ("%s%s%s" % (target, api, suffix))
+        if candidate.is_file():
+            wrapper = candidate
+            break
+    if wrapper is None:
+        fail("Android linker not found: target %s, API level %s, toolchain path %s "
+             "(anchor %s) — expected %s%s-clang; set ANDROID_NDK_API to a level "
+             "this NDK ships" % (target, api, bindir, anchor, target, api))
+    prefix = "CARGO_TARGET_" + target.upper().replace("-", "_")
+    slug = target.replace("-", "_")
+    env = {}
+    env[prefix + "_LINKER"] = str(wrapper)
+    env[prefix + "_AR"] = str(bindir / "llvm-ar")
+    env["CC_" + slug] = str(wrapper)
+    env["CXX_" + slug] = str(wrapper)
+    return env
+
+
+def preflight_cross_toolchains(platform_slug):
+    """Fail closed BEFORE any compiler runs for EVERY declared cross target."""
+    if platform_slug not in ANDROID_PLATFORM_TRIPLES:
+        return
+    for slug, target in ANDROID_PLATFORM_TRIPLES.items():
+        # The guard names the platform/target dimension (B8): an unscoped call
+        # site would make the helper's per-target env writes look global.
+        if slug.startswith("android") and target in ANDROID_TRIPLES:
+            if DRY_RUN:
+                # A dry run performs no compilation; the membership test above is
+                # the static half of §3.5 — the SET covers every declared row.
+                continue
+            android_linker_env(target)
+        else:
+            fail("Android target %r (%s) has no wiring in ANDROID_TRIPLES %s"
+                 % (target, slug, ", ".join(ANDROID_TRIPLES)))
+
+
+def android_aar_abi_dirs():
+    """JNI ABI directories required inside the one published Android AAR."""
+    return tuple(ANDROID_ABI_DIRS[slug]
+                 for slug in ("android-arm64", "android-x64"))
+
 HOST_MATRIX = {
     "darwin": (
         "darwin-arm64", "darwin-x64", "ios-arm64", "ios-sim-arm64", "ios-sim-x64",
         "android-arm64", "android-x64", "linux-arm64", "linux-x64", "wasm32",
     ),
-    "windows": ("windows-x64", "ohos-arm64"),
+    "windows": ("windows-x64", "android-x64", "ohos-arm64"),
     "linux": (
         "linux-x64", "linux-arm64", "android-arm64", "android-x64", "ohos-arm64",
         "wasm32",
@@ -89,8 +205,19 @@ ASSET_NAME_RE = re.compile(
     r"^(?P<product>[a-z0-9]+(?:-[a-z0-9]+)*)"
     r"-(?P<version>v\d+(?:\.\d+)*(?:-rc\d+)?)"
     r"(?:-(?P<language>[a-z][a-z0-9+]*))?"
-    r"-(?P<platform>any|(?:darwin|windows|linux|ios|android|ohos)-(?:x64|arm64))"
+    r"-(?P<platform>any|(?:darwin|windows|linux|ios)-(?:x64|arm64)"
+    r"|android-arm64|ohos-(?:x64|arm64))"
     r"(?P<ext>\.(?:tar\.)?[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)$"
+)
+# CI slice names get their OWN regex (PackageConfig §8.1). It deliberately
+# excludes device slugs such as `android-arm64`: a publish-time target must never
+# masquerade as an emulator slice. The publish-time ASSET_NAME_RE above stays a
+# SEPARATE regex that excludes every slice-only slug (Engine §3.2).
+SLICE_ASSET_NAME_RE = re.compile(
+    r"^[a-z0-9]+(?:-[a-z0-9]+)*"
+    r"-v\d+(?:\.\d+)*(?:-rc\d+)?"
+    r"-(?:ios-sim-(?:arm64|x64)|android-x64)"
+    r"\.slices(?:\.tar\.gz|\.tgz|\.zip)$"
 )
 PLATFORM_RE = re.compile(r"^any|(?:darwin|windows|linux|ios|android|ohos)-(?:x64|arm64)$")
 PRODUCT_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")

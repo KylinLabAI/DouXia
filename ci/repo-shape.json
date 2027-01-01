@@ -1,0 +1,16 @@
+{
+  "evidence": {
+    "client": "douxia-app/package.json:1"
+  },
+  "exemptions": [],
+  "native_sdk_slices": [],
+  "notes": [],
+  "shape": "client",
+  "surfaces": {
+    "bindings": [],
+    "client": true,
+    "sdk_core": false,
+    "server": false
+  },
+  "unknowns": []
+}

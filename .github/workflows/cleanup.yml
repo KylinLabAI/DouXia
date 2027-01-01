@@ -1,3 +1,4 @@
+# skill-contract: app-ci-workflow-creator/1
 name: Auto Cleanup Old Artifacts & Caches
 
 on:

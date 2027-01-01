@@ -1,4 +1,5 @@
 # release.yml — OFFICIAL RELEASE (vX.Y.Z tags, excluding -rc)
+# skill-contract: app-ci-workflow-creator/1
 #
 # Thin caller of scripts/build.py:
 #   python scripts/build.py build   --platform <slug> --lang all --version <tag> --strict
