@@ -16,8 +16,9 @@
  *  - Action gates key off `AccountStatus.type` (the sign-in authority) and
  *    `LicenseStatusView.status` (the license authority) — never `registered`
  *    or "has the user typed a code" — so the card and the form converge.
- *  - `offlineGrace` is surfaced as 「（离线结果）」 because a cached verdict is
- *    weaker evidence than a fresh online check.
+ *  - `offlineGrace` is surfaced as a separate hint line (「（离线结果）」)
+ *    because a cached verdict is weaker evidence than a fresh online check; it
+ *    never overrides the license tone and uses absolute dates only.
  *
  * No Vue / Element Plus / `window.api` / DOM access: this file must stay callable
  * from a plain unit test.
@@ -42,16 +43,18 @@ export type AccountCardKey =
   | 'license'
   | 'device'
   | 'account'
-  | 'sign-in'
-  | 'name'
-  | 'email'
+  | 'identity'
 
 /** Structural account view (the renderer-safe `AccountStatus` shape). */
 export interface AccountCardAccount {
   registered: boolean
   type: 'anonymous' | 'oauth' | null
-  nickname: string | null
+  nickname?: string | null
   email: string | null
+  /** Display-safe profile name when supplied by the account status view. */
+  displayName?: string | null
+  /** Already-masked phone contact (`138****1234`); raw numbers are rejected. */
+  maskedPhone?: string | null
 }
 
 /** Structural license view (the renderer-safe `LicenseStatusView` shape). */
@@ -117,6 +120,8 @@ export interface AccountCardCopy {
   gates: AccountCardGates
   /** License panel wording for the current license state. */
   licensePanel: AccountCardLicensePanel
+  /** Separate offline-result hint line that never changes the license tone. */
+  licenseHint: string | null
   /** One line explaining why sign-in entries are unavailable (or null). */
   hint: string | null
   /** Actionable Chinese recovery copy for a degraded device-identity state (or null). */
@@ -152,6 +157,9 @@ function authorizationServiceRow(probe: AccountCardProviderProbe | null): Accoun
 
 function licenseRow(license: AccountCardLicense | null): AccountCardRow {
   const base = { key: 'license' as const, label: '许可', badge: true }
+  // No completed status yet (loading / IPC failure): keep the neutral gray
+  // state so a slow read never flashes a red "no license" verdict. An explicit
+  // server `none` is the authoritative no-license verdict and renders red.
   if (!license) return { ...base, value: '未获取许可', tone: 'info' }
 
   let value: string
@@ -193,15 +201,21 @@ function licenseRow(license: AccountCardLicense | null): AccountCardRow {
       value = '许可校验失败'
       tone = 'danger'
       break
-    default:
+    case 'none':
       value = '未获取许可'
+      tone = 'danger'
+      break
+    default:
+      value = '状态未知'
       tone = 'info'
   }
 
-  if (license.offlineGrace && (license.status === 'trial' || license.status === 'active')) {
-    return { ...base, value: `${value}（离线结果）`, tone: 'warning' }
-  }
   return { ...base, value, tone }
+}
+
+/** Separate offline-result line; never modifies the license value or tone. */
+function licenseHintFor(license: AccountCardLicense | null): string | null {
+  return license?.offlineGrace ? '（离线结果）' : null
 }
 
 /** True when the keychain/SDK error makes license verification impossible. */
@@ -214,8 +228,8 @@ function identityBlocked(deviceIdentity: AccountCardDeviceIdentity | null): bool
 
 function deviceRow(deviceIdentity: AccountCardDeviceIdentity | null): AccountCardRow {
   const base = { key: 'device' as const, label: '设备', tone: 'info' as const, badge: false }
-  if (deviceIdentity?.available) return { ...base, value: '已登记' }
-  return { ...base, value: identityBlocked(deviceIdentity) ? '未登记/不可用' : '未连接' }
+  if (deviceIdentity?.available) return { ...base, value: '已连接服务' }
+  return { ...base, value: '未连接' }
 }
 
 /** Actionable recovery copy when a broken identity backend blocks license verification. */
@@ -234,26 +248,33 @@ function accountRow(account: AccountCardAccount): AccountCardRow {
   return {
     key: 'account',
     label: '账号',
-    value: account.type === 'oauth' ? '正式账号' : '试用账号',
+    value: account.type === 'oauth' ? '完整账号' : '仅限本机',
     tone: 'info',
     badge: false,
   }
 }
 
-function signInRow(account: AccountCardAccount): AccountCardRow {
-  if (account.type !== 'oauth') {
-    return { key: 'sign-in', label: '登录状态', value: '未登录', tone: 'info', badge: false }
-  }
-  // Prefer the nickname; fall back to the email so the row is never a bare
-  // "已登录" when either display value is known.
-  const who = nonBlank(account.nickname) ?? nonBlank(account.email)
-  return {
-    key: 'sign-in',
-    label: '登录状态',
-    value: who ? `已登录（${who}）` : '已登录',
-    tone: 'info',
-    badge: false,
-  }
+const MASKED_PHONE_SHAPE = /^\d{3}\*{4}\d{4}$/
+
+function safeMaskedPhone(value: string | null | undefined): string | null {
+  const trimmed = nonBlank(value)
+  return trimmed && MASKED_PHONE_SHAPE.test(trimmed) ? trimmed : null
+}
+
+/**
+ * One identity row (desktop contract): display name → email → masked phone.
+ * Only a signed-in account has an identity to show; when no safe value exists
+ * the row is omitted entirely. Raw phone numbers are rejected.
+ */
+function identityRow(account: AccountCardAccount): AccountCardRow | null {
+  if (account.type !== 'oauth') return null
+  const value =
+    nonBlank(account.displayName) ??
+    nonBlank(account.nickname) ??
+    nonBlank(account.email) ??
+    safeMaskedPhone(account.maskedPhone)
+  if (!value) return null
+  return { key: 'identity', label: '身份', value, tone: 'info', badge: false }
 }
 
 function hintFor(input: AccountCardCopyInput, account: AccountCardAccount): string | null {
@@ -271,17 +292,15 @@ function hintFor(input: AccountCardCopyInput, account: AccountCardAccount): stri
 /**
  * Derive the whole Account status card from the renderer-safe views.
  *
- * Row order is fixed: 授权服务 → 许可 → 设备 → 账号 → 登录状态 → 名称 → 邮箱.
- * 名称/邮箱 exist only for a signed-in (`oauth`) account with a non-blank value.
+ * Row order is fixed: 授权服务 → 许可 → 设备 → 账号 → 身份.
+ * 身份 exists only for a signed-in (`oauth`) account with a display-safe value
+ * (display name → email → masked phone); otherwise it is omitted.
  * `gates` / `licensePanel` are derived here too, so the component only reads
  * booleans and strings and every state combination is unit-testable.
  */
 export function buildAccountCardCopy(input: AccountCardCopyInput): AccountCardCopy {
   const { accountStatus: account } = input
   const license = input.licenseStatus
-  const signedIn = account.type === 'oauth'
-  const nickname = signedIn ? nonBlank(account.nickname) : null
-  const email = signedIn ? nonBlank(account.email) : null
 
   const blocked = identityBlocked(input.deviceIdentity)
   const diagnostic = diagnosticFor(license, input.deviceIdentity)
@@ -290,14 +309,9 @@ export function buildAccountCardCopy(input: AccountCardCopyInput): AccountCardCo
     licenseRow(input.licenseStatus),
     deviceRow(input.deviceIdentity),
     accountRow(account),
-    signInRow(account),
   ]
-  if (nickname) {
-    rows.push({ key: 'name', label: '名称', value: nickname, tone: 'info', badge: false })
-  }
-  if (email) {
-    rows.push({ key: 'email', label: '邮箱', value: email, tone: 'info', badge: false })
-  }
+  const identity = identityRow(account)
+  if (identity) rows.push(identity)
 
   // Sign-in state is `type === 'oauth'` (never `registered`: `logout` keeps the
   // anonymous identity by design). The license gate follows `status`; a license
@@ -320,6 +334,7 @@ export function buildAccountCardCopy(input: AccountCardCopyInput): AccountCardCo
           ? '正式许可已生效，无需再次兑换。'
           : '离线时仍可继续使用已验证的许可；许可过期或被吊销后，采集等功能会受限。',
     },
+    licenseHint: licenseHintFor(license),
     hint: hintFor(input, account),
     diagnostic,
   }

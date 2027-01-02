@@ -15,6 +15,13 @@
       </div>
       <div v-else class="tip">加载中…</div>
       <div
+        v-if="accountCard?.licenseHint"
+        class="status-hint"
+        data-testid="license-hint"
+      >
+        {{ accountCard.licenseHint }}
+      </div>
+      <div
         v-if="accountCard?.diagnostic"
         class="device-diagnostic"
         data-testid="account-device-diagnostic"
@@ -137,7 +144,7 @@
           <el-button :disabled="oauthBusy" @click="handleLogout">
             退出登录
           </el-button>
-          <span class="tip">退出后本机仍保留试用记录，下次登录可继续使用。</span>
+          <span class="tip">退出后本机已保存的对话和授权状态保持不变，下次登录可继续使用。</span>
         </el-form-item>
       </el-form>
     </el-card>
@@ -192,6 +199,8 @@ const accountStatus = ref<{
   type: 'anonymous' | 'oauth' | null
   userId: string | null
   nickname: string | null
+  displayName?: string | null
+  maskedPhone?: string | null
   avatarUrl: string | null
   email: string | null
 } | null>(null)
@@ -629,6 +638,12 @@ onMounted(async () => {
   margin-top: 12px;
   font-size: 12px;
   color: #e6a23c;
+}
+
+.status-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #909399;
 }
 
 .tip {
