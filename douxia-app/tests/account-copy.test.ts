@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import {
   buildAccountCardCopy,
@@ -9,8 +10,8 @@ import {
 } from '../src/renderer/src/views/account-copy'
 
 /**
- * TODO-024 / TODO-026 — the Account status card and its action gates are
- * derived by one pure module, so the wording, the fixed row order, the
+ * TODO-024 / TODO-026 / TODO-050 — the Account status card and its action gates
+ * are derived by one pure module, so the wording, the fixed row order, the
  * identity/license gate matrix and the "no internal identifiers" rule are
  * pinned here instead of in a rendered-component smoke test.
  */
@@ -66,40 +67,41 @@ function valueOf(copy: ReturnType<typeof buildAccountCardCopy>, key: string): st
 }
 
 describe('account card — fixed rows and order', () => {
-  it('renders the seven signed-in rows in the fixed order', () => {
+  it('renders the five signed-in rows in the fixed order', () => {
     const copy = build()
     expect(copy.rows.map((r) => r.label)).toEqual([
       '授权服务',
       '许可',
       '设备',
       '账号',
-      '登录状态',
-      '名称',
-      '邮箱',
+      '身份',
     ])
     expect(copy.rows.map((r) => r.key)).toEqual([
       'authorization-service',
       'license',
       'device',
       'account',
-      'sign-in',
-      'name',
-      'email',
+      'identity',
     ])
   })
 
-  it('hides the name/email rows for an anonymous trial account', () => {
+  it('hides the identity row for an anonymous trial account', () => {
     const copy = build({ accountStatus: ANON, providerProbe: { kind: 'unknown' } })
-    expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号', '登录状态'])
+    expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号'])
   })
 
-  it('shows name/email only when the corresponding value is non-blank', () => {
+  it('omits the identity row when no safe identity exists', () => {
     const copy = build({
-      accountStatus: { ...OAUTH, nickname: '   ', email: 'a@b.cd' },
+      accountStatus: {
+        ...OAUTH,
+        nickname: '   ',
+        displayName: '  ',
+        email: null,
+        maskedPhone: null,
+      },
     })
-    expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号', '登录状态', '邮箱'])
+    expect(copy.rows.map((r) => r.label)).toEqual(['授权服务', '许可', '设备', '账号'])
   })
-
 })
 
 describe('account card — 授权服务 row', () => {
@@ -123,7 +125,24 @@ describe('account card — 授权服务 row', () => {
   })
 })
 
-describe('account card — 许可 row', () => {
+describe('account card — 许可 row and offline hint', () => {
+  it('maps the closed tone table: active green, trial amber, none/expired/revoked red, unknown gray', () => {
+    expect(build().rows[1]).toMatchObject({ value: '正式许可 · 永久', tone: 'success' })
+    expect(
+      build({ licenseStatus: { ...TRIAL, remainingDays: 20 } }).rows[1],
+    ).toMatchObject({ tone: 'warning' })
+    expect(
+      build({ licenseStatus: { ...ACTIVE, status: 'none', allowed: false } }).rows[1],
+    ).toMatchObject({ value: '未获取许可', tone: 'danger' })
+    expect(build({ licenseStatus: null }).rows[1]).toMatchObject({
+      value: '未获取许可',
+      tone: 'info',
+    })
+    expect(
+      build({ licenseStatus: { ...ACTIVE, status: 'mystery' } }).rows[1],
+    ).toMatchObject({ value: '状态未知', tone: 'info' })
+  })
+
   it('shows a perpetual formal license when there is no official expiry', () => {
     expect(build().rows[1]).toMatchObject({ value: '正式许可 · 永久', tone: 'success' })
   })
@@ -133,7 +152,7 @@ describe('account card — 许可 row', () => {
     expect(valueOf(copy, 'license')).toBe('正式许可 · 有效期至 2027-03-01')
   })
 
-  it('shows the remaining trial days, falling back to the trial expiry', () => {
+  it('shows the remaining trial days online, falling back to the trial expiry', () => {
     const withDays = build({
       licenseStatus: { ...ACTIVE, status: 'trial', allowed: true, remainingDays: 7 },
     })
@@ -168,15 +187,17 @@ describe('account card — 许可 row', () => {
     }
     expect(build({ licenseStatus: { ...ACTIVE, status: 'none', allowed: false } }).rows[1]).toMatchObject({
       value: '未获取许可',
-      tone: 'info',
+      tone: 'danger',
     })
     expect(build({ licenseStatus: null }).rows[1]).toMatchObject({ value: '未获取许可', tone: 'info' })
   })
 
-  it('marks a grace verdict and never lets it look like a fresh success', () => {
+  it('decouples offline grace: keeps the known tone and shows a separate hint line', () => {
     const copy = build({ licenseStatus: { ...ACTIVE, offlineGrace: true } })
-    expect(valueOf(copy, 'license')).toBe('正式许可 · 永久（离线结果）')
-    expect(copy.rows[1].tone).toBe('warning')
+    expect(valueOf(copy, 'license')).toBe('正式许可 · 永久')
+    expect(copy.rows[1].tone).toBe('success')
+    expect(copy.licenseHint).toBe('（离线结果）')
+    expect(valueOf(copy, 'license')).not.toContain('离线结果')
 
     const trial = build({
       licenseStatus: {
@@ -188,8 +209,19 @@ describe('account card — 许可 row', () => {
       },
     })
     // Offline grace omits the drifting day count: the row falls back to the
-    // stable term date instead of 「剩余 3 天」.
-    expect(valueOf(trial, 'license')).toBe('试用中 · 有效期至 2026-12-01（离线结果）')
+    // stable term date instead of 「剩余 3 天」, and stays amber.
+    expect(valueOf(trial, 'license')).toBe('试用中 · 有效期至 2026-12-01')
+    expect(trial.rows[1].tone).toBe('warning')
+    expect(trial.licenseHint).toBe('（离线结果）')
+
+    const expired = build({
+      licenseStatus: { ...ACTIVE, status: 'expired', allowed: false, offlineGrace: true },
+    })
+    expect(expired.rows[1].tone).toBe('danger')
+    expect(valueOf(expired, 'license')).toBe('已过期')
+    expect(expired.licenseHint).toBe('（离线结果）')
+
+    expect(build().licenseHint).toBeNull()
   })
 
   it('does not re-judge expiry: the row follows LicenseStatusView.status verbatim', () => {
@@ -201,21 +233,21 @@ describe('account card — 许可 row', () => {
   })
 })
 
-describe('account card — device / account / sign-in rows', () => {
-  it('derives the device row from SDK identity availability, not the orphaned blob', () => {
-    expect(valueOf(build(), 'device')).toBe('已登记')
+describe('account card — device / account / identity rows', () => {
+  it('derives the device tier from SDK identity availability, not the orphaned blob', () => {
+    expect(valueOf(build(), 'device')).toBe('已连接服务')
     const copy = build({
       accountStatus: { ...ANON, registered: true },
       licenseStatus: { ...ACTIVE, verified: true },
       deviceIdentity: { available: false, reason: 'keychain_unavailable' },
     })
-    expect(valueOf(copy, 'device')).toBe('未登记/不可用')
+    expect(valueOf(copy, 'device')).toBe('未连接')
     expect(copy.rows[2].badge).toBe(false)
     expect(valueOf(build({
       accountStatus: { ...ANON, registered: false },
       deviceIdentity: { available: false, reason: 'app_not_provisioned' },
     }), 'device')).toBe('未连接')
-    // Never claim '已登记' from the deprecated blob while identity is unknown.
+    // Never claim a known device from the deprecated blob while identity is unknown.
     expect(valueOf(build({
       accountStatus: OAUTH,
       licenseStatus: ACTIVE,
@@ -223,21 +255,72 @@ describe('account card — device / account / sign-in rows', () => {
     }), 'device')).toBe('未连接')
   })
 
-  it('labels the account type in plain language', () => {
-    expect(valueOf(build(), 'account')).toBe('正式账号')
-    expect(valueOf(build({ accountStatus: ANON }), 'account')).toBe('试用账号')
-    expect(valueOf(build({ accountStatus: { ...ANON, type: null } }), 'account')).toBe('试用账号')
+  it('labels the account tier without license words', () => {
+    expect(valueOf(build(), 'account')).toBe('完整账号')
+    expect(valueOf(build({ accountStatus: ANON }), 'account')).toBe('仅限本机')
+    expect(valueOf(build({ accountStatus: { ...ANON, type: null } }), 'account')).toBe('仅限本机')
+    const tier = build({ accountStatus: ANON }).rows[3].value
+    expect(tier).not.toMatch(/试用|正式|许可/)
   })
 
-  it('shows a signed-in identity, falling back to the email, then to 已登录', () => {
-    expect(valueOf(build(), 'sign-in')).toBe('已登录（kylinlab）')
-    expect(valueOf(build({ accountStatus: { ...OAUTH, nickname: null } }), 'sign-in')).toBe(
-      '已登录（12789828@qq.com）',
-    )
+  it('renders one identity row with displayName > email > masked phone precedence', () => {
     expect(
-      valueOf(build({ accountStatus: { ...OAUTH, nickname: null, email: null } }), 'sign-in'),
-    ).toBe('已登录')
-    expect(valueOf(build({ accountStatus: ANON }), 'sign-in')).toBe('未登录')
+      valueOf(build({
+        accountStatus: {
+          ...OAUTH,
+          displayName: 'Jack',
+          nickname: 'legacy',
+          email: 'ada@example.com',
+          maskedPhone: '138****1234',
+        },
+      }), 'identity'),
+    ).toBe('Jack')
+    expect(
+      valueOf(build({
+        accountStatus: { ...OAUTH, displayName: '  ', nickname: 'kylinlab' },
+      }), 'identity'),
+    ).toBe('kylinlab')
+    expect(
+      valueOf(build({
+        accountStatus: {
+          ...OAUTH,
+          displayName: null,
+          nickname: null,
+          email: '12789828@qq.com',
+          maskedPhone: '138****1234',
+        },
+      }), 'identity'),
+    ).toBe('12789828@qq.com')
+    expect(
+      valueOf(build({
+        accountStatus: {
+          ...OAUTH,
+          displayName: null,
+          nickname: null,
+          email: null,
+          maskedPhone: '138****1234',
+        },
+      }), 'identity'),
+    ).toBe('138****1234')
+  })
+
+  it('rejects raw phone values and omits identity for anonymous accounts', () => {
+    const rawPhone = build({
+      accountStatus: {
+        ...OAUTH,
+        displayName: null,
+        nickname: null,
+        email: null,
+        maskedPhone: '13812341234',
+      },
+    })
+    expect(rawPhone.rows.some((r) => r.key === 'identity')).toBe(false)
+    expect(JSON.stringify(rawPhone)).not.toContain('13812341234')
+
+    const anon = build({
+      accountStatus: { ...ANON, email: 'ada@example.com', maskedPhone: '138****1234' },
+    })
+    expect(anon.rows.some((r) => r.key === 'identity')).toBe(false)
   })
 })
 
@@ -329,7 +412,7 @@ describe('account card — device-identity diagnostic (TODO-047)', () => {
   for (const reason of ['keychain_unavailable', 'sdk_unavailable'] as const) {
     it(`shows honest device state and recovery steps for ${reason} with no license`, () => {
       const copy = build({ licenseStatus: NONE_LICENSE, deviceIdentity: { available: false, reason } })
-      expect(valueOf(copy, 'device')).toBe('未登记/不可用')
+      expect(valueOf(copy, 'device')).toBe('未连接')
       expect(valueOf(copy, 'license')).toBe('未获取许可')
       expect(copy.diagnostic).toContain('本机设备凭据无法读取')
       expect(copy.diagnostic).toContain('请勿重复兑换已使用的激活码')
@@ -347,11 +430,11 @@ describe('account card — device-identity diagnostic (TODO-047)', () => {
       deviceIdentity: { available: false, reason: 'keychain_unavailable' },
     })
     expect(active.diagnostic).toBeNull()
-    expect(valueOf(active, 'device')).toBe('未登记/不可用')
+    expect(valueOf(active, 'device')).toBe('未连接')
 
     const healthy = build({ licenseStatus: NONE_LICENSE, deviceIdentity: HEALTHY_IDENTITY })
     expect(healthy.diagnostic).toBeNull()
-    expect(valueOf(healthy, 'device')).toBe('已登记')
+    expect(valueOf(healthy, 'device')).toBe('已连接服务')
     expect(healthy.gates.activation).toBe(true)
   })
 
@@ -366,7 +449,7 @@ describe('account card — device-identity diagnostic (TODO-047)', () => {
   })
 })
 
-describe('account card — no internal identifiers leak from the copy', () => {
+describe('account card — no internal identifiers or vocabulary leak from the copy', () => {
   it('never exposes a UUID, token, platform name or verification jargon', () => {
     const copy = build()
     const serialized = JSON.stringify(copy)
@@ -386,5 +469,23 @@ describe('account card — no internal identifiers leak from the copy', () => {
     expect(degradedSerialized).not.toContain('恋匣')
     expect(degradedSerialized).not.toContain('Keychain read failed')
     expect(degradedSerialized).not.toContain('PasswordVault')
+  })
+
+  it('rendered account copy contains no internal trial or integration vocabulary', () => {
+    const banned = /试用账号|试用记录|lianxia|恋匣|匿名|anonymous|oauth|probe|transport|device_sn|fingerprint/i
+    for (const accountStatus of [OAUTH, ANON]) {
+      for (const licenseStatus of [ACTIVE, TRIAL, null]) {
+        const copy = build({ accountStatus, licenseStatus })
+        expect(JSON.stringify(copy)).not.toMatch(banned)
+      }
+    }
+
+    const source = readFileSync('src/renderer/src/views/Account.vue', 'utf8')
+    const template = /<template>([\s\S]*)<\/template>/.exec(source)?.[1] ?? ''
+    expect(template).not.toMatch(/试用|lianxia|恋匣|匿名/i)
+    expect(template).not.toContain('试用记录')
+    expect(template).toContain('退出后本机已保存的对话和授权状态保持不变，下次登录可继续使用。')
+    expect(template).toContain('data-testid="license-hint"')
+    expect(template).toContain('accountCard?.licenseHint')
   })
 })

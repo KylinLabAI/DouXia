@@ -131,14 +131,10 @@ async function expectSignedInRows(target: Page): Promise<void> {
     '许可',
     '设备',
     '账号',
-    '登录状态',
-    '名称',
-    '邮箱',
+    '身份',
   ])
-  await expect(value(target, 'account')).toHaveText('正式账号')
-  await expect(value(target, 'sign-in')).toHaveText(`已登录（${NICKNAME}）`)
-  await expect(value(target, 'name')).toHaveText(NICKNAME)
-  await expect(value(target, 'email')).toHaveText(EMAIL)
+  await expect(value(target, 'account')).toHaveText('完整账号')
+  await expect(value(target, 'identity')).toHaveText(NICKNAME)
   await expect(value(target, 'license')).toHaveText('正式许可 · 有效期至 2027-03-01')
   // Inert integration ⇒ the probe reports "unknown", never a fake green.
   await expect(value(target, 'authorization-service')).toHaveText('状态未知')
@@ -203,7 +199,7 @@ test.afterAll(async () => {
   if (rootDir) rmSync(rootDir, { recursive: true, force: true })
 })
 
-test('the status grid shows seven labelled facts and no account identifier', async () => {
+test('the status grid shows five labelled facts and no account identifier', async () => {
   test.setTimeout(120000)
   await expectSignedInRows(page)
 
@@ -228,10 +224,9 @@ test('logout hides the identity rows; signing in again restores them', async () 
     '许可',
     '设备',
     '账号',
-    '登录状态',
   ])
-  await expect(value(page, 'account')).toHaveText('试用账号')
-  await expect(value(page, 'sign-in')).toHaveText('未登录')
+  await expect(value(page, 'account')).toHaveText('仅限本机')
+  await expect(page.locator('[data-testid="account-status-value-identity"]')).toHaveCount(0)
   await expectNoAccountId(page)
   // Signed out ⇒ the two upgrade entries, no sign-out row; the device-bound
   // license stays in maintenance mode (signing out must not re-open activation).
@@ -250,7 +245,7 @@ test('logout hides the identity rows; signing in again restores them', async () 
   await expectActionGates(page, true)
 })
 
-test('a restart with the same userData keeps all seven rows', async () => {
+test('a restart with the same userData keeps all five rows', async () => {
   test.setTimeout(180000)
 
   await electronApp.close()
